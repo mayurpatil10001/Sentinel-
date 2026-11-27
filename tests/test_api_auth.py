@@ -27,7 +27,7 @@ PROTECTED = [
     ("patch", "/api/alerts/missing/status", {"new_status": "closed", "notes": ""}),
     ("post", "/api/alerts/missing/escalate-to-sebi", None),
     ("get", "/api/audit/evidence-access", None),
-    ("get", "/api/live/scan?max_symbols=1", None),
+    ("post", "/api/live/scan?max_symbols=1", None),
     ("post", "/api/live/scan/RELIANCE", None),
     ("post", "/api/live/authenticate", None),
     ("post", "/api/live/token", {"auth_code": "x"}),
@@ -127,3 +127,10 @@ def test_cors_allows_local_origin_only(client):
 
     evil = client.options("/api/alerts/x/status", headers={"Origin": "https://evil.example", **preflight})
     assert "access-control-allow-origin" not in evil.headers
+
+
+def test_full_scan_is_post_only(client, monkeypatch):
+    # The scan writes alerts, so it must not be reachable via GET.
+    monkeypatch.setenv(api_auth.API_KEY_ENV, KEY)
+    assert client.get("/api/live/scan?max_symbols=1", headers={"X-API-Key": KEY}).status_code == 405
+    assert client.post("/api/live/scan?max_symbols=1", headers={"X-API-Key": KEY}).status_code == 200

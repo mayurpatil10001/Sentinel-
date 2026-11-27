@@ -1,7 +1,7 @@
 """
 app/api/live_detect.py  —  Real-time manipulation detection endpoints.
 
-GET  /api/live/scan          — scan top watchlist, return fresh detections
+POST /api/live/scan          — scan top watchlist, return fresh detections
 POST /api/live/scan/{symbol} — single symbol on-demand
 GET  /api/live/scan/status   — last scan summary (backed by scan_runs table)
 GET  /api/live/scan/runs     — recent scan_runs rows
@@ -421,7 +421,7 @@ def scan_runs(limit: int = Query(default=20, le=100), db: Session = Depends(get_
     }
 
 
-@router.get("/scan", dependencies=[Depends(require_api_key)])
+@router.post("/scan", dependencies=[Depends(require_api_key)])
 def run_scan(
     max_symbols: int = Query(default=10, le=26, description="Max symbols to scan"),
     db: Session = Depends(get_db),

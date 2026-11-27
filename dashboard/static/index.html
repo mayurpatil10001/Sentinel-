@@ -1664,7 +1664,7 @@ async function runLiveScan() {
   if (txt) txt.textContent = 'Scanning market data…';
 
   try {
-    const r = await authFetch('/api/live/scan?max_symbols=15');
+    const r = await authFetch('/api/live/scan?max_symbols=15', { method: 'POST' });
     const d = await r.json();
 
     const scanned = d.symbols_scanned || 0;
