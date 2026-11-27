@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
+from app.security.api_auth import require_api_key
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -29,7 +30,7 @@ class AccessLogEntryOut(BaseModel):
         from_attributes = True
 
 
-@router.get("/evidence-access", response_model=dict)
+@router.get("/evidence-access", response_model=dict, dependencies=[Depends(require_api_key)])
 def list_evidence_access(
     alert_id: Optional[str] = Query(None),
     from_dt: Optional[datetime] = Query(None, description="ISO8601 datetime"),

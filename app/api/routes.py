@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from app.security.api_auth import require_api_key
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
@@ -24,7 +25,7 @@ def health():
     return {"status": "ok"}
 
 
-@router.post("/detect/spoofing", response_model=list[AlertOut])
+@router.post("/detect/spoofing", response_model=list[AlertOut], dependencies=[Depends(require_api_key)])
 def run_detection(req: DetectionRunRequest, db: Session = Depends(get_db)):
     """
     Runs the spoofing/layering detector over all stored orders for the
@@ -106,7 +107,7 @@ def list_alerts(db: Session = Depends(get_db)):
     ]
 
 
-@router.get("/alerts/{alert_id}/evidence-log", response_model=EvidenceLogOut)
+@router.get("/alerts/{alert_id}/evidence-log", response_model=EvidenceLogOut, dependencies=[Depends(require_api_key)])
 def get_evidence_log(alert_id: str, db: Session = Depends(get_db)):
     """
     Returns the raw, exact order-level log slice behind an alert:

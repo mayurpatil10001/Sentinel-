@@ -22,7 +22,8 @@ NOTE: All live endpoints return 503 with actionable message if Fyers token
 import logging
 from typing import List, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from app.security.api_auth import require_api_key
 from pydantic import BaseModel
 
 from data.ingest.errors import BrokerAuthError, BrokerStreamError
@@ -85,7 +86,7 @@ class TokenRequest(BaseModel):
     auth_code: str
 
 
-@router.post("/authenticate", summary="Generate Fyers login URL (Step 1 of auth)")
+@router.post("/authenticate", summary="Generate Fyers login URL (Step 1 of auth)", dependencies=[Depends(require_api_key)])
 def generate_auth_url():
     """
     Returns the Fyers OAuth2 login URL.
@@ -111,7 +112,7 @@ def generate_auth_url():
         raise HTTPException(status_code=500, detail=str(exc))
 
 
-@router.post("/token", summary="Exchange auth_code for access token (Step 2 of auth)")
+@router.post("/token", summary="Exchange auth_code for access token (Step 2 of auth)", dependencies=[Depends(require_api_key)])
 def exchange_token(body: TokenRequest):
     """
     Exchange the Fyers auth_code for a session access token.

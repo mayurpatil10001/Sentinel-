@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pytz
 from fastapi import APIRouter, Depends, Query
+from app.security.api_auth import require_api_key
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -420,7 +421,7 @@ def scan_runs(limit: int = Query(default=20, le=100), db: Session = Depends(get_
     }
 
 
-@router.get("/scan")
+@router.get("/scan", dependencies=[Depends(require_api_key)])
 def run_scan(
     max_symbols: int = Query(default=10, le=26, description="Max symbols to scan"),
     db: Session = Depends(get_db),
@@ -467,7 +468,7 @@ def run_scan(
         return {"status": "error", "error": str(e)}
 
 
-@router.post("/scan/{symbol}")
+@router.post("/scan/{symbol}", dependencies=[Depends(require_api_key)])
 def scan_symbol(symbol: str, db: Session = Depends(get_db)):
     """On-demand scan for a single symbol. Example: POST /api/live/scan/RELIANCE"""
     symbol = symbol.upper().strip()

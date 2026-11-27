@@ -18,6 +18,7 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from app.security.api_auth import require_api_key
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -177,7 +178,7 @@ class StatusUpdate(BaseModel):
     notes: str = ""
 
 
-@router.patch("/{alert_id}/status", response_model=AlertOut)
+@router.patch("/{alert_id}/status", response_model=AlertOut, dependencies=[Depends(require_api_key)])
 def update_alert_status(
     alert_id: str,
     body: StatusUpdate,
@@ -205,7 +206,7 @@ def update_alert_status(
 
 # ── POST /api/alerts/{id}/escalate-to-sebi ────────────────────────────────────
 
-@router.post("/{alert_id}/escalate-to-sebi", response_model=DraftSAROut)
+@router.post("/{alert_id}/escalate-to-sebi", response_model=DraftSAROut, dependencies=[Depends(require_api_key)])
 def escalate_to_sebi(alert_id: str, db: Session = Depends(get_db)):
     """
     Generate a real SEBI Suspicious Activity Report draft for this alert.

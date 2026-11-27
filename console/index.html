@@ -1303,8 +1303,31 @@ function sflag(sev) {
    API HELPERS
    ════════════════════════════════════════════════════════════════ */
 
+// X-API-Key for protected endpoints (alert status/escalation, scans, Fyers
+// login, evidence logs). Only needed when the server sets SENTINEL_API_KEY;
+// on localhost without a key it is never asked for. Stored per browser.
+let _apiKeyMem = null;
+function apiKeyHeaders() {
+  let k = _apiKeyMem;
+  try { k = k || localStorage.getItem('sentinel_api_key'); } catch {}
+  return k ? { 'X-API-Key': k } : {};
+}
+async function authFetch(url, opts = {}) {
+  const send = () => fetch(url, { ...opts, headers: { ...(opts.headers || {}), ...apiKeyHeaders() } });
+  let res = await send();
+  if (res.status === 401) {
+    const k = window.prompt('This action needs the NIRIKSHAK API key (SENTINEL_API_KEY):');
+    if (k && k.trim()) {
+      _apiKeyMem = k.trim();
+      try { localStorage.setItem('sentinel_api_key', _apiKeyMem); } catch {}
+      res = await send();
+    }
+  }
+  return res;
+}
+
 async function apiFetch(path, opts={}) {
-  const resp = await fetch(API + path, {
+  const resp = await authFetch(API + path, {
     ...opts,
     headers: { 'Content-Type': 'application/json', ...(opts.headers||{}) }
   });
