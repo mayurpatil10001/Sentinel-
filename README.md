@@ -2,7 +2,7 @@
 
 <div align="center">
 
-[![Tests](https://img.shields.io/badge/tests-506%20passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-588%20passing-brightgreen.svg)]()
 [![Python](https://img.shields.io/badge/python-3.11-blue.svg)]()
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.111-teal.svg)]()
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)]()
@@ -1140,7 +1140,7 @@ python -m backtest.run_backtest
 
 ## 17. Test Suite
 
-**506 tests — all passing (4 deselected, 0 failures).**
+**588 tests — all passing (4 deselected, 0 failures).**
 
 ```bash
 # Full suite

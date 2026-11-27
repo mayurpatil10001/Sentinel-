@@ -82,3 +82,6 @@ dashboard/scripts/safe_patch_fyers.py
 
 backtest/results/*.json
 backtest/results/*.csv
+
+# graphify knowledge-graph output (regenerate with /graphify)
+graphify-out/
