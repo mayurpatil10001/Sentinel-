@@ -12,17 +12,12 @@ Verification prompt compliance:
   4. Explanation is always non-empty and contains the mandatory caveat (HARD RULE #3).
   5. None/empty inputs raise ValueError (HARD RULE #1).
   6. Schema version mismatch is detected and raises (no silent corruption).
-  7. Model save/load round-trip preserves scores.
-  8. Scorer works in fallback mode (no trained model).
+  7. Scorer is rule-only: ml_anomaly_score is None, score_method "rule_only".
 
 Run:
     pytest tests/test_ml_phase4.py -v
 """
 
-import tempfile
-from pathlib import Path
-
-import numpy as np
 import pytest
 
 from app.ml.features import (
@@ -104,27 +99,6 @@ def _make_bundle(
 
 def _zero_bundle(symbol="TESTCO") -> SignalBundle:
     return SignalBundle(instrument_symbol=symbol, window_label="2024-01-15T10:00")
-
-
-def _make_feature_vectors(n: int, high_score: bool = False) -> list[FeatureVector]:
-    """Make n FeatureVectors for training the scorer."""
-    rng = np.random.default_rng(seed=0)
-    vectors = []
-    for i in range(n):
-        if high_score and i < n // 5:
-            # 20% are "anomalous" — high scores
-            feats = list(rng.uniform(0.6, 1.0, FEATURE_DIM))
-        else:
-            feats = list(rng.uniform(0.0, 0.2, FEATURE_DIM))  # "normal" — low scores
-        vectors.append(FeatureVector(
-            schema_version=SCHEMA_VERSION,
-            instrument_symbol=f"SYM{i}",
-            window_label=f"window-{i}",
-            features=feats,
-            feature_names=FEATURE_NAMES,
-            num_signals=int(sum(f > 0.1 for f in feats)),
-        ))
-    return vectors
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -270,7 +244,6 @@ class TestManipulationScorer:
         Zero-signal bundle → near-zero composite score.
         """
         scorer = ManipulationScorer()
-        assert not scorer.is_trained
 
         fv = extract_features(_zero_bundle())
         result = scorer.score(fv)
@@ -278,8 +251,8 @@ class TestManipulationScorer:
         assert isinstance(result, AnomalyScore)
         assert result.composite_score == pytest.approx(0.0, abs=1e-6)
         assert result.weighted_baseline_score == pytest.approx(0.0, abs=1e-6)
-        assert result.raw_anomaly_score is None  # no model
-        assert not result.is_model_scored
+        assert result.ml_anomaly_score is None  # no ML model
+        assert result.score_method == "rule_only"
 
     def test_high_signal_bundle_scores_higher_than_zero(self):
         """
@@ -389,118 +362,9 @@ class TestManipulationScorer:
         with pytest.raises(ValueError, match="schema_version"):
             scorer.score(fv)
 
-    def test_raises_training_on_empty_list(self):
-        """Training on empty list raises ValueError."""
-        scorer = ManipulationScorer()
-        with pytest.raises(ValueError, match="empty"):
-            scorer.train([])
-
-    def test_raises_training_on_too_few_vectors(self):
-        """Training on < 10 vectors raises ValueError."""
-        scorer = ManipulationScorer()
-        vectors = _make_feature_vectors(5)
-        with pytest.raises(ValueError, match="10"):
-            scorer.train(vectors)
-
-    def test_train_produces_valid_model(self):
-        """After training on sufficient vectors, is_trained=True."""
-        scorer = ManipulationScorer()
-        vectors = _make_feature_vectors(50)
-        scorer.train(vectors)
-        assert scorer.is_trained
-
-    def test_trained_scorer_produces_raw_if_score(self):
-        """After training, score() returns a non-None raw_anomaly_score."""
-        scorer = ManipulationScorer()
-        scorer.train(_make_feature_vectors(50))
-
-        fv = extract_features(_make_bundle(circular=True, pump=True))
-        result = scorer.score(fv)
-
-        assert result.is_model_scored
-        assert result.raw_anomaly_score is not None
-        assert 0.0 <= result.raw_anomaly_score <= 1.0
-
-    def test_anomalous_vector_scores_higher_than_normal(self):
-        """
-        TRUE POSITIVE with trained model: after training on mostly-normal vectors,
-        a high-anomaly vector should score higher than a zero vector.
-        """
-        scorer = ManipulationScorer()
-        # Train on mostly normal (low-score) data
-        vectors = _make_feature_vectors(100, high_score=False)
-        scorer.train(vectors)
-
-        fv_normal = extract_features(_zero_bundle())
-        fv_anomalous = extract_features(_make_bundle(
-            circular=True, pump=True, basis=True, oi_conc=True
-        ))
-
-        score_normal = scorer.score(fv_normal)
-        score_anomalous = scorer.score(fv_anomalous)
-
-        assert score_anomalous.composite_score >= score_normal.composite_score, (
-            f"Anomalous vector (4 detectors firing) must score >= normal (zero signal). "
-            f"Anomalous: {score_anomalous.composite_score:.4f}, "
-            f"Normal: {score_normal.composite_score:.4f}"
-        )
-
-    def test_save_load_round_trip(self):
-        """Saved and reloaded scorer produces the same scores."""
-        scorer = ManipulationScorer(model_version="v1.0-test")
-        scorer.train(_make_feature_vectors(50))
-
-        fv = extract_features(_make_bundle(circular=True, pump=True))
-        original_result = scorer.score(fv)
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            save_path = Path(tmpdir) / "model"
-            scorer.save(save_path)
-
-            loaded_scorer = ManipulationScorer.load(save_path)
-            loaded_result = loaded_scorer.score(fv)
-
-        assert loaded_result.composite_score == pytest.approx(
-            original_result.composite_score, abs=1e-4
-        ), (
-            f"Scores must match after save/load. "
-            f"Original: {original_result.composite_score:.6f}, "
-            f"Loaded: {loaded_result.composite_score:.6f}"
-        )
-        assert loaded_result.is_model_scored
-
-    def test_schema_mismatch_on_load_raises(self):
-        """Loading a model with a different schema_version raises ValueError."""
-        scorer = ManipulationScorer()
-        scorer.train(_make_feature_vectors(50))
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            save_path = Path(tmpdir) / "model"
-            scorer.save(save_path)
-
-            # Corrupt the schema_version in the metadata
-            import json
-            meta_path = save_path / "metadata.json"
-            with open(meta_path) as f:
-                meta = json.load(f)
-            meta["schema_version"] = 999
-            with open(meta_path, "w") as f:
-                json.dump(meta, f)
-
-            with pytest.raises(ValueError, match="schema_version"):
-                ManipulationScorer.load(save_path)
-
-    def test_save_raises_if_not_trained(self):
-        """Saving an untrained model raises RuntimeError."""
-        scorer = ManipulationScorer()
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with pytest.raises(RuntimeError, match="not trained"):
-                scorer.save(Path(tmpdir) / "model")
-
     def test_composite_score_bounded(self):
         """Composite score is always in [0, 1]."""
         scorer = ManipulationScorer()
-        scorer.train(_make_feature_vectors(50))
 
         for bundle in [
             _zero_bundle(),

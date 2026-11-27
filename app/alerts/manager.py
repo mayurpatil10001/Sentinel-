@@ -137,7 +137,7 @@ def create_or_update_alert(
     explanation: str,
     event_date=None,         # optional override; derived from window_start if None
     ml_anomaly_score=None,   # optional rule-score-rescaling output
-    score_method: str = "rule_score_rescaling",
+    score_method: str = "rule_only",
     source: str = "batch",
 ) -> tuple[Alert, str]:
     """

@@ -49,7 +49,7 @@ def _alert_to_out(a: Alert) -> AlertOut:
         severity=a.severity,
         score=a.score,
         ml_anomaly_score=getattr(a, "ml_anomaly_score", None),
-        score_method=getattr(a, "score_method", None) or "heuristic",
+        score_method=getattr(a, "score_method", None) or "rule_only",
         accounts_involved=a.accounts_involved,
         window_start=a.window_start,
         window_end=a.window_end,

@@ -437,9 +437,9 @@ def run_derivative_detectors(
             logger.error("[phase3] Unhandled error for %s: %s", sym, e, exc_info=True)
 
     # ── Anomaly scoring — applied to ALL derivative detections ───────────────
-    # Uses OHLCVScorer (Isolation Forest). score_method='heuristic' until the
-    # IF is retrained on raw OHLCV features (E10 — current IF inputs are
-    # detector outputs, so it cannot flag sessions the rules missed).
+    # OHLCVScorer is rule-only: ml_anomaly_score=None, score_method="rule_only"
+    # (serialized Isolation Forest removed, E10/E11; replaced by Nirikshak AI,
+    # build prompt Phases 3-7).
     if all_detections:
         try:
             from app.ml.ohlcv_scorer import build_feature_vector, get_scorer
@@ -457,7 +457,7 @@ def run_derivative_detectors(
                 for det in dets_for_sym:
                     det["ml_anomaly_score"] = ml_score
                     det["score_method"] = method
-                    logger.debug("[phase3-ml] %s anomaly_score=%.4f method=%s", sym_key, ml_score, method)
+                    logger.debug("[phase3-ml] %s anomaly_score=%s method=%s", sym_key, ml_score, method)
         except Exception as ml_exc:
             logger.debug("ML scoring skipped for derivative detections: %s", ml_exc)
 

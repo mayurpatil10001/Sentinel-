@@ -209,11 +209,11 @@ class Alert(Base):
     pattern_type = Column(String(64), nullable=False, index=True)  # e.g. "volume_spike"
     severity = Column(String(16), nullable=False)  # low/medium/high/critical
     score = Column(Float, nullable=False)  # 0-1, heuristic score from the triggering detector
-    # ML anomaly score from OHLCVScorer Isolation Forest (None if model not yet trained).
-    # This is a distributional anomalousness score, NOT a manipulation probability.
-    # See app/ml/ohlcv_scorer.py for full provenance and honest description.
-    ml_anomaly_score = Column(Float, nullable=True)   # 0-1, None = heuristic-only mode
-    score_method = Column(String(32), nullable=True)  # 'heuristic' | 'heuristic+if'
+    # ML anomaly score. Always None today: there is no ML model (the serialized
+    # Isolation Forest was removed — audit E10/E11). Reserved for Nirikshak AI
+    # (build prompt Phases 3-7). Column kept so existing DBs need no migration.
+    ml_anomaly_score = Column(Float, nullable=True)
+    score_method = Column(String(32), nullable=True)  # 'rule_only' (older rows: 'heuristic' / 'rule_score_rescaling')
 
     accounts_involved = Column(JSON, nullable=False)  # list of account_ids
     window_start = Column(DateTime, nullable=False)   # 09:15 IST of event_date (kept for compat)

@@ -119,7 +119,7 @@ def _persist_or_update(
         explanation=explanation,
         event_date=event_date,
         ml_anomaly_score=det.get("ml_anomaly_score"),
-        score_method=det.get("score_method", "rule_score_rescaling"),
+        score_method=det.get("score_method", "rule_only"),
         source=source,
     )
 

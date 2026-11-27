@@ -652,7 +652,7 @@ def run_detection_for_symbol(
 
         # ── ML anomaly scoring — applied across ALL detections ────────────
         # Groups detections by event_date and scores each (symbol, date) pair
-        # using the OHLCV Isolation Forest (or heuristic fallback if no model).
+        # with the rule-only OHLCVScorer: ml_anomaly_score=None, "rule_only".
         # Adds ml_anomaly_score and score_method to each detection dict.
         if detections:
             try:
