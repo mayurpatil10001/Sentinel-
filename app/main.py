@@ -65,8 +65,8 @@ async def lifespan(app: FastAPI):
     init_db()
     logger.info("DB initialised.")
 
-    # Apply Phase 1 migration: populate event_date for existing alerts that have none.
-    _migrate_alert_event_dates()
+    # init_db() also backfills alert event_date (IST) and merges any
+    # resulting duplicates — see app/db/session.py.
 
     # Start background scanner
     try:
@@ -84,32 +84,6 @@ async def lifespan(app: FastAPI):
         stop_scheduler()
     except Exception:
         pass
-
-
-def _migrate_alert_event_dates():
-    """
-    Safe migration for Phase 1: set event_date = window_start.date() for
-    any existing Alert rows that have event_date=NULL.
-    This is additive and idempotent — safe to run on every startup.
-    """
-    from app.db.session import SessionLocal
-    from app.db.models import Alert
-    db = SessionLocal()
-    try:
-        null_rows = db.query(Alert).filter(Alert.event_date.is_(None)).all()
-        if not null_rows:
-            return
-        logger.info("Migrating %d alert rows: setting event_date from window_start.", len(null_rows))
-        for a in null_rows:
-            if a.window_start:
-                a.event_date = a.window_start.date()
-        db.commit()
-        logger.info("Migration complete.")
-    except Exception as e:
-        db.rollback()
-        logger.error("Alert event_date migration failed: %s", e)
-    finally:
-        db.close()
 
 
 app = FastAPI(
