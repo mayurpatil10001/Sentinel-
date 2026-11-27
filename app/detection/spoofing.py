@@ -18,7 +18,7 @@ quantity in a liquid large-cap. We normalize against the instrument's
 own avg_order_size_30d baseline rather than a fixed absolute threshold.
 """
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Optional, Sequence
@@ -49,6 +49,7 @@ MIN_CANCEL_RATIO = 0.85          # >=85% of placed order value cancelled
 MIN_SIZE_MULTIPLE = 3.0          # order size >= 3x instrument's normal average
 MIN_PRICE_IMPACT_PCT = 0.5       # market moved >=0.5% toward the spoof side while orders rested
 WINDOW_MINUTES = 15               # look at rolling windows of this length
+WINDOW_STEP_FRACTION = 3         # windows start every WINDOW_MINUTES / 3 (they overlap)
 
 
 def _severity_from_score(score: float) -> str:
@@ -237,7 +238,8 @@ def detect_spoofing_for_account(
         opposite_side_executed=opposite_side_executed,
         score=score,
         severity=_severity_from_score(score),
-        order_ids=[o.id for o in orders],
+        # One id per distinct order (its final-state event), not one per event row.
+        order_ids=[o.id for o in resolved_orders],
         explanation=explanation,
     )
 
@@ -248,10 +250,13 @@ def run_spoofing_detection(
     window_minutes: int = WINDOW_MINUTES,
 ) -> list[SpoofingSignal]:
     """
-    Buckets orders into rolling windows per account and runs the
-    detector on each bucket. Simple sliding window for v1 — a
-    production version would use overlapping windows or a streaming
-    approach (see roadmap).
+    Runs the detector over overlapping sliding windows per account.
+
+    Windows are `window_minutes` long and start every
+    window_minutes / WINDOW_STEP_FRACTION, so a pattern that straddles one
+    window boundary is still seen whole by a neighbouring window. Overlapping
+    windows that fire for the same account are one episode: only the
+    highest-scoring signal of each run of overlapping firing windows is kept.
     """
     if not all_orders:
         return []
@@ -262,21 +267,34 @@ def run_spoofing_detection(
     for o in all_orders:
         by_account.setdefault(o.account_id, []).append(o)
 
+    length = timedelta(minutes=window_minutes)
+    step = length / WINDOW_STEP_FRACTION
+
     signals = []
     for account_id, orders in by_account.items():
-        start = orders[0].timestamp
-        end = orders[-1].timestamp
-        cursor = start
+        times = [o.timestamp for o in orders]
+        end = times[-1]
+        cursor = times[0]
+        episode: Optional[SpoofingSignal] = None
         while cursor <= end:
-            window_end = cursor + timedelta(minutes=window_minutes)
-            window_orders = [
-                o for o in orders if cursor <= o.timestamp < window_end
-            ]
-            signal = detect_spoofing_for_account(
-                window_orders, instrument, cursor, window_end, market_prints=prints
+            window_end = cursor + length
+            window_orders = orders[bisect_left(times, cursor):bisect_left(times, window_end)]
+            signal = (
+                detect_spoofing_for_account(
+                    window_orders, instrument, cursor, window_end, market_prints=prints
+                )
+                if window_orders else None
             )
-            if signal:
-                signals.append(signal)
-            cursor = window_end
+            if signal is not None:
+                if episode is not None and signal.window_start < episode.window_end:
+                    if signal.score > episode.score:
+                        episode = signal
+                else:
+                    if episode is not None:
+                        signals.append(episode)
+                    episode = signal
+            cursor += step
+        if episode is not None:
+            signals.append(episode)
 
     return signals
