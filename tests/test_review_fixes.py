@@ -168,10 +168,20 @@ def test_do_scan_runs_off_the_event_loop(monkeypatch):
     loop_thread = threading.get_ident()
     seen = {}
 
+    class FakeSession:
+        def __init__(self):
+            seen["session_thread"] = threading.get_ident()
+            seen["closed"] = False
+
+        def close(self):
+            seen["closed"] = True
+
     def slow_blocking_scan(db, mode):
         seen["thread"] = threading.get_ident()
+        seen["db"] = db
         time.sleep(0.3)
 
+    monkeypatch.setattr(scheduler, "SessionLocal", FakeSession)
     monkeypatch.setattr(scheduler, "_do_scan_blocking", slow_blocking_scan)
 
     async def main():
@@ -184,10 +194,14 @@ def test_do_scan_runs_off_the_event_loop(monkeypatch):
                 ticks += 1
 
         t = asyncio.create_task(ticker())
-        await scheduler._do_scan(None, "intraday")
+        await scheduler._do_scan("intraday")
         t.cancel()
         return ticks
 
     ticks = asyncio.run(main())
     assert seen["thread"] != loop_thread
+    # The session is created and closed in the worker thread, not on the loop.
+    assert isinstance(seen["db"], FakeSession)
+    assert seen["session_thread"] == seen["thread"]
+    assert seen["closed"] is True
     assert ticks >= 5, "event loop was blocked while the scan ran"

@@ -815,7 +815,7 @@ class TestEODOncePerDay:
 
         scan_call_count = 0
 
-        async def mock_do_scan(db_arg, mode):
+        async def mock_do_scan(mode):
             nonlocal scan_call_count
             scan_call_count += 1
 

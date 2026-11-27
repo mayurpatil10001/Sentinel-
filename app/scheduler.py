@@ -103,17 +103,16 @@ async def scheduled_scan() -> None:
     now = _now_ist()
     today = now.date()
 
-    db: Session = SessionLocal()
     try:
         if _is_market_open(now):
             # Intraday scan
             logger.info("[scheduler] Market open — running intraday scan at %s IST", now.strftime("%H:%M"))
-            await _do_scan(db, mode="intraday")
+            await _do_scan(mode="intraday")
 
         elif _is_eod(now) and _eod_done_for != today:
             # EOD scan — only once per day
             logger.info("[scheduler] EOD window — running end-of-day scan at %s IST", now.strftime("%H:%M"))
-            await _do_scan(db, mode="eod")
+            await _do_scan(mode="eod")
             _eod_done_for = today
 
         else:
@@ -127,25 +126,35 @@ async def scheduled_scan() -> None:
             logger.debug("[scheduler] Skipping scan: %s", reason)
             # Write a skipped row only once per 30 minutes to avoid flooding the table
             # (we do this only if no run exists in the last 30 minutes)
-            last_run = db.query(ScanRun).order_by(ScanRun.started_at.desc()).first()
-            cutoff = datetime.utcnow() - timedelta(minutes=30)
-            if last_run is None or last_run.started_at < cutoff:
-                _write_skipped_run(db, reason, mode="intraday")
+            db: Session = SessionLocal()
+            try:
+                last_run = db.query(ScanRun).order_by(ScanRun.started_at.desc()).first()
+                cutoff = datetime.utcnow() - timedelta(minutes=30)
+                if last_run is None or last_run.started_at < cutoff:
+                    _write_skipped_run(db, reason, mode="intraday")
+            finally:
+                db.close()
 
     except Exception as e:
         logger.error("[scheduler] Unhandled error in scheduled_scan: %s", e, exc_info=True)
-    finally:
-        db.close()
 
 
-async def _do_scan(db: Session, mode: str) -> None:
+async def _do_scan(mode: str) -> None:
     """
     Run the scan in a worker thread. The scan makes blocking Fyers HTTP calls
     and DB writes; running it directly on the event loop would freeze every
-    API request until it finished. The session is used by one thread at a
-    time (we await the result), so sharing it is safe.
+    API request until it finished.
     """
-    await asyncio.to_thread(_do_scan_blocking, db, mode)
+    await asyncio.to_thread(_scan_in_thread, mode)
+
+
+def _scan_in_thread(mode: str) -> None:
+    """Open the DB session inside the worker thread; sessions are not shared across threads."""
+    db: Session = SessionLocal()
+    try:
+        _do_scan_blocking(db, mode)
+    finally:
+        db.close()
 
 
 def _do_scan_blocking(db: Session, mode: str) -> None:
