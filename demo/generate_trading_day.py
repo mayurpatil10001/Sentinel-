@@ -105,18 +105,24 @@ def _market_buy(inst, price, ts, account):
         price=round(price, 2), quantity=qty, filled_quantity=qty,
         session="normal", timestamp=ts, exchange=inst.exchange)
 
-def inject_spoofing(inst, start_offset=45, account="ACC9999"):
+def inject_spoofing(inst, start_offset=45, account="ACC9999", base_price=None):
     orders, market, t = [], [], _ts(start_offset)
-    price = float(inst.avg_daily_turnover_30d / inst.avg_daily_volume_30d)
+    # Start the spoof at the price the instrument actually trades at, so the
+    # market reaction is measured against a consistent reference.
+    price = base_price or float(inst.avg_daily_turnover_30d / inst.avg_daily_volume_30d)
     if price <= 0: price = 142.0
     # One other account trades up into the wall. Price impact is measured from
     # other participants' trades, not from the spoofer's own limit prices.
     mkt_account = f"{account}-MKT"
-    market.append(_market_buy(inst, price, t, mkt_account))  # reference trade
-    for _ in range(5):
+    for i in range(5):
         qty = random.randint(int(inst.avg_order_size_30d * 5), int(inst.avg_order_size_30d * 8))
+        base = price
         price += random.uniform(0.3, 0.6)
         t = min(t + timedelta(seconds=random.randint(3, 8)), MARKET_CLOSE - timedelta(seconds=30))
+        if i == 0:
+            # Reference trade 1s before the first spoof order, so background
+            # noise at another price level can't become the reference.
+            market.append(_market_buy(inst, base, t - timedelta(seconds=1), mkt_account))
         orders.append(Order(id=_id(), exchange_order_id=_oid(), account_id=account,
             instrument_id=inst.id, side=OrderSide.BUY, status=OrderStatus.PLACED,
             price=round(price, 2), quantity=qty, filled_quantity=0,
@@ -284,7 +290,7 @@ def run_trading_day():
     print("\n[2/9] SPOOFERLTD - spoofing/layering...")
     sp = make_equity("SPOOFERLTD", avg_vol=50000, avg_ord=500, avg_to=7000000)
     db.add(sp); db.flush()
-    sp_orders = normal_orders(sp, 12, 10, 142.0) + inject_spoofing(sp)
+    sp_orders = normal_orders(sp, 12, 10, 142.0) + inject_spoofing(sp, base_price=142.0)
     for o in sp_orders: o.instrument_id = sp.id
     db.add_all(sp_orders); db.flush()
     sp_sigs = run_spoofing_detection(sp_orders, sp)
@@ -374,7 +380,7 @@ def run_trading_day():
     dh = make_equity("DOUBLEHIT", InstrumentType.PENNY_STOCK, 15000, 150, 450000)
     db.add(dh); db.flush()
     dh_orders = (normal_orders(dh, 8, 8, 18.0)
-                 + inject_spoofing(dh, 30, "DHACC001")
+                 + inject_spoofing(dh, 30, "DHACC001", base_price=18.0)
                  + inject_coordinated_pump(dh, 6, 18.0))
     for o in dh_orders: o.instrument_id = dh.id
     db.add_all(dh_orders); db.flush()

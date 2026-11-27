@@ -206,10 +206,10 @@ def gen_reliance():
         make_order("ER-5", OrderSide.SELL, 200, 2820.00, OrderStatus.EXECUTED,  BASE + timedelta(minutes=6)),
     ]
     # Other participants buy higher while the wall rests: 2800 -> 2818 (+0.64%).
-    from app.detection.spoofing import market_prints_from_orders
+    from app.detection.spoofing import market_prices_from_orders
     tape = market_tape(instr, "ACC-REL-MKT", BASE, [(-30, 2800.00), (70, 2805.00), (150, 2811.00), (230, 2818.00)])
     t_sig = detect_spoofing_for_account(t_orders, instr, win_s, win_e,
-                                        market_prints=market_prints_from_orders(tape))
+                                        market_prices=market_prices_from_orders(tape))
 
     payload_t = {
         "meta": _meta("RELIANCE", "spoofing", "spoofing",
@@ -382,10 +382,10 @@ def gen_kavitind():
         make_order("KS-5", "ACC-KAV-2", OrderSide.SELL, 450, 12.68, OrderStatus.EXECUTED,  BASE + timedelta(minutes=6)),
     ]
     # Other participants buy higher while the wall rests: 12.40 -> 12.62 (+1.8%).
-    from app.detection.spoofing import market_prints_from_orders
+    from app.detection.spoofing import market_prices_from_orders
     tape = market_tape(instr, "ACC-KAV-MKT", BASE, [(-30, 12.40), (70, 12.48), (150, 12.55), (230, 12.62)])
     t_spoof_sig = detect_spoofing_for_account(t_orders, instr, win_s, win_e,
-                                              market_prints=market_prints_from_orders(tape))
+                                              market_prices=market_prices_from_orders(tape))
 
     payload_s = {
         "meta": _meta("KAVITIND", "spoofing", "spoofing",

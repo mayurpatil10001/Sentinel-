@@ -2,7 +2,6 @@
 
 <div align="center">
 
-[![Tests](https://img.shields.io/badge/tests-583%20passing-brightgreen.svg)]()
 [![Python](https://img.shields.io/badge/python-3.11-blue.svg)]()
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.111-teal.svg)]()
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)]()
@@ -304,7 +303,7 @@ A group of connected clients, trading through various BSE members, generated tra
 ╔═══════════════════════════════════════════════════════════════════╗
 ║                  ML SCORING LAYER  app/ml/                      ║
 ║  ┌───────────────────────┐  ┌─────────────────┐                 ║
-║  │  20-Feature Extraction│  │ Isolation Forest│                 ║
+║  │  20-Feature Extraction│  │ Rule-only scorer│                 ║
 ║  │  (versioned schema)   │  │ + Expert Baseline│                ║
 ║  └───────────────────────┘  └─────────────────┘                 ║
 ╚═══════════════════════════════════╪═══════════════════════════════╝
@@ -558,41 +557,11 @@ Pinning signal = short_distance AND near_expiry AND (high_OI_strike ≠ Max-Pain
 
 ## 6. Machine Learning Layer
 
-Located in [`app/ml/`](app/ml/). A transparent dual-scoring framework — not a black box.
+**There is no machine-learning model in NIRIKSHAK today.** Alert scores come only from the rule detectors: every alert has `score_method = "rule_only"` and `ml_anomaly_score = None`, and the UI shows "—" for the ML column.
 
-### 6.1 Feature Extraction — `features.py`
+The earlier Isolation Forest and stage-2 classifier were removed (audit findings E10/E11), because they were trained on the detectors' own outputs. They could not flag anything the rules missed, and the classifier's "probability" leaked its own labels.
 
-**20-dimensional signal feature vector** (versioned as `SCHEMA_VERSION = 1`):
-
-| Feature Group | Features | Purpose |
-|---|---|---|
-| Pattern scores | spoofing, circular, pump, oi, basis, pinning scores (6) | Raw detector outputs |
-| Participation | distinct accounts, dormant account ratio (2) | Breadth of involvement |
-| Volume signals | volume/ADV ratio, order-to-trade ratio (2) | Intensity of anomaly |
-| Co-occurrence | number of detectors firing simultaneously (1) | Confidence multiplier |
-| Temporal | session (pre-open/normal/closing), time-to-expiry (2) | Context |
-| Price | price change %, deviation from 52-week range (2) | Price context |
-| Liquidity | instrument avg daily volume decile, bid-ask spread proxy (2) | Illiquidity adjustment |
-| Historical | alert frequency for same instrument in past 30 days (1) | Recidivism signal |
-
-**Schema versioning**: Models trained on `SCHEMA_VERSION = 1` features reject feature vectors from a different version at load time, preventing silent feature drift in production — a common silent failure mode in production ML systems.
-
-### 6.2 Isolation Forest & Honest Score Reporting — `ohlcv_scorer.py`
-
-**Why Isolation Forest**: Confirmed manipulation labels are unavailable for Indian market data. Traditional supervised classification (which requires labeled positive/negative examples) cannot be reliably trained without label leakage. Isolation Forest partitions the continuous feature space; anomalies — which differ structurally from normal trading patterns — are isolated with fewer cuts. It requires no ground-truth positive examples.
-
-**Separate Score Presentation (No Blended Opacity)**:
-To preserve complete transparency and avoid misleading claims:
-- **Anomaly Score**: Isolation Forest percentile relative to historical sessions. Displays `—` when in heuristic-only mode.
-- **Rule Score**: Deterministic weighted heuristic detector score based on price z-scores, volume spikes, and pattern geometries.
-- **No False Confidence**: We strictly never blend these into an opaque single score or label any output as a "manipulation probability".
-
-**Adversarial Noise Calibration**:
-- Calibrated against 300 non-manipulated synthetic series using heavy-tailed Student-t ($df=4$, $\sigma=0.8\%$/day) and lognormal volume ($\sigma=0.35$).
-- With `zscore_medium = 4.0`, the false-alert rate on pure noise is **4.3%** (comfortably within the $\le 5\%$ budget).
-- 100% of pump probes (+9% return, 12× volume) remain detected.
-
-> **Mandatory disclaimer on every alert explanation**: *"This is an anomaly score, NOT a manipulation probability or legal determination."*
+They will be replaced by **Nirikshak AI**, built from scratch in NumPy and learning from human/SEBI verdicts (build prompt Phases 3–7, architecture spec Phases A–I). This section will describe exactly what was built once it exists.
 
 ---
 
@@ -981,7 +950,7 @@ Sentinel/
 │   │   └── trade_harm.py            # Per-trade and instrument-level harm ranges
 │   ├── ml/
 │   │   ├── features.py              # 20-dimensional versioned feature extraction
-│   │   └── scorer.py                # Isolation Forest + expert weighted baseline
+│   │   └── scorer.py                # Rule-only weighted score (no ML model)
 │   ├── schemas/
 │   │   └── schemas.py               # Pydantic request/response validation
 │   ├── security/
@@ -1140,7 +1109,7 @@ python -m backtest.run_backtest
 
 ## 17. Test Suite
 
-**583 tests — all passing (4 deselected, 0 failures).**
+The latest measured test run (command, pass count, duration) is recorded in [`docs/STATUS.md`](docs/STATUS.md), generated from real `pytest` output. Counts are not typed by hand here.
 
 ```bash
 # Full suite
@@ -1159,32 +1128,32 @@ pytest tests/stress/ -v
 pytest --cov=app --cov-report=html
 ```
 
-| Test File | Count | What It Tests |
-|---|---|---|
-| `test_alert_rate_noise.py` | 3 | False-alert rate on 300 heavy-tailed noise series ($\le 5\%$ budget, verified at 4.3%), pump sensitivity |
-| `test_phase7_frontend_e13_e14.py` | 22 | UI honesty regression guards (PFUTP clause accuracy, title overclaim absence, Anomaly vs Rule score) |
-| `test_phase6_frontend_honesty.py` | 15 | Static dashboard honesty checks (no fabricated latencies, no fake 0.0% FP claims) |
-| `test_phase7_requirements.py` | 59 | Package dependency resolution, split broker SDK requirements, version constraint safety |
-| `test_phase8_backtest.py` | 4 | Backtest runner execution with synthetic OHLCV baseline (>0 symbol-days verified) |
-| `test_repo_cleanliness.py` | 1 | Git working tree cleanliness regression assertion after test suite execution |
-| `test_security_secrets.py` | 2 | Automated scanner ensuring no live tokens, secrets, or broker IDs are committed |
-| `test_security_pii.py` | 37 | Salted SHA-256 pseudonymization, dual-column storage, evidence audit log, 7-year retention |
-| `test_alerts_phase5.py` | 29 | Alert state machine, NOT NULL event_date deduplication, draft SAR generation |
-| `test_detection_phase2.py` | 19 | Multi-account buy bursts, circular trade rings (Johnson's cycles) |
-| `test_detection_phase3.py` | 27 | Derivatives manipulation (OI concentration, IV decoupling, basis distortion, option pinning) |
-| `test_phase3_derivative_detectors.py` | 19 | Additional derivative detector unit coverage |
-| `test_phase1_detection.py` | 19 | OHLCV price z-score, volume spike, and momentum reversal units |
-| `test_phase4_provenance.py` | 24 | Threshold registry provenance, UNVALIDATED_HEURISTIC enforcement |
-| `test_phase5_reports.py` | 26 | SEBI format draft SAR generation and compliance sign-off structure |
-| `test_harm_estimation.py` | 29 | MacKinlay OLS market model, 95% CI CAR recovery, allow-list guardrails |
-| `test_ingest_phase1.py` | 34 | Ingestion exception hierarchy, bhavcopy parsing, option chain normalization |
-| `test_ml_phase4.py` | 29 | Feature vector versioning, Isolation Forest scoring, metadata persistence |
-| `test_resilience.py` | 45 | Network backoff, circuit breaking, database retry mechanisms |
-| `stress/test_concurrent_access.py` | 4 | Multi-threaded concurrent alert upsert race conditions (passes 50/50 runs) |
-| `stress/test_database_failure.py` | 6 | Rollback safety, connection interruption, atomic transaction commits |
-| `stress/test_detector_edge_cases.py` | 29 | Illiquid, zero-volume, single-trade, and NaN mathematical edge cases |
-| `stress/test_malformed_data.py` | 15 | Corrupt JSON, truncated responses, malformed CSV protection |
-| `stress/test_ingestion_volume.py` | 3 | High-volume order stream throughput and memory safety |
+| Test File | What It Tests |
+|---|---|
+| `test_alert_rate_noise.py` | False-alert rate on 300 heavy-tailed noise series ($\le 5\%$ budget, verified at 4.3%), pump sensitivity |
+| `test_phase7_frontend_e13_e14.py` | UI honesty regression guards (PFUTP clause accuracy, title overclaim absence, Anomaly vs Rule score) |
+| `test_phase6_frontend_honesty.py` | Static dashboard honesty checks (no fabricated latencies, no fake 0.0% FP claims) |
+| `test_phase7_requirements.py` | Package dependency resolution, split broker SDK requirements, version constraint safety |
+| `test_phase8_backtest.py` | Backtest runner execution with synthetic OHLCV baseline (>0 symbol-days verified) |
+| `test_repo_cleanliness.py` | Git working tree cleanliness regression assertion after test suite execution |
+| `test_security_secrets.py` | Automated scanner ensuring no live tokens, secrets, or broker IDs are committed |
+| `test_security_pii.py` | Salted SHA-256 pseudonymization, dual-column storage, evidence audit log, 7-year retention |
+| `test_alerts_phase5.py` | Alert state machine, NOT NULL event_date deduplication, draft SAR generation |
+| `test_detection_phase2.py` | Multi-account buy bursts, circular trade rings (Johnson's cycles) |
+| `test_detection_phase3.py` | Derivatives manipulation (OI concentration, IV decoupling, basis distortion, option pinning) |
+| `test_phase3_derivative_detectors.py` | Additional derivative detector unit coverage |
+| `test_phase1_detection.py` | OHLCV price z-score, volume spike, and momentum reversal units |
+| `test_phase4_provenance.py` | Threshold registry provenance, UNVALIDATED_HEURISTIC enforcement |
+| `test_phase5_reports.py` | SEBI format draft SAR generation and compliance sign-off structure |
+| `test_harm_estimation.py` | MacKinlay OLS market model, 95% CI CAR recovery, allow-list guardrails |
+| `test_ingest_phase1.py` | Ingestion exception hierarchy, bhavcopy parsing, option chain normalization |
+| `test_ml_phase4.py` | Feature vector versioning, rule-only scoring |
+| `test_resilience.py` | Network backoff, circuit breaking, database retry mechanisms |
+| `stress/test_concurrent_access.py` | Multi-threaded concurrent alert upsert race conditions (passes 50/50 runs) |
+| `stress/test_database_failure.py` | Rollback safety, connection interruption, atomic transaction commits |
+| `stress/test_detector_edge_cases.py` | Illiquid, zero-volume, single-trade, and NaN mathematical edge cases |
+| `stress/test_malformed_data.py` | Corrupt JSON, truncated responses, malformed CSV protection |
+| `stress/test_ingestion_volume.py` | High-volume order stream throughput and memory safety |
 
 ### Known-Answer Validation (Harm Engine)
 

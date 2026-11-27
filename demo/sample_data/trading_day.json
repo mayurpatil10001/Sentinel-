@@ -1,6 +1,6 @@
 {
   "trade_date": "2026-09-17",
-  "generated_at": "2026-11-27T19:44:15.515999Z",
+  "generated_at": "2026-11-27T21:08:07.673639Z",
   "environment": "SAMPLE_DATA",
   "instruments": [
     {
@@ -62,27 +62,27 @@
   ],
   "alerts": [
     {
-      "id": "d6c962a8-bc5c-44d8-ac4b-e3a8fcaf4421",
+      "id": "8c874e9d-2f5f-44b3-b181-ada6ecff9c79",
       "instrument": "SPOOFERLTD",
       "pattern": "spoofing_layering",
       "severity": "high",
-      "score": 0.775,
+      "score": 0.774,
       "window_start": "2026-09-17 10:00:03",
       "window_end": "2026-09-17 10:15:03",
-      "explanation": "Account ACC9999 placed orders totaling 2,311,571 in value for SPOOFERLTD (NSE), then cancelled 96.3% of that value. Peak order size was 7.3x the instrument's 30-day average order size. The market price (trades by other participants) moved 1.47% towar"
+      "explanation": "Account ACC9999 placed orders totaling 2,344,293 in value for SPOOFERLTD (NSE), then cancelled 96.3% of that value. Peak order size was 7.3x the instrument's 30-day average order size. The market price (trades by other participants) moved 1.45% towar"
     },
     {
-      "id": "621c7e88-d081-4628-9973-f293656777a2",
+      "id": "44baf26e-de78-4787-8718-b61c46e8216f",
       "instrument": "CIRCLETRADE",
       "pattern": "circular_trading",
       "severity": "medium",
       "score": 0.522,
       "window_start": "2026-09-17 09:15:58",
       "window_end": "2026-09-17 10:15:58",
-      "explanation": "Circular trading ring detected: CIRC004 \u2192 CIRC003 \u2192 CIRC002 \u2192 CIRC001 \u2192 CIRC000 \u2192 CIRC004. Ring has 5 accounts. Gross volume within ring: 14,802 shares (3.2x CIRCLETRADE's 30-day avg daily volume). Maximum net position change across all ring accounts"
+      "explanation": "Circular trading ring detected: CIRC001 \u2192 CIRC000 \u2192 CIRC004 \u2192 CIRC003 \u2192 CIRC002 \u2192 CIRC001. Ring has 5 accounts. Gross volume within ring: 14,802 shares (3.2x CIRCLETRADE's 30-day avg daily volume). Maximum net position change across all ring accounts"
     },
     {
-      "id": "09a1fc41-fac2-4369-ac5e-74ebb8980eca",
+      "id": "f809d728-0d79-4b12-a1db-02ade8d81ecb",
       "instrument": "PUMPCO",
       "pattern": "coordinated_pump",
       "severity": "medium",
@@ -92,7 +92,7 @@
       "explanation": "Coordinated buy-side pump detected for PUMPCO (NSE) in window 10:18\u201310:48. 11 distinct accounts placed buy orders with combined volume of 10,906 shares (7.1x the instrument's normal volume for this window). Threshold: >= 3 accounts and >= 5x normal v"
     },
     {
-      "id": "c56abaa9-0f42-44be-85a0-0127cb6dcef0",
+      "id": "c7570675-5ee6-4312-ad9f-4cacddca7fe8",
       "instrument": "SAMPLEIDX",
       "pattern": "option_pinning",
       "severity": "critical",
@@ -102,7 +102,7 @@
       "explanation": "Option pinning detected for SAMPLEIDX (NSE): spot 19,498.00 is within 0.010% of strike 19,500 (threshold: 0.50%), with 0 calendar day(s) to expiry 2026-09-17. Strike 19,500 holds 900,000 total OI (6.3\u00d7 the average OI of adjacent strikes: 142,500; dom"
     },
     {
-      "id": "308a10c1-f855-4819-b408-2c1b3a096aad",
+      "id": "7789fb58-a365-4b95-bc30-f0b9f42c987e",
       "instrument": "SAMPLEIDX",
       "pattern": "oi_manipulation",
       "severity": "low",
@@ -112,7 +112,7 @@
       "explanation": "Abnormal OI concentration in SAMPLEIDX CE options (expiry 2026-09-25): strike 19,400 holds 60.4% of total CE chain OI (420,000 / 695,000 contracts). Threshold: 35%. Strike is 0.4% ITM (spot: 19,482.00). High OI concentration in a near ATM strike sugg"
     },
     {
-      "id": "70fae7e3-530f-4774-aecb-f871f74b5604",
+      "id": "f3d91813-b161-4464-af4f-a7f990215284",
       "instrument": "SAMPLEFUT",
       "pattern": "basis_distortion",
       "severity": "high",
@@ -122,17 +122,17 @@
       "explanation": "Basis distortion detected for SAMPLEFUT futures (NSE), expiry 2026-09-25 (8 days to expiry). Spot: 2,850.00. Futures: 2,916.00. Actual basis: +66.00. Fair-value basis (cost-of-carry at 6.5% RFR, 8 DTE): +4.06. Deviation: +61.94 (2.173% of spot). Thre"
     },
     {
-      "id": "624d126a-8799-4e7f-b288-68f8535cef1a",
+      "id": "dcbf7e8b-e8cb-4f88-bac3-1a3838ea0c94",
       "instrument": "DOUBLEHIT",
       "pattern": "spoofing_layering",
       "severity": "critical",
       "score": 0.911,
       "window_start": "2026-09-17 09:45:05",
       "window_end": "2026-09-17 10:00:05",
-      "explanation": "Account DHACC001 placed orders totaling 159,570 in value for DOUBLEHIT (NSE), then cancelled 96.3% of that value. Peak order size was 7.1x the instrument's 30-day average order size. The market price (trades by other participants) moved 7.07% toward "
+      "explanation": "Account DHACC001 placed orders totaling 98,610 in value for DOUBLEHIT (NSE), then cancelled 96.2% of that value. Peak order size was 7.1x the instrument's 30-day average order size. The market price (trades by other participants) moved 11.78% toward "
     },
     {
-      "id": "cf9ce076-05ed-4298-b5e5-c22f1329cd02",
+      "id": "da24e98b-365f-484d-823a-bf93976abf6c",
       "instrument": "DOUBLEHIT",
       "pattern": "coordinated_pump",
       "severity": "low",

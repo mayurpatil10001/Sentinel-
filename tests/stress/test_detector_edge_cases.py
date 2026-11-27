@@ -159,7 +159,17 @@ class TestSpoofingEdgeCases:
             price=42.0, quantity=2000, timestamp=t + timedelta(seconds=10),
             instrument=inst, exchange_order_id=oid,
         )
-        result = run_spoofing_detection([placed, cancelled], inst)
+        # Flat market: another participant trades at 42.0 before and during the rest.
+        # (With no market trades at all, impact would be None and skipped — Phase 0.)
+        flat_market = [
+            _make_order(
+                account_id="MKT001", side=OrderSide.BUY, status=OrderStatus.EXECUTED,
+                price=42.0, quantity=100, timestamp=t + timedelta(seconds=s),
+                instrument=inst, exchange_order_id=_oid()[:12],
+            )
+            for s in (-5, 5)
+        ]
+        result = run_spoofing_detection([placed, cancelled] + flat_market, inst)
         # price_impact_pct = 0 < MIN_PRICE_IMPACT_PCT (0.5) → no signal
         assert result == [], "Should not flag: price impact is zero"
 

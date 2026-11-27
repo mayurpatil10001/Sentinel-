@@ -3,7 +3,8 @@ tests/test_spoofing_price_impact.py
 ===================================
 Spoofing price impact must be the MARKET's move (other participants' trades)
 toward the spoof side while the orders rested — not the spread of the
-spoofing account's own limit prices.
+spoofing account's own limit prices. With no market prices, impact is None
+and is skipped (build prompt Phase 0, item 1).
 """
 import random
 import uuid
@@ -15,7 +16,7 @@ from app.db.models import Instrument, InstrumentType, Order, OrderSide, OrderSta
 from app.detection.spoofing import (
     MIN_PRICE_IMPACT_PCT,
     detect_spoofing_for_account,
-    market_prints_from_orders,
+    market_prices_from_orders,
     run_spoofing_detection,
 )
 
@@ -64,19 +65,27 @@ def _tape(instr, prices, start=T0 - timedelta(seconds=30), step=timedelta(second
 
 
 def _detect(instr, account_orders, tape_orders):
-    prints = market_prints_from_orders(account_orders + tape_orders)
+    prints = market_prices_from_orders(account_orders + tape_orders, exclude_account=SPOOFER)
     return detect_spoofing_for_account(
-        account_orders, instr, T0, T0 + timedelta(minutes=15), market_prints=prints,
+        account_orders, instr, T0, T0 + timedelta(minutes=15), market_prices=prints,
     )
 
 
-def test_own_limit_price_spread_alone_is_not_impact(instr):
-    # The old detector scored this 1.8% "impact" from the account's own prices.
-    assert detect_spoofing_for_account(_spoof(instr), instr, T0, T0 + timedelta(minutes=15)) is None
-
-
-def test_flat_market_is_not_impact(instr):
+def test_flat_market_wide_own_spread_does_not_trigger_on_impact(instr):
+    # Phase 0 acceptance: own limit prices spread 1.8% (8.50 -> 8.65), market flat.
+    # The old detector called that spread "impact"; now impact is ~0 and it doesn't fire.
     assert _detect(instr, _spoof(instr), _tape(instr, [8.50, 8.50, 8.51, 8.50, 8.50])) is None
+
+
+def test_no_market_prices_skips_impact(instr):
+    # Without market prices impact is unknown: the condition and its weight are
+    # skipped (not faked from the account's own prices) and the explanation says so.
+    sig = detect_spoofing_for_account(_spoof(instr), instr, T0, T0 + timedelta(minutes=15))
+    assert sig is not None
+    assert sig.price_impact_pct is None
+    assert "NOT measured" in sig.explanation
+    with_impact = _detect(instr, _spoof(instr), _tape(instr, [8.00, 8.05, 8.10, 8.20, 8.30]))
+    assert sig.score < with_impact.score  # no impact credit without evidence
 
 
 def test_market_rising_into_buy_wall_fires(instr):
@@ -110,10 +119,21 @@ def test_spoofers_own_fills_do_not_count_as_impact(instr):
     assert _detect(instr, spoof + own_fills, tape) is None
 
 
-def test_no_reference_trade_means_no_impact(instr):
+def test_no_reference_trade_means_impact_not_measured(instr):
     # Market trades only start after the spoof is placed: nothing to compare to.
     late = _tape(instr, [8.00, 8.40], start=T0 + timedelta(seconds=30))
-    assert _detect(instr, _spoof(instr), late) is None
+    sig = _detect(instr, _spoof(instr), late)
+    assert sig is not None and sig.price_impact_pct is None
+
+
+def test_run_detection_ignores_spoofers_own_fills(instr):
+    own_fills = [
+        _order(instr, f"OWN-{i}", OrderSide.BUY, 100, px, OrderStatus.EXECUTED,
+               T0 + timedelta(minutes=i, seconds=30))
+        for i, px in enumerate([8.40, 8.60, 8.80])
+    ]
+    orders = _spoof(instr) + own_fills + _tape(instr, [8.50, 8.50, 8.50, 8.50, 8.50])
+    assert run_spoofing_detection(orders, instr) == []
 
 
 def test_run_spoofing_detection_uses_other_accounts_trades(instr):

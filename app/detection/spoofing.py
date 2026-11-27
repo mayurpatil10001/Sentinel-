@@ -35,7 +35,7 @@ class SpoofingSignal:
     window_end: datetime
     cancel_ratio: float          # fraction of order value cancelled vs placed
     size_multiple: float         # order size vs instrument's normal avg order size
-    price_impact_pct: float      # market price move (other participants' trades) while spoof orders rested
+    price_impact_pct: Optional[float]  # market move while spoof orders rested; None = not measurable
     opposite_side_executed: bool # did they profit-trade the other side
     score: float                 # 0-1 composite
     severity: str
@@ -62,22 +62,28 @@ def _severity_from_score(score: float) -> str:
     return "low"
 
 
-# A market print: (timestamp, price, account_id) of one executed order.
-MarketPrint = tuple[datetime, float, str]
+# A market price observation: (timestamp, trade price).
+MarketPrice = tuple[datetime, float]
 
 
-def market_prints_from_orders(orders: Sequence[Order]) -> list[MarketPrint]:
-    """Executed order events, sorted by time: the instrument's trade tape."""
+def market_prices_from_orders(
+    orders: Sequence[Order], exclude_account: Optional[str] = None,
+) -> list[MarketPrice]:
+    """
+    Executed order events as the instrument's trade tape, sorted by time.
+    Pass exclude_account to drop that account's own fills, so a spoofer's
+    limit prices or profit-taking trade can't count as market impact.
+    """
     return sorted(
-        ((o.timestamp, o.price, o.account_id) for o in orders
-         if o.status == OrderStatus.EXECUTED and o.price and o.price > 0),
+        ((o.timestamp, o.price) for o in orders
+         if o.status == OrderStatus.EXECUTED and o.price and o.price > 0
+         and o.account_id != exclude_account),
         key=lambda p: p[0],
     )
 
 
 def _market_impact_pct(
-    prints: Sequence[MarketPrint],
-    account_id: str,
+    prices: Sequence[MarketPrice],
     spoof_side: OrderSide,
     rest_start: datetime,
     rest_end: datetime,
@@ -85,30 +91,20 @@ def _market_impact_pct(
     """
     How far the MARKET moved toward the spoof side while the orders rested.
 
-    Reference = the last trade by another participant at or before the first
-    spoof order was placed. During = other participants' trades after that,
-    up to the last cancellation. A BUY wall should lift prices (use the high);
-    a SELL wall should push them down (use the low). Moves against the spoof
-    side count as 0.
+    Reference = the last trade at or before the first cancelled order was
+    placed. During = trades after that, up to the last cancellation. A BUY
+    wall should lift prices (use the high); a SELL wall should push them down
+    (use the low). Moves against the spoof side count as 0.
 
-    The spoofing account's own fills are excluded so its limit prices or its
-    profit-taking trade can't count as "impact". Returns None if there is no
-    reference or no trade during the resting period.
+    Returns None if there is no reference trade or no trade while resting.
     """
-    times = [p[0] for p in prints]
-
-    ref = None
-    for i in range(bisect_right(times, rest_start) - 1, -1, -1):
-        if prints[i][2] != account_id:
-            ref = prints[i][1]
-            break
-    if ref is None or ref <= 0:
+    times = [p[0] for p in prices]
+    i = bisect_right(times, rest_start)
+    if i == 0 or prices[i - 1][1] <= 0:
         return None
+    ref = prices[i - 1][1]
 
-    during = [
-        p[1] for p in prints[bisect_right(times, rest_start):bisect_right(times, rest_end)]
-        if p[2] != account_id
-    ]
+    during = [p[1] for p in prices[i:bisect_right(times, rest_end)]]
     if not during:
         return None
 
@@ -124,7 +120,7 @@ def detect_spoofing_for_account(
     instrument: Instrument,
     window_start: datetime,
     window_end: datetime,
-    market_prints: Optional[Sequence[MarketPrint]] = None,
+    market_prices: Optional[Sequence[MarketPrice]] = None,
 ) -> Optional[SpoofingSignal]:
     """
     orders: all order EVENTS for ONE account in ONE instrument within the
@@ -134,10 +130,12 @@ def detect_spoofing_for_account(
     FINAL state before computing ratios, so a placed+cancelled pair isn't
     double-counted as two distinct orders.
 
-    market_prints: the instrument's trade tape (see market_prints_from_orders),
-    used to measure price impact. Without it, impact cannot be measured and
-    no signal is raised — the account's own limit prices are not evidence
-    that the market moved.
+    market_prices: (timestamp, price) trades in the instrument by OTHER
+    participants during the window (see market_prices_from_orders). The
+    account's own limit prices are never used as impact. If no market prices
+    are given, or none fall around the resting period, price_impact_pct is
+    None: the price-impact condition and its score weight are skipped and the
+    explanation says impact was not measured.
     """
     if not orders:
         return None
@@ -168,8 +166,8 @@ def detect_spoofing_for_account(
     size_multiple = max_order_qty / baseline_size if baseline_size > 0 else 0.0
 
     cancelled_orders = [o for o in resolved_orders if o.status == OrderStatus.CANCELLED]
-    price_impact_pct = 0.0
-    if cancelled_orders and market_prints:
+    price_impact_pct: Optional[float] = None
+    if cancelled_orders and market_prices:
         first_seen: dict[str, datetime] = {}
         for o in orders:
             first_seen.setdefault(o.exchange_order_id, o.timestamp)
@@ -178,8 +176,7 @@ def detect_spoofing_for_account(
         spoof_side = OrderSide.BUY if buy_value >= sell_value else OrderSide.SELL
         rest_start = min(first_seen[o.exchange_order_id] for o in cancelled_orders)
         rest_end = max(o.timestamp for o in cancelled_orders)
-        measured = _market_impact_pct(market_prints, account_id, spoof_side, rest_start, rest_end)
-        price_impact_pct = measured or 0.0
+        price_impact_pct = _market_impact_pct(market_prices, spoof_side, rest_start, rest_end)
 
     # Did they execute meaningfully on the opposite side of the cancelled bulk?
     cancelled_sides = {
@@ -195,7 +192,7 @@ def detect_spoofing_for_account(
     passes_threshold = (
         cancel_ratio >= MIN_CANCEL_RATIO
         and size_multiple >= MIN_SIZE_MULTIPLE
-        and price_impact_pct >= MIN_PRICE_IMPACT_PCT
+        and (price_impact_pct is None or price_impact_pct >= MIN_PRICE_IMPACT_PCT)
     )
     if not passes_threshold:
         return None
@@ -207,7 +204,8 @@ def detect_spoofing_for_account(
         1.0,
         0.45 * min(cancel_ratio, 1.0)
         + 0.25 * min(size_multiple / 10.0, 1.0)
-        + 0.20 * min(price_impact_pct / 5.0, 1.0)
+        # No measurable impact → no impact credit (score is not re-normalised up).
+        + (0.20 * min(price_impact_pct / 5.0, 1.0) if price_impact_pct is not None else 0.0)
         + (0.10 if opposite_side_executed else 0.0),
     )
 
@@ -216,9 +214,18 @@ def detect_spoofing_for_account(
         f"for {instrument.symbol} ({instrument.exchange}), then cancelled "
         f"{cancel_ratio*100:.1f}% of that value. Peak order size was "
         f"{size_multiple:.1f}x the instrument's 30-day average order size. "
-        f"The market price (trades by other participants) moved "
-        f"{price_impact_pct:.2f}% toward the cancelled orders' side while they were resting."
     )
+    if price_impact_pct is None:
+        explanation += (
+            "Price impact was NOT measured: no market trades by other participants "
+            "were available around the resting period, so this signal rests on "
+            "cancellation and size alone."
+        )
+    else:
+        explanation += (
+            f"The market price (trades by other participants) moved "
+            f"{price_impact_pct:.2f}% toward the cancelled orders' side while they were resting."
+        )
     if opposite_side_executed:
         explanation += (
             " The account also executed trades on the opposite side of the "
@@ -262,7 +269,6 @@ def run_spoofing_detection(
         return []
 
     all_orders = sorted(all_orders, key=lambda o: o.timestamp)
-    prints = market_prints_from_orders(all_orders)
     by_account: dict[str, list[Order]] = {}
     for o in all_orders:
         by_account.setdefault(o.account_id, []).append(o)
@@ -271,7 +277,16 @@ def run_spoofing_detection(
     step = length / WINDOW_STEP_FRACTION
 
     signals = []
+    baseline_size = instrument.avg_order_size_30d or 1.0
     for account_id, orders in by_account.items():
+        # Only accounts that could pass the cancel + size checks need a tape;
+        # building one per account for every account is O(accounts x orders).
+        could_fire = any(o.status == OrderStatus.CANCELLED for o in orders) and (
+            max(o.quantity for o in orders) / baseline_size >= MIN_SIZE_MULTIPLE
+        )
+        if not could_fire:
+            continue
+        prices = market_prices_from_orders(all_orders, exclude_account=account_id)
         times = [o.timestamp for o in orders]
         end = times[-1]
         cursor = times[0]
@@ -281,7 +296,7 @@ def run_spoofing_detection(
             window_orders = orders[bisect_left(times, cursor):bisect_left(times, window_end)]
             signal = (
                 detect_spoofing_for_account(
-                    window_orders, instrument, cursor, window_end, market_prints=prints
+                    window_orders, instrument, cursor, window_end, market_prices=prices
                 )
                 if window_orders else None
             )

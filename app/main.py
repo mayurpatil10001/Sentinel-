@@ -97,21 +97,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# The dashboard and console are served from this app (/dashboard, /console),
-# so only same-machine origins need access by default. Add others (comma-
-# separated) with SENTINEL_CORS_ORIGINS. No cookies are used — auth is the
-# X-API-Key header (app/security/api_auth.py) — so credentials stay off.
-import os as _os
-
-_DEFAULT_ORIGINS = "http://127.0.0.1:8000,http://localhost:8000"
-_cors_origins = [
-    o.strip()
-    for o in _os.environ.get("SENTINEL_CORS_ORIGINS", _DEFAULT_ORIGINS).split(",")
-    if o.strip()
-]
+# Only same-machine browser origins (http://127.0.0.1 / http://localhost, any
+# port). No cookies are used — auth is the X-API-Key header
+# (app/security/api_auth.py) — so credentials stay off.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_cors_origins,
+    allow_origin_regex=r"^http://(127\.0\.0\.1|localhost)(:\d+)?$",
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
     allow_headers=["Content-Type", "X-API-Key"],

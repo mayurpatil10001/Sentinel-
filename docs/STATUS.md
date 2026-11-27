@@ -1,10 +1,10 @@
 # NIRIKSHAK: AIML-Powered Financial Market Surveillance and Manipulation Detection System
 ## Project Status
 
-> **Generated:** 2026-11-28 02:10 IST (Phase 0 complete)  
+> **Generated:** 2026-11-28 02:38 IST (Phase 0 complete, aligned with NIRIKSHAK_BUILD_PROMPT.md)  
 > **Method:** Numbers copied from a real `pytest` run. No value typed by hand.  
 > **Suite command:** `python -m pytest tests/ -q --tb=short`  
-> **Result (last run):** `583 passed, 4 deselected, 4 warnings in 287.71s (0:04:47)`
+> **Result (last run):** `576 passed, 4 deselected, 4 warnings in 194.12s (0:03:14)`
 
 ---
 
@@ -19,7 +19,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | E1 | Old Fyers app secret in git history (commits 720b9ad, 6f68912, 93f727e) | ⚠️ **Partial** — Secret rotated by user. R3-A: scanner files (`tests/test_security_secrets.py`, `.github/hooks/pre-commit`) no longer contain literal credential values; structural patterns used instead; `scripts/install_hooks.sh` created; CI hook test added. History purge pending user action (see `docs/SECURITY_HISTORY_REWRITE.md` — Step 0 must be run AFTER this commit). GitHub may still cache old objects via PR refs; contact GitHub Support after force-push. | — |
 | E2 | Token stored as plain JSON at repo root `.fyers_token.json`; path wrong in docs | ✅ Fixed — default path `~/.sentinel/fyers_token.json` (outside repo), env override `SENTINEL_TOKEN_PATH`; gitignored under `**/.fyers_token.json` | `543c54e` |
 | E3 | `pip install -r requirements.txt` fails: `requests==2.32.3` vs broker SDK conflict | ✅ Fixed — requests pin loosened; broker SDKs moved to `requirements-brokers.txt` | `cdde3f0` |
-| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **583 passed** | `cdde3f0` |
+| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **576 passed** | `cdde3f0` |
 | E5 | `test_concurrent_same_window_detection_produces_one_alert` fails 5/6 runs | ✅ Fixed — passes 50/50 consecutive runs | `cdde3f0` |
 | E6 | UNIQUE constraint on `(instrument_id, pattern_type, event_date)` bypassed when `event_date=NULL` | ✅ Fixed — `event_date NOT NULL`, `create_or_update_alert()` enforced everywhere. Phase 0: same-day re-fire no longer crashes (`670a5fa`); old DBs backfilled with IST dates, collisions merged and audited, unique index ensured (`b84255e`) | `cdde3f0`, `670a5fa`, `b84255e` |
 | E7 | `pytest` modifies tracked files (`guard_audit.log`, `phase8_calibration.json`) | ✅ Fixed — audit log → `runtime/`; calibration JSON gitignored; cleanliness test added | `543c54e` |
@@ -41,23 +41,23 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | Watch-report HTML escaping (stored XSS) | ✅ | `670a5fa` |
 | Scheduler scan off the event loop; DB session opened in the worker thread | ✅ | `670a5fa`, `c8bff91` |
 | `event_date` migration: IST backfill, collision merge + audit log, unique index | ✅ | `b84255e` |
-| Spoofing price impact from other participants' trades (not own limit prices) | ✅ | `b9cab8e`, demo `b52af8b` |
+| Spoofing price impact from market prices (`market_prices`, own fills excluded); no market prices → `price_impact_pct=None`, condition and weight skipped, explanation says so | ✅ | `b9cab8e`, `b52af8b`, phase-0 commit |
 | Spoofing: overlapping sliding windows, one signal per episode | ✅ | `e81bd1a` |
 | Spoofing: `order_ids` one per order | ✅ | `e81bd1a` |
-| API auth (`SENTINEL_API_KEY` / `X-API-Key`; localhost-only when unset), CORS tightened | ✅ | `afda334` |
+| API: bind 127.0.0.1 (uvicorn default / `start_dashboard.bat`); CORS only `http://127.0.0.1` / `http://localhost` (any port); every POST/PATCH (+ evidence/audit GETs) requires `X-API-Key` = `SENTINEL_API_KEY`, 503 when unset | ✅ | `afda334`, phase-0 commit |
 | Full live scan is `POST /api/live/scan` (it writes alerts) | ✅ | `e20520a` |
 | Pickle removed (pseudo-ML models dropped) | ✅ | phase-0: remove pickled pseudo-ML models |
 | `graphify-out/` untracked + gitignored | ✅ | `9aeca74` |
-| Debug scripts archived to `archive/` | ✅ | `9aeca74` |
+| Debug scripts archived to `tools/archive/` (incl. `diag_symbol_repr.py`, `rerun_case_c2.py`) | ✅ | `9aeca74`, phase-0 commit |
 | MIT `LICENSE` | ✅ | `9aeca74` |
-| README test badge matches a measured run | ✅ | `9aeca74`, phase-0 commit |
+| README hand-typed test counts removed (badge + table); README points to this file | ✅ | phase-0 commit |
 
 ---
 
-## Test Suite Breakdown (583 total)
+## Test Suite Breakdown (576 total)
 
-> Source: `python -m pytest tests/ -q --tb=short` — 2026-11-28 02:10 IST  
-> **583 passed, 4 deselected, 4 warnings in 287.71s**  
+> Source: `python -m pytest tests/ -q --tb=short` — 2026-11-28 02:38 IST  
+> **576 passed, 4 deselected, 4 warnings in 194.12s**  
 > Per-file counts from `python -m pytest tests/ --collect-only -q`.
 
 | Test file | Tests |
@@ -69,7 +69,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `stress/test_malformed_data.py` | 15 |
 | `test_alert_rate_noise.py` | 6 |
 | `test_alerts_phase5.py` | 29 |
-| `test_api_auth.py` | 48 |
+| `test_api_auth.py` | 40 |
 | `test_detection_phase2.py` | 19 |
 | `test_detection_phase3.py` | 27 |
 | `test_event_date_migration.py` | 5 |
@@ -92,7 +92,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `test_review_fixes.py` | 7 |
 | `test_security_pii.py` | 37 |
 | `test_security_secrets.py` | 3 |
-| `test_spoofing_price_impact.py` | 18 |
+| `test_spoofing_price_impact.py` | 19 |
 | `test_spoofing_windows.py` | 4 |
 
 **4 deselected** = tests marked `live` (need network / Fyers credentials; excluded by `addopts = -m "not live"`)  

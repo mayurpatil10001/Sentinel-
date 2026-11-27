@@ -4,7 +4,7 @@ tests/test_api_auth.py
 X-API-Key protection (app/security/api_auth.py) and CORS (app/main.py).
 
   - SENTINEL_API_KEY set: protected routes need the right X-API-Key (401 otherwise).
-  - SENTINEL_API_KEY unset: protected routes answer localhost only (403 otherwise).
+  - SENTINEL_API_KEY unset: protected routes return 503 with a clear message.
   - Read-only routes stay open.
   - CORS only allows the configured origins.
 """
@@ -93,21 +93,30 @@ def test_key_set_wrong_key_is_401(client, monkeypatch, method, path, body):
 def test_key_set_right_key_passes_auth(client, monkeypatch, method, path, body):
     monkeypatch.setenv(api_auth.API_KEY_ENV, KEY)
     # Past auth the handler runs: 404 for the unknown alert, 503 for no Fyers, etc.
-    assert _call(client, method, path, body, {"X-API-Key": KEY}).status_code not in (401, 403)
+    resp = _call(client, method, path, body, {"X-API-Key": KEY})
+    assert resp.status_code != 401
+    assert api_auth.API_KEY_ENV + " is not set" not in resp.text
 
 
 @pytest.mark.parametrize("method,path,body", PROTECTED)
-def test_no_key_remote_client_is_403(client, monkeypatch, method, path, body):
+def test_no_key_configured_is_503(client, monkeypatch, method, path, body):
     monkeypatch.delenv(api_auth.API_KEY_ENV, raising=False)
-    # TestClient's client host is "testclient", i.e. not loopback.
-    assert _call(client, method, path, body).status_code == 403
+    resp = _call(client, method, path, body, {"X-API-Key": "anything"})
+    assert resp.status_code == 503
+    assert api_auth.API_KEY_ENV in resp.json()["detail"]
 
 
-@pytest.mark.parametrize("method,path,body", PROTECTED)
-def test_no_key_localhost_passes_auth(client, monkeypatch, method, path, body):
-    monkeypatch.delenv(api_auth.API_KEY_ENV, raising=False)
-    monkeypatch.setattr(api_auth, "_LOOPBACK", api_auth._LOOPBACK | {"testclient"})
-    assert _call(client, method, path, body).status_code not in (401, 403)
+def test_every_state_changing_route_requires_the_key():
+    # Guards future endpoints too: any POST/PATCH/PUT/DELETE must be protected.
+    from fastapi.routing import APIRoute
+
+    unprotected = [
+        f"{sorted(r.methods)} {r.path}"
+        for r in app.routes
+        if isinstance(r, APIRoute) and r.methods & {"POST", "PATCH", "PUT", "DELETE"}
+        and not any(d.call is api_auth.require_api_key for d in r.dependant.dependencies)
+    ]
+    assert unprotected == []
 
 
 def test_read_only_routes_stay_open(client, monkeypatch):
@@ -125,8 +134,12 @@ def test_cors_allows_local_origin_only(client):
     assert ok.headers.get("access-control-allow-origin") == "http://localhost:8000"
     assert "access-control-allow-credentials" not in ok.headers
 
-    evil = client.options("/api/alerts/x/status", headers={"Origin": "https://evil.example", **preflight})
-    assert "access-control-allow-origin" not in evil.headers
+    other_port = client.options("/api/alerts/x/status", headers={"Origin": "http://127.0.0.1:5173", **preflight})
+    assert other_port.headers.get("access-control-allow-origin") == "http://127.0.0.1:5173"
+
+    for origin in ("https://evil.example", "http://localhost.evil.example", "https://localhost"):
+        resp = client.options("/api/alerts/x/status", headers={"Origin": origin, **preflight})
+        assert "access-control-allow-origin" not in resp.headers, origin
 
 
 def test_full_scan_is_post_only(client, monkeypatch):
