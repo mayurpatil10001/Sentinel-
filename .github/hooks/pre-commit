@@ -1,32 +1,40 @@
 #!/usr/bin/env bash
 # .git/hooks/pre-commit
-# =====================
+# ========================
 # Runs on every `git commit`. Blocks the commit if hardcoded credentials
 # are found in staged files or if the secret-scan test fails.
 #
-# Install: cp .github/hooks/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+# Install: bash scripts/install_hooks.sh
 # Or use:  git config core.hooksPath .github/hooks
 #
 # Requires: Python 3.11+, pytest, the project venv activated.
+#
+# SECURITY NOTE: This hook scans for STRUCTURAL PATTERNS that match the shape
+# of credentials (format, assignment context) — it does NOT contain the literal
+# secret values. Storing the literal values here would defeat the purpose.
 
 set -e
 
 echo "→ Running credential scan on staged files..."
 
-# 1. Check staged files for forbidden patterns
-FORBIDDEN_PATTERNS=(
-    "O06AUI9GFX"
-    "FAA25578"
+# 1. Check staged files for forbidden patterns using structural grep patterns.
+#    These patterns match the FORMAT of credentials, not specific known values.
+FORBIDDEN_GREP_PATTERNS=(
+    "(FYERS_SECRET|APP_SECRET|SECRET_ID)\s*=\s*['\"][A-Z0-9]{8,}['\"]"
+    "[A-Z0-9]{6,10}-[0-9]{3}"
+    "(BROKER|CLIENT|ACCOUNT).*=\s*['\"][A-Z]{2,3}[0-9]{4,6}['\"]"
 )
 
 STAGED=$(git diff --cached --name-only --diff-filter=ACM)
 
-for pattern in "${FORBIDDEN_PATTERNS[@]}"; do
-    for file in $STAGED; do
-        if [ -f "$file" ] && grep -q "$pattern" "$file" 2>/dev/null; then
-            echo "❌ BLOCKED: '$pattern' found in staged file: $file"
+for file in $STAGED; do
+    if [ ! -f "$file" ]; then
+        continue
+    fi
+    for pattern in "${FORBIDDEN_GREP_PATTERNS[@]}"; do
+        if grep -qE "$pattern" "$file" 2>/dev/null; then
+            echo "❌ BLOCKED: Potential hardcoded credential matched pattern '$pattern' in staged file: $file"
             echo "   Remove the hardcoded credential and use an environment variable."
-            echo "   If this is a test fixture, use a clearly fake value (e.g. FAKE_SECRET_XYZ)."
             exit 1
         fi
     done
@@ -42,4 +50,3 @@ fi
 
 echo "✓ Credential scan passed."
 exit 0
-

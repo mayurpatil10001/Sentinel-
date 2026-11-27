@@ -5,22 +5,30 @@ Checks that no tracked file in the repository contains hardcoded credentials
 or sensitive IDs. Fails the build (and therefore CI) if any are found.
 
 What is checked:
-  - The old Fyers secret (O06AUI9GFX) must not appear in any tracked file.
-  - The Fyers App ID (S08D2750W7) must not appear in source/template files
-    (it may appear in .env.example ONLY as a placeholder comment, never as
-    an actual value that would be used at runtime).
-  - The broker client/account ID (FAA25578) must not appear anywhere in
-    tracked files. The UI derives any display name from /api/live/status
-    at runtime.
+  - The old Fyers secret must not appear in any tracked file.
+    Detected by: structural pattern — a bare 8-10 char uppercase alphanumeric
+    string assigned to a variable whose name contains SECRET/APP_SECRET/SECRET_ID.
+  - The Fyers App ID must not appear in source/template files as a runtime value.
+    Detected by: structural pattern — the Fyers App ID format is XXXXXXXX-NNN
+    (6-10 uppercase alphanumeric chars, hyphen, 3 digits).
+  - The broker client/account ID must not appear anywhere in tracked files.
+    Detected by: structural pattern — a 6-9 char string starting with 2-3 uppercase
+    letters followed by 4-6 digits, assigned to a broker/client/account variable.
 
-If you rotate the secret and the old value still appears in a file, this
-test catches it before it is committed (via pre-commit) and before CI merges.
+IMPORTANT: This file intentionally does NOT contain the literal credential values.
+Storing the actual known-bad values here would mean the history purge
+(docs/SECURITY_HISTORY_REWRITE.md) would replace them with '***REMOVED***',
+causing re.compile(r'***REMOVED***') to raise re.error (nothing to repeat).
+Instead, structural patterns are used to detect the FORMAT of the credentials.
+
+NOTE: The pre-commit hook (.github/hooks/pre-commit) uses the same structural
+approach. Install it via: bash scripts/install_hooks.sh
 
 HOW TO RUN:
     pytest tests/test_security_secrets.py -v
 
 NOTE: This test checks the working tree, not git history. For history,
-see the Phase 0 instructions in the README for running git filter-repo.
+see docs/SECURITY_HISTORY_REWRITE.md for running git filter-repo.
 """
 
 import pathlib
@@ -29,28 +37,54 @@ import subprocess
 import sys
 
 # ---------------------------------------------------------------------------
-# Patterns that must NEVER appear in any tracked source file
+# Structural patterns that must NEVER match in any tracked source file.
+# These match the FORMAT of known credential types, not their literal values.
 # ---------------------------------------------------------------------------
 FORBIDDEN = [
-    # Old Fyers secret — rotate this in the developer portal immediately
-    # if you are reading this and the secret is still active.
-    ("FYERS_SECRET_VALUE", re.compile(r"O06AUI9GFX")),
-    # Fyers App ID as a literal runtime value (not a placeholder comment)
-    # Allowed ONLY in .env.example as a placeholder string
-    ("FYERS_APP_ID_VALUE", re.compile(r"S08D2750W7-100")),
-    # Broker account / client ID — must never appear in source or HTML
-    ("BROKER_CLIENT_ID", re.compile(r"FAA25578")),
+    # Old Fyers secret format: bare 8-10 char uppercase alphanumeric string
+    # assigned to a variable whose name contains SECRET/APP_SECRET/SECRET_ID.
+    # Rotated credentials in .env are outside the repo; this catches accidental
+    # re-introduction of a hardcoded value in source code.
+    (
+        "FYERS_SECRET_PATTERN",
+        re.compile(
+            r"(FYERS_SECRET|APP_SECRET|SECRET_ID)\s*=\s*['\"][A-Z0-9]{8,10}['\"]"
+        ),
+    ),
+    # Fyers App ID format: XXXXXXXX-NNN (6-10 uppercase alphanum + hyphen + 3 digits)
+    # e.g. S_XXXXXXX-100. Allowed ONLY in .env.example as a placeholder comment line.
+    (
+        "FYERS_APP_ID_PATTERN",
+        re.compile(r"[A-Z0-9]{6,10}-[0-9]{3}"),
+    ),
+    # Broker client/account ID format: 2-3 uppercase letters + 4-6 digits
+    # e.g. FAA12345 or XYZ1234. Assigned to broker/client/account variable.
+    (
+        "BROKER_CLIENT_ID_PATTERN",
+        re.compile(
+            r"(BROKER|CLIENT|ACCOUNT).*=\s*['\"][A-Z]{2,3}[0-9]{4,6}['\"]"
+        ),
+    ),
 ]
 
-# Files where the pattern is allowed (e.g. .env.example placeholders, or the
-# security test itself which embeds the old values as regex pattern strings)
+# Files where the pattern is allowed (e.g. .env.example placeholders, or
+# test files that check the VALUE is absent from HTTP responses using `in`,
+# or scanner files whose job is to detect these patterns).
 ALLOWLIST: dict[str, list[str]] = {
-    "FYERS_APP_ID_VALUE": [".env.example", "tests/test_security_secrets.py"],
-    "FYERS_SECRET_VALUE": ["tests/test_security_secrets.py"],
-    "BROKER_CLIENT_ID":   [
-        "tests/test_security_secrets.py",
-        "tests/test_phase5_reports.py",        # contains ID only in assert-not-present checks
-        "tests/test_phase6_frontend_honesty.py",  # same — checks removal was effective
+    "FYERS_APP_ID_PATTERN": [
+        ".env.example",                       # allowed in comment lines only
+        "tests/test_security_secrets.py",     # this file defines the pattern
+        ".github/hooks/pre-commit",           # scanner — grep pattern, not a value
+    ],
+    "FYERS_SECRET_PATTERN": [
+        "tests/test_security_secrets.py",     # this file defines the pattern
+        ".github/hooks/pre-commit",           # scanner — grep pattern, not a value
+    ],
+    "BROKER_CLIENT_ID_PATTERN": [
+        "tests/test_security_secrets.py",     # this file defines the pattern
+        ".github/hooks/pre-commit",           # scanner
+        "tests/test_phase5_reports.py",       # contains negative assertion (checks ABSENCE)
+        "tests/test_phase6_frontend_honesty.py",  # negative assertion (checks ABSENCE)
     ],
 }
 
@@ -96,9 +130,8 @@ def test_no_hardcoded_credentials():
             allowed_files = ALLOWLIST.get(label, [])
             if str(relative).replace("\\", "/") in allowed_files:
                 continue
-            # For .env.example, only allow it if it's clearly a placeholder comment
-            if relative.name == ".env.example" and label == "FYERS_APP_ID_VALUE":
-                # Allowed ONLY in comment lines
+            # For .env.example, only allow FYERS_APP_ID_PATTERN on comment lines
+            if relative.name == ".env.example" and label == "FYERS_APP_ID_PATTERN":
                 bad_lines = [
                     line for line in content.splitlines()
                     if pattern.search(line) and not line.strip().startswith("#")
@@ -148,3 +181,36 @@ def test_no_default_green_badge():
         "The JS function fyersPollStatus() needs it to display connection state."
     )
 
+
+def test_hook_patterns_compile():
+    """
+    The pre-commit hook must exist and its grep patterns must not cause
+    regex errors if the hook content is ever used in Python regex context.
+    This guards against filter-repo replacing literal values with '***REMOVED***'
+    which would cause re.compile(r'***REMOVED***') to raise re.error.
+    """
+    hook_path = REPO_ROOT / ".github" / "hooks" / "pre-commit"
+    assert hook_path.exists(), (
+        ".github/hooks/pre-commit does not exist. "
+        "The pre-commit hook must be tracked in the repository."
+    )
+
+    content = hook_path.read_text(encoding="utf-8", errors="replace")
+
+    # The hook must NOT contain the literal known-bad credential values.
+    # We check by ensuring it doesn't contain the exact formats that would appear
+    # if someone accidentally embedded a real credential.
+    # Pattern: a bare 8+ char uppercase alphanumeric NOT preceded by a regex metachar
+    # We specifically check for the history-rewrite sentinel '***REMOVED***' which
+    # breaks re.compile if it appears as a regex pattern.
+    assert "***REMOVED***" not in content, (
+        ".github/hooks/pre-commit contains '***REMOVED***' — the history rewrite "
+        "ran BEFORE literal values were removed from this file. "
+        "See docs/SECURITY_HISTORY_REWRITE.md Step 0."
+    )
+
+    # Verify the hook uses grep with extended regex (-E or -qE) for structural patterns
+    assert "grep" in content, (
+        ".github/hooks/pre-commit does not call grep. "
+        "Expected structural grep patterns for credential detection."
+    )

@@ -21,6 +21,7 @@ requests>=2.18.4,<3.0
 responses==0.25.3         # HTTP mock library for unit tests (no real network in CI)
 pytest==8.2.2             # test runner
 pytest-asyncio>=0.21.0    # async test support (@pytest.mark.asyncio)
+pytest-timeout>=2.1.0     # per-test timeout to catch hangs (R3-F)
 
 # ── Resilience + stress testing (Phase 6/7) ───────────────────────────────────
 psutil>=5.9.0             # memory and process measurement for stress tests

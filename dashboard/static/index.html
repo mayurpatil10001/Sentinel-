@@ -1272,7 +1272,7 @@ button { cursor: pointer; }
                   <th>Manipulation Pattern</th>
                   <th>PFUTP Category</th>
                   <th>Severity</th>
-                  <th title="Anomaly Score: Isolation Forest percentile among this symbol's own session history, computed on raw OHLCV features (volume ratio, return z-score, range, gap). Higher = more unusual. This is NOT a manipulation probability.">Anomaly Score</th>
+                  <th title="Combined Rule Score — a weighted average of individual detector scores. This is NOT an ML anomaly detector.">Rule Score</th>
                   <th>Accounts</th>
                   <th>Lifecycle Status</th>
                   <th>Window</th>
@@ -1783,7 +1783,7 @@ function renderCommandCenter() {
             ${esc(a.instrument_symbol)} <span style="font-weight:500;color:var(--text-dim);">· ${esc(a.pattern_type.replace(/_/g, ' '))}</span>
           </div>
           <div style="font-size:10px;color:var(--text-muted);margin-top:2px;font-family:var(--font-mono);">
-            Heuristic: ${(a.score ?? 0).toFixed(3)}${a.ml_anomaly_score != null ? ' · IF: ' + a.ml_anomaly_score.toFixed(3) : ''} · ${timeAgo(a.window_end || a.window_start)} · ${esc(a.status)}
+            Rule Score: ${(a.score ?? 0).toFixed(3)}${a.ml_anomaly_score != null ? ' · Combined: ' + a.ml_anomaly_score.toFixed(3) : ''} · ${timeAgo(a.window_end || a.window_start)} · ${esc(a.status)}
           </div>
         </div>
         ${sevPill(a.severity)}
@@ -1856,11 +1856,9 @@ function filterAlertsQueue() {
   }
 
   tbody.innerHTML = filtered.map(a => {
-    let pfutp = 'Reg 4(2)(a)';
-    if (a.pattern_type.includes('circular'))  pfutp = 'Reg 4(2)(a)';
-    else if (a.pattern_type.includes('pump')) pfutp = 'Reg 4(2)(a)/(e)';
-    else if (a.pattern_type.includes('pinning')) pfutp = 'Reg 4(2)(a)/(e)';
-    else if (a.pattern_type.includes('oi_') || a.pattern_type.includes('basis')) pfutp = 'Reg 4(2)(e)';
+    let pfutp = 'Unusual activity — a statistical outlier. Not a finding of manipulation.';
+    // Note: PFUTP clause text removed from live UI (R3-B). Clause references appear
+    // only in SAR exports (sebi_report.py), labelled informational and unverified.
 
     // Phase 4: SAMPLE DATA badge for synthetic_demo rows
     const sampleBadge = a.is_sample_data
@@ -1879,7 +1877,7 @@ function filterAlertsQueue() {
         <td><strong style="color:#fff;">${esc(a.pattern_type.replace(/_/g, ' '))}</strong>${occBadge}</td>
         <td><span class="tag tag-medium">${pfutp}</span></td>
         <td>${sevPill(a.severity)}</td>
-        <td>${(() => { const hS = (a.score ?? 0).toFixed(3); const sc = a.score > 0.8 ? 'var(--crimson)' : 'var(--amber)'; const anomaly = a.ml_anomaly_score != null   ? `<span class='tag tag-low' style='font-size:9px;margin-left:4px;'      title='Anomaly Score (Isolation Forest on raw OHLCV features — not a manipulation probability)'>IF:${a.ml_anomaly_score.toFixed(3)}</span>`   : (a.score_method === 'heuristic' || !a.score_method) ? `<span style='font-size:9px;color:var(--text-dim);margin-left:4px;' title='No anomaly model trained yet'>—</span>` : `<span style='font-size:9px;color:var(--text-dim);margin-left:4px;'>training…</span>`; return `<span style='font-family:var(--font-mono);font-size:11.5px;color:${sc};'   title='Rule score (heuristic statistical detector)'>${hS}</span>${anomaly}`; })()} </td>
+        <td>${(() => { const hS = (a.score ?? 0).toFixed(3); const sc = a.score > 0.8 ? 'var(--crimson)' : 'var(--amber)'; const combined = a.ml_anomaly_score != null   ? `<span class='tag tag-low' style='font-size:9px;margin-left:4px;'      title='Combined Rule Score (weighted average of detector outputs — not an ML anomaly detector)'>${a.ml_anomaly_score.toFixed(3)}</span>`   : (a.score_method === 'rule_score_rescaling' || a.score_method === 'heuristic' || !a.score_method) ? `` : `<span style='font-size:9px;color:var(--text-dim);margin-left:4px;'>—</span>`; return `<span style='font-family:var(--font-mono);font-size:11.5px;color:${sc};'   title='Combined rule score — weighted average of individual detector scores. NOT an ML anomaly detector.'>${hS}</span>${combined}`; })()} </td>
         <td>${a.accounts_involved ?? '—'}</td>
         <td>${statusPill(a.status)}</td>
         <td>${eventDate ? timeAgo(eventDate) : '—'}</td>
@@ -2181,12 +2179,9 @@ function switchDosTab(tabName) {
   const harmEst = (a.score || 0.8) * 350000;
 
   if (tabName === 'summary') {
-    let pfutp = 'Regulation 4(2)(a) — Creating artificial volume / false or misleading appearance of trading';
-    if (a.pattern_type.includes('circular'))  pfutp = 'Regulation 4(2)(a) — Creating artificial volume / false or misleading appearance of trading';
-    else if (a.pattern_type.includes('pump')) pfutp = 'Regulation 4(2)(a)/(e) — Creating artificial demand / price manipulation through coordinated buying';
-    else if (a.pattern_type.includes('pinning')) pfutp = 'Regulation 4(2)(a)/(e) — Manipulating spot price near option strike to minimise option payout';
-    else if (a.pattern_type.includes('oi_concentration') || a.pattern_type.includes('oi_iv')) pfutp = 'Regulation 4(2)(e) — Manipulating price through derivatives positioning';
-    else if (a.pattern_type.includes('basis')) pfutp = 'Regulation 4(2)(e) — Futures price manipulation affecting spot-futures relationship';
+    // Note: PFUTP clause text removed from live dossier UI (R3-B).
+    // Clause references appear only in SAR exports (sebi_report.py), labelled
+    // informational and unverified. See app/regulatory_reference.py.
 
     body.innerHTML = `
       <div style="display:grid;grid-template-columns:repeat(2, 1fr);gap:12px;margin-bottom:18px;">
@@ -2198,9 +2193,9 @@ function switchDosTab(tabName) {
           </div>
         </div>
         <div class="card card-pad">
-          <div style="font-size:10px;text-transform:uppercase;color:var(--text-dim);margin-bottom:4px;" title="Anomaly Score: Isolation Forest percentile on raw OHLCV features (volume ratio, return z-score, high-low range/ATR, gap, close location). Trained on ALL sessions — not just flagged ones. Higher = more unusual relative to this symbol's own history. NOT a manipulation probability.">Anomaly Score</div>
-          <div style="font-family:var(--font-mono);font-size:20px;font-weight:800;color:#fff;">${a.ml_anomaly_score != null ? a.ml_anomaly_score.toFixed(4) : '—'}</div>
-          <div style="font-size:10px;color:var(--text-dim);margin-top:4px;">${a.score_method === 'heuristic+if' ? 'Isolation Forest (raw OHLCV)' : a.score_method === 'heuristic' || !a.score_method ? 'Heuristic only — no IF score' : a.score_method}</div>
+          <div style="font-size:10px;text-transform:uppercase;color:var(--text-dim);margin-bottom:4px;" title="Combined Rule Score — a weighted average of individual detector scores. This is NOT an ML anomaly detector.">Combined Rule Score</div>
+          <div style="font-family:var(--font-mono);font-size:20px;font-weight:800;color:#fff;">${a.ml_anomaly_score != null ? a.ml_anomaly_score.toFixed(4) : (a.score ?? 0).toFixed(4)}</div>
+          <div style="font-size:10px;color:var(--text-dim);margin-top:4px;">${a.score_method === 'rule_score_rescaling' || a.score_method === 'heuristic' || !a.score_method ? 'Rule score (weighted detector average)' : a.score_method}</div>
           <div style="font-size:10px;text-transform:uppercase;color:var(--text-dim);margin-top:8px;margin-bottom:4px;">Rule Score</div>
           <div style="font-family:var(--font-mono);font-size:16px;font-weight:600;color:#fbbf24;">${(a.score ?? 0).toFixed(4)}</div>
           <div style="font-size:9px;color:var(--text-dim);margin-top:2px;font-style:italic;">Statistical heuristic — not a confirmed manipulation probability</div>
@@ -2208,9 +2203,11 @@ function switchDosTab(tabName) {
       </div>
 
       <div class="card card-pad" style="margin-bottom:18px;">
-        <div class="card-head-title" style="margin-bottom:6px;">PFUTP Regulatory Reference</div>
+        <div class="card-head-title" style="margin-bottom:6px;">Regulatory Note</div>
         <div style="background:rgba(245, 158, 11, 0.08);border:1px solid rgba(245, 158, 11, 0.25);border-radius:6px;padding:10px 14px;color:#fcd34d;font-size:12px;line-height:1.5;">
-          <strong>SEBI PFUTP Regulations, 2003:</strong> ${pfutp}
+          This alert is a <strong>statistical outlier flag</strong>. It is not a finding of manipulation.
+          Applicable SEBI PFUTP regulation references appear in the SAR export only, labelled as
+          informational and unverified. Consult legal counsel before any regulatory submission.
         </div>
       </div>
 

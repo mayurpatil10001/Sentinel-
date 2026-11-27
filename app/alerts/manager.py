@@ -135,6 +135,10 @@ def create_or_update_alert(
     window_start: datetime,
     window_end: datetime,
     explanation: str,
+    event_date=None,         # optional override; derived from window_start if None
+    ml_anomaly_score=None,   # optional rule-score-rescaling output
+    score_method: str = "rule_score_rescaling",
+    source: str = "batch",
 ) -> tuple[Alert, str]:
     """
     Creates a new Alert or updates an existing open one via deduplication.
@@ -181,9 +185,33 @@ def create_or_update_alert(
 
     tier = _escalation_tier(score, severity)
 
-    existing = find_existing_open_alert(db, instrument.id, pattern_type)
+    if event_date is not None:
+        existing = (
+            db.query(Alert)
+            .filter(
+                Alert.instrument_id == instrument.id,
+                Alert.pattern_type == pattern_type,
+                Alert.event_date == event_date,
+            )
+            .first()
+        )
+    else:
+        existing = find_existing_open_alert(db, instrument.id, pattern_type)
 
     if existing is not None:
+        if event_date is not None:
+            existing.last_seen_at = datetime.utcnow()
+            existing.occurrences = (existing.occurrences or 1) + 1
+            if score > existing.score:
+                existing.score = round(score, 4)
+                existing.severity = severity
+                existing.explanation = explanation
+            if ml_anomaly_score is not None:
+                existing.ml_anomaly_score = ml_anomaly_score
+                existing.score_method = score_method
+            db.commit()
+            db.refresh(existing)
+            return existing, "updated_score" if score > existing.score else "deduplicated"
         if score > existing.score:
             # Score update — the new observation is more severe
             old_score = existing.score
@@ -211,7 +239,7 @@ def create_or_update_alert(
             return existing, "deduplicated"
 
     # No existing open alert — create new
-    event_date = _derive_event_date(window_start)
+    effective_event_date = event_date if event_date is not None else _derive_event_date(window_start)
     alert = Alert(
         instrument_id=instrument.id,
         pattern_type=pattern_type,
@@ -220,10 +248,13 @@ def create_or_update_alert(
         accounts_involved=accounts_involved,
         window_start=window_start,
         window_end=window_end,
-        event_date=event_date,
+        event_date=effective_event_date,
         explanation=f"[TIER {tier}] {explanation}",
         status="open",
         escalated_to_sebi=False,
+        ml_anomaly_score=ml_anomaly_score,
+        score_method=score_method,
+        source=source,
     )
     db.add(alert)
     try:

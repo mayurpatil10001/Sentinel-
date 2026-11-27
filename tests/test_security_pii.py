@@ -110,6 +110,7 @@ def _make_alert(db, instrument, status="open", days_old=0) -> Alert:
         accounts_involved=["ACC001"],
         window_start=ts - timedelta(hours=1),
         window_end=ts,
+        event_date=ts.date(),
         explanation="[TIER 2] Ring detected.",
         status=status,
         escalated_to_sebi=(status == "escalated"),

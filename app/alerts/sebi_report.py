@@ -43,43 +43,28 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from app.db.models import Alert, Instrument
+from app.regulatory_reference import get_regulation_text_for_sar, PFUTP_REGISTRY
+
+
+# ── Backward-compat alias ─────────────────────────────────────────────────────
+# Tests import _REGULATION_MAP from this module. It now points to PFUTP_REGISTRY
+# (defined in app/regulatory_reference.py) filtered to the main pattern types.
+# This is an iterable of pattern type strings — used only to verify registry coverage.
+_REGULATION_MAP: dict = {
+    k: v for k, v in PFUTP_REGISTRY.items()
+    if v["reg"] != "None"   # exclude statistical-signal-only entries
+}
 
 
 # ── SEBI regulation mapping ───────────────────────────────────────────────────
+# Delegated to app/regulatory_reference.py (R3-B).
 # Pattern type → suspected SEBI regulation violated.
 # These are informational hints for the analyst — not legal conclusions.
-# Source: SEBI (Prohibition of Fraudulent and Unfair Trade Practices) Regulations 2003
-# and SEBI (Prohibition of Insider Trading) Regulations 2015.
-_REGULATION_MAP = {
-    "circular_trading": (
-        "SEBI PFUTP Regulations 2003, Regulation 4(2)(a): "
-        "Creating artificial volume / false or misleading appearance of trading."
-    ),
-    "coordinated_pump": (
-        "SEBI PFUTP Regulations 2003, Regulation 4(2)(a)/(e): "
-        "Creating artificial demand / price manipulation through coordinated buying."
-    ),
-    "oi_concentration": (
-        "SEBI PFUTP Regulations 2003, Regulation 4(2)(e): "
-        "Manipulating the price of a security through derivatives positioning."
-    ),
-    "oi_iv_decoupling": (
-        "SEBI PFUTP Regulations 2003, Regulation 4(2)(e): "
-        "Structural positioning in derivatives inconsistent with normal market behaviour."
-    ),
-    "basis_distortion": (
-        "SEBI PFUTP Regulations 2003, Regulation 4(2)(e): "
-        "Futures price manipulation affecting spot-futures relationship."
-    ),
-    "option_pinning": (
-        "SEBI PFUTP Regulations 2003, Regulation 4(2)(a)/(e): "
-        "Manipulating spot price near option strike to minimise option payout."
-    ),
-    "spoofing_layering": (
-        "SEBI PFUTP Regulations 2003, Regulation 4(2)(a): "
-        "Placing and cancelling orders to create false impression of demand/supply."
-    ),
-}
+# All clause text is marked mapping_unverified in regulatory_reference.py.
+
+def _get_regulation_text(pattern_type: str) -> str:
+    """Return informational regulation text for SAR export (from registry)."""
+    return get_regulation_text_for_sar(pattern_type)
 
 _PATTERN_DISPLAY = {
     "circular_trading": "Circular Trading / Wash Trading",
@@ -213,10 +198,7 @@ def generate_draft_sar(
         detection_window_end=(
             alert.window_end.isoformat() if alert.window_end else ""
         ),
-        suspected_regulation=_REGULATION_MAP.get(
-            pattern,
-            "SEBI PFUTP Regulations 2003 (specific regulation to be determined by analyst)"
-        ),
+        suspected_regulation=_get_regulation_text(pattern),
         pattern_description=_PATTERN_DISPLAY.get(pattern, pattern),
         anomaly_score=f"{alert.score:.4f}",
         severity=alert.severity.upper(),

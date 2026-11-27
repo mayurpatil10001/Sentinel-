@@ -29,11 +29,11 @@ from typing import Any, Dict, List, Optional, Tuple
 import pytz
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import IntegrityError
 
 from app.db.session import get_db
 from app.db.models import Alert, Instrument, InstrumentType, ScanRun
 from app.workers.detection_worker import run_detection_for_symbol, build_fyers_symbol
+from app.alerts.manager import create_or_update_alert
 
 logger = logging.getLogger(__name__)
 
@@ -94,95 +94,50 @@ def _persist_or_update(
     """
     Insert a new Alert or update an existing one for the same event_date.
 
+    Delegates to create_or_update_alert() (app/alerts/manager.py) for the
+    shared insertion/dedup logic (R3-F: single insert path).
+
     Returns (alert_object, is_new):
         is_new=True  → new row was inserted
-        is_new=False → existing row was updated (occurrences incremented)
+        is_new=False → existing row was updated or deduplicated
     """
     event_date: date = det.get("event_date") or date.today()
     w_start, w_end   = _event_window(event_date)
-    now_utc           = datetime.utcnow()
 
-    # Try to find an existing alert for this (instrument, pattern, event_date)
-    existing = (
-        db.query(Alert)
-        .filter(
-            Alert.instrument_id == instrument.id,
-            Alert.pattern_type  == det["pattern_type"],
-            Alert.event_date    == event_date,
-        )
-        .first()
+    explanation = det.get("explanation") or "Unusual activity — statistical outlier detected."
+
+    alert, action = create_or_update_alert(
+        db=db,
+        instrument=instrument,
+        pattern_type=det["pattern_type"],
+        score=det["score"],
+        severity=det["severity"],
+        accounts_involved=det.get("accounts_involved", []),
+        window_start=w_start,
+        window_end=w_end,
+        explanation=explanation,
+        event_date=event_date,
+        ml_anomaly_score=det.get("ml_anomaly_score"),
+        score_method=det.get("score_method", "rule_score_rescaling"),
+        source=source,
     )
 
-    if existing:
-        # Re-detection: update metadata, never insert duplicate
-        existing.last_seen_at = now_utc
-        existing.occurrences  = (existing.occurrences or 1) + 1
-        # Only upgrade severity/score, never downgrade
-        sev_order = {"low": 0, "medium": 1, "high": 2, "critical": 3}
-        if det["score"] > existing.score:
-            existing.score    = det["score"]
-            existing.severity = det["severity"]
-        # Always update ML score (new run = fresher model or more context)
-        if det.get("ml_anomaly_score") is not None:
-            existing.ml_anomaly_score = det["ml_anomaly_score"]
-            existing.score_method     = det.get("score_method", "heuristic")
+    if alert is None:
+        # Suppressed (below TIER_1_SCORE)
+        return None, False
+
+    # Update live-detection-specific fields that manager doesn't set
+    if action not in ("suppressed", "deduplicated"):
         try:
+            alert.last_seen_at = datetime.utcnow()
             db.commit()
-            db.refresh(existing)
+            db.refresh(alert)
         except Exception as e:
             db.rollback()
-            logger.error("Alert update failed: %s", e)
-        return existing, False
+            logger.error("Alert post-create update failed: %s", e)
 
-    # Insert new alert
-    try:
-        a = Alert(
-            id=str(uuid.uuid4()),
-            instrument_id=instrument.id,
-            pattern_type=det["pattern_type"],
-            severity=det["severity"],
-            score=det["score"],
-            ml_anomaly_score=det.get("ml_anomaly_score"),
-            score_method=det.get("score_method", "heuristic"),
-            accounts_involved=[],
-            window_start=w_start,
-            window_end=w_end,
-            event_date=event_date,
-            last_seen_at=now_utc,
-            occurrences=1,
-            explanation=det["explanation"],
-            status="open",
-            source=source,
-        )
-        db.add(a)
-        db.commit()
-        db.refresh(a)
-        return a, True
-    except IntegrityError:
-        # Race condition: another concurrent scan inserted the same row
-        db.rollback()
-        # Fetch and update it
-        existing = (
-            db.query(Alert)
-            .filter(
-                Alert.instrument_id == instrument.id,
-                Alert.pattern_type  == det["pattern_type"],
-                Alert.event_date    == event_date,
-            )
-            .first()
-        )
-        if existing:
-            existing.last_seen_at = now_utc
-            existing.occurrences  = (existing.occurrences or 1) + 1
-            try:
-                db.commit()
-            except Exception:
-                db.rollback()
-        return existing, False
-    except Exception as e:
-        db.rollback()
-        logger.error("Alert persist failed: %s", e)
-        return None, False
+    is_new = action == "created"
+    return alert, is_new
 
 
 # ---------------------------------------------------------------------------

@@ -1,18 +1,17 @@
 """
 app/ml/ohlcv_scorer.py
 ========================
-Anomaly scorer for OHLCV-based detection signals (volume_spike, price_anomaly,
-thin_volume_pump, momentum_reversal, sustained_volume).
+Rule-score rescaling for OHLCV-based detection signals.
 
-WHAT THIS IS
--------------
-An Isolation Forest that learns what a "normal" day looks like across all
-15 Sentinel watchlist symbols and 90+ sessions of Fyers daily OHLCV data.
-When a session has an unusual *combination* of signals, the IF assigns a higher
-anomaly score. This is NOT a manipulation classifier — it is anomaly detection.
+This module computes a weighted average of rule-based detector scores.
+It does NOT use an ML model and does NOT add detection capability beyond
+the rule detectors. The 'anomaly score' shown in the UI is a weighted
+combination of scores from individual rule detectors.
 
 WHAT THIS IS NOT
 -----------------
+- It does NOT run an Isolation Forest in the product path (option b of R3-C:
+  renamed to avoid false ML claims).
 - It cannot label confirmed manipulation events (we have no ground truth).
 - A high score means "unusual relative to baseline", not "confirmed manipulation".
 - Thresholds remain UNVALIDATED_HEURISTIC until backtested against real SEBI cases.
@@ -31,15 +30,13 @@ FEATURE VECTOR (7 features, schema_version=1)
 
 HOW SCORES ARE COMBINED
 ------------------------
-  mode=heuristic: weighted average across feature scores (always available)
-  mode=ml: Isolation Forest anomaly score + heuristic average, blended 50/50
-  The blend ensures that even with a trained model, domain-expert weighting
-  stays in the signal (pure IF can be overridden by outliers in the training set).
+  mode=rule_score_rescaling: weighted average across feature scores (always available)
+  IsolationForest path removed from product path per R3-C option (b).
 
 PERSISTENCE
 ------------
   Save/load from: app/ml/models/ohlcv/
-    isolation_forest.pkl  — sklearn IsolationForest
+    isolation_forest.pkl  — sklearn IsolationForest (deprecated stub, not used in production)
     metadata.json         — schema version, training date, sample count
 """
 
@@ -188,13 +185,18 @@ def build_feature_vector(
 
 class OHLCVScorer:
     """
-    Anomaly scorer for OHLCV-based detection signals.
+    Rule-score rescaler for OHLCV-based detection signals.
+
+    Computes a weighted average of detector outputs. The optional IsolationForest
+    path has been removed from the product path (option b of R3-C: renamed to
+    avoid false ML claims). score() always returns heuristic_score(),
+    method="rule_score_rescaling".
 
     Usage:
-        scorer = OHLCVScorer.load()          # loads saved model if available
-        score, method = scorer.score(fv)     # returns (float in [0,1], str)
+        scorer = OHLCVScorer.load()          # loads saved model if available (unused in production path)
+        score, method = scorer.score(fv)     # returns (float in [0,1], "rule_score_rescaling")
 
-        # To train from scratch:
+        # train()/save()/load() are deprecated stubs — not used in production:
         scorer = OHLCVScorer()
         scorer.train(feature_vectors)
         scorer.save()
@@ -211,6 +213,13 @@ class OHLCVScorer:
 
     def train(self, feature_vectors: List[OHLCVFeatureVector]) -> None:
         """
+        DEPRECATED STUB — not used in production path (R3-C option b).
+
+        The IsolationForest training path has been removed from the product path.
+        score() always uses rule_score_rescaling (heuristic weighted average).
+        This method is retained for future work only and must not be called in
+        any production code path.
+
         Fit an Isolation Forest on `feature_vectors`.
 
         RULES:
@@ -268,45 +277,32 @@ class OHLCVScorer:
 
     def score(self, fv: OHLCVFeatureVector):
         """
-        Score a feature vector. Returns (anomaly_score, method_label).
+        Score a feature vector. Returns (rule_score, method_label).
 
-        anomaly_score — float in [0, 1]
-          heuristic mode: weighted average of detector scores
-          heuristic+if:   Isolation Forest percentile, computed on raw OHLCV
-                          features (NOT on detector outputs — see note below)
-        method_label  — 'heuristic' | 'heuristic+if'
+        rule_score   — float in [0, 1]; weighted average of detector scores
+        method_label — always "rule_score_rescaling" (R3-C option b)
 
-        NOTE (E10): The current feature vector (OHLCVFeatureVector) contains
+        NOTE (R3-C): The IsolationForest path has been removed from the product
+        path (option b). score() always returns heuristic_score() with
+        method="rule_score_rescaling". The train()/save()/load() methods are
+        retained as deprecated stubs for future work but are NOT called in
+        production. This avoids false ML claims: the scorer is a rule-score
+        rescaler only, not an ML anomaly detector.
+
+        NOTE (E10): The old feature vector (OHLCVFeatureVector) contains
         only detector output scores. An IF trained on these features cannot
         flag sessions the rules missed. The ManipulationClassifier (E11) has
         been removed from this path because its positives were detector-flagged
         sessions and its inputs included the heuristic score — label leakage.
-        Until the IF is retrained on raw OHLCV features (volume ratio,
-        return z-score, range/ATR, gap, close location), it falls back to
-        heuristic mode and score_method='heuristic'.
         """
         heuristic = fv.heuristic_score()
-
-        if not self.is_trained:
-            return round(float(heuristic), 4), "heuristic"
-
-        # ── Isolation Forest ──────────────────────────────────────────────────
-        X = np.array([fv.to_array()], dtype=np.float32)
-        raw_sklearn = float(self._model.score_samples(X)[0])
-        OFFSET = 0.0
-        SCALE  = 0.5
-        if_score = float(np.clip((-raw_sklearn - OFFSET) / SCALE, 0.0, 1.0))
-
-        # NOTE: ManipulationClassifier removed from product path (E11).
-        # It used heuristic_score as an input feature → label leakage.
-        # It was not trained on confirmed manipulation ground truth and its
-        # "calibrated probability" was meaningless.
-
-        anomaly_score = float(np.clip(if_score, 0.0, 1.0))
-        return round(anomaly_score, 4), "heuristic+if"
+        return round(float(heuristic), 4), "rule_score_rescaling"
 
     def save(self, model_dir: Optional[Path] = None) -> None:
-        """Save trained model and metadata to `model_dir`."""
+        """
+        DEPRECATED STUB — not used in production path (R3-C option b).
+        Save trained model and metadata to `model_dir`.
+        """
         if not self.is_trained:
             raise RuntimeError("OHLCVScorer.save: model not trained. Call .train() first.")
 
@@ -323,8 +319,9 @@ class OHLCVScorer:
     @classmethod
     def load(cls, model_dir: Optional[Path] = None) -> "OHLCVScorer":
         """
+        DEPRECATED STUB — not used in production path (R3-C option b).
         Load a saved model. Returns an untrained scorer if no model found
-        (falls back to heuristic mode — does NOT raise on missing model).
+        (falls back to rule_score_rescaling mode — does NOT raise on missing model).
         """
         d = Path(model_dir or _DEFAULT_MODEL_DIR)
         meta_path  = d / "metadata.json"

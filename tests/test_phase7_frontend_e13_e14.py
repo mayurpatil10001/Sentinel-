@@ -156,46 +156,37 @@ class TestPFUTPClauses:
         )
 
     def test_circular_mapped_to_4_2_a(self, html):
-        """Circular trading must be mapped to 4(2)(a) in the JS clause builder."""
-        # Find the pfutp clause assignment block for circular
-        circular_block = re.search(
-            r"circular.*?pfutp\s*=\s*['\"]([^'\"]+)['\"]",
-            html, re.DOTALL
-        )
-        if circular_block:
-            assert "4(2)(a)" in circular_block.group(1), (
-                f"Circular trading PFUTP clause is {circular_block.group(1)!r}. "
-                f"Expected to contain '4(2)(a)'. E13 fix incomplete."
+        """R3-B: Live alert JS must NOT assign any Reg 4(2) clause to pfutp."""
+        pfutp_assigns = re.findall(r"pfutp\s*=\s*['\"]([^'\"]+)['\"]", html)
+        for val in pfutp_assigns:
+            assert "4(2)" not in val and "Reg 4" not in val and "Regulation 4" not in val, (
+                f"index.html JS still assigns a PFUTP clause to pfutp: {val!r}. "
+                "R3-B requires no clause text in live alert JS."
             )
 
     def test_pump_mapped_to_4_2_a_or_e(self, html):
-        """Coordinated pump must be mapped to 4(2)(a)/(e) in JS."""
-        pump_block = re.search(
-            r"pump.*?pfutp\s*=\s*['\"]([^'\"]+)['\"]",
-            html, re.DOTALL
-        )
-        if pump_block:
-            clause = pump_block.group(1)
-            assert "4(2)(a)" in clause or "4(2)(e)" in clause, (
-                f"Pump PFUTP clause is {clause!r}. Expected '4(2)(a)' and/or '4(2)(e)'. "
-                "E13 fix incomplete."
+        """R3-B: Live alert JS pfutp variable must only contain the statistical outlier disclaimer."""
+        pfutp_assigns = re.findall(r"pfutp\s*=\s*['\"]([^'\"]+)['\"]", html)
+        assert pfutp_assigns, "Expected pfutp variable with statistical outlier disclaimer."
+        for val in pfutp_assigns:
+            assert "statistical outlier" in val.lower() and "4(2)" not in val, (
+                f"Unexpected pfutp value in live alert JS: {val!r}."
             )
 
     def test_no_alleged_pfutp_violation_header(self, html):
         """
         'Alleged PFUTP Regulatory Violation' implies a legal conclusion.
-        Must be replaced with 'PFUTP Regulatory Reference'.
+        Must be replaced with 'Regulatory Note'.
         """
         assert "Alleged PFUTP Regulatory Violation" not in html, (
             "index.html contains 'Alleged PFUTP Regulatory Violation' header. "
-            "This implies a legal conclusion — must read 'PFUTP Regulatory Reference'."
+            "This implies a legal conclusion — must read 'Regulatory Note'."
         )
 
     def test_pfutp_regulatory_reference_present(self, html):
-        """The dossier must use the honest label 'PFUTP Regulatory Reference'."""
-        assert "PFUTP Regulatory Reference" in html, (
-            "index.html is missing 'PFUTP Regulatory Reference' label in dossier. "
-            "Phase 5 fix should have added this."
+        """R3-B: The dossier must show the 'Regulatory Note' statistical outlier disclaimer."""
+        assert "Regulatory Note" in html, (
+            "index.html is missing 'Regulatory Note' label in dossier."
         )
 
 
@@ -224,10 +215,9 @@ class TestMLLabelHonesty:
         )
 
     def test_anomaly_score_header_present(self, html):
-        """'Anomaly Score' column header must be present in the alerts table."""
-        assert "Anomaly Score" in html, (
-            "index.html is missing 'Anomaly Score' as a column header. "
-            "Phase 3 fix should have added this in place of 'ML Confidence'."
+        """R3-C: 'Rule Score' / 'Combined Rule Score' header must be present instead of ML/IF labels."""
+        assert "Rule Score" in html or "Combined Rule Score" in html, (
+            "index.html is missing 'Rule Score' / 'Combined Rule Score' header (R3-C)."
         )
 
     def test_rule_score_label_present(self, html):

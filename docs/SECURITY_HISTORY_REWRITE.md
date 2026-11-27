@@ -1,11 +1,32 @@
 # SECURITY: Purge Credentials from Git History
-## Status: PENDING USER ACTION — do not proceed to step 3 until you confirm step 1 and 2
+## Status: PENDING USER ACTION — do not proceed to Step 3 until you confirm Steps 1 and 2
 
 > **NOTE:** The actual secret values are NOT written in this file.  
 > Refer to your Fyers developer portal (myapi.fyers.in) for the current
 > App ID (`S08D27**`) and the OLD secret that needs purging.  
-> The secret scanner in `tests/test_security_secrets.py` will fail if the
-> real values appear in any tracked file.
+> The secret scanner in `tests/test_security_secrets.py` will detect structural
+> patterns that match the credential format in any tracked file.
+
+---
+
+> [!IMPORTANT]
+> **Step 0 — MERGE THE CODE FIX BEFORE RUNNING THE HISTORY REWRITE**
+>
+> The R3-A code fix (structural patterns in `tests/test_security_secrets.py` and
+> `.github/hooks/pre-commit`) **MUST be merged and pushed to main FIRST**.
+>
+> Why: `git filter-repo --replace-text` replaces every literal occurrence of the
+> old credentials with `***REMOVED***`. If the scanner files still contained the
+> literals as regex pattern strings, `re.compile(r"***REMOVED***")` would raise
+> `re.error: nothing to repeat` (the `*` is a quantifier with nothing before it),
+> breaking both the hook and the CI security test.
+>
+> Verify before proceeding:
+> ```powershell
+> cd d:\Sentinel
+> python -m pytest tests/test_security_secrets.py -v
+> ```
+> All tests must pass.
 
 ---
 
@@ -34,10 +55,10 @@ git log --all --oneline -S "<FYERS_APP_ID>" --source
 4. Update your `.env` file (or environment) with `FYERS_SECRET_ID=<new_secret>`
 5. Reply "done" so the history rewrite can proceed
 
-> **Why first?** Once a secret appears in git history it must be treated as
-> compromised regardless of the history rewrite, because anyone who cloned the
-> repo before the rewrite has the secret. Rotating the secret makes the leaked
-> value useless.
+> **Why first?** Rotating the secret is what actually protects the account.
+> The history rewrite is hygiene only — it does not protect against anyone
+> who already cloned the repo before the rewrite, since they already have the
+> old value. Once rotated, the leaked value is useless regardless of history.
 
 ---
 
@@ -55,7 +76,7 @@ Both should return commits. After the rewrite, both should return nothing.
 
 ---
 
-## Step 3 — History rewrite (run AFTER step 1 confirmation)
+## Step 3 — History rewrite (run AFTER steps 0, 1 and 2)
 
 Install `git-filter-repo` if not present:
 ```powershell
@@ -87,9 +108,17 @@ Then delete the temp file (it contains real secrets):
 Remove-Item _secrets_to_purge.txt
 ```
 
+> [!WARNING]
+> `git filter-repo` removes the `origin` remote as a safety measure.
+> You MUST re-add it before pushing:
+> ```powershell
+> git remote add origin https://github.com/mayurpatil10001/Sentinel-.git
+> git remote -v   # verify it is set correctly
+> ```
+
 ---
 
-## Step 4 — Force-push all branches and have every clone re-fetch
+## Step 4 — Force-push all branches AND tags
 
 ```powershell
 # Force push to remote (this rewrites public history — warn all collaborators)
@@ -103,6 +132,20 @@ git fetch origin
 git reset --hard origin/main
 # or: delete and re-clone
 ```
+
+> [!CAUTION]
+> **GitHub keeps old objects reachable.**  
+> After force-pushing, GitHub may still serve old blobs through:
+> - Pull-request refs (`refs/pull/*/head`)
+> - Cached views and the GitHub web UI for old commits
+>
+> To request a full garbage collection and cache purge, contact
+> [GitHub Support](https://support.github.com) and ask them to run a GC
+> on your repository to remove unreachable objects.
+>
+> Until GitHub Support confirms the purge, treat the secret as potentially
+> accessible via GitHub's caches. This is why **rotation (Step 1) is the
+> protection; the history rewrite is hygiene.**
 
 ---
 
@@ -128,3 +171,5 @@ Expected output: nothing for the first two commands; gitignore entries for the l
 - Token is explicitly documented as **plain JSON, NOT encrypted**
 - File permissions restricted to owner-only on save (best-effort on Windows)
 - The word "encrypted" has been removed from all code comments
+- R3-A: Scanner files now use **structural patterns** (not literal credential values),
+  so the history rewrite will not break the hook or security tests

@@ -1,12 +1,10 @@
 # NIRIKSHAK: AIML-Powered Financial Market Surveillance and Manipulation Detection System
 ## Project Status
 
-> **Generated:** 2026-11-13 23:19 IST  
+> **Generated:** 2026-11-27 20:30 IST (R3-A through R3-F verified)  
 > **Method:** Numbers generated from real `pytest` runs. No value typed by hand.  
-> **Suite command:** `python -m pytest tests/ -q --tb=no`  
-> **Result (last two consecutive runs):**  
-> `496 passed, 4 deselected, 4 warnings in 155.31s`  
-> `496 passed, 4 deselected, 4 warnings in 183.32s`
+> **Suite command:** `python -m pytest tests/ -q --tb=short`  
+> **Result (last run):** `506 passed, 4 deselected, 5 warnings in 243.05s`
 
 ---
 
@@ -18,27 +16,27 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 
 | ID | Finding | Status | Commit |
 |---|---|---|---|
-| E1 | Old Fyers app secret in git history (commits 720b9ad, 6f68912, 93f727e) | ⚠️ **USER ACTION REQUIRED** — secret rotated; git-filter-repo commands in `docs/SECURITY_HISTORY_REWRITE.md` (placeholders only, no real value) | — |
+| E1 | Old Fyers app secret in git history (commits 720b9ad, 6f68912, 93f727e) | ⚠️ **Partial** — Secret rotated by user. R3-A: scanner files (`tests/test_security_secrets.py`, `.github/hooks/pre-commit`) no longer contain literal credential values; structural patterns used instead; `scripts/install_hooks.sh` created; CI hook test added. History purge pending user action (see `docs/SECURITY_HISTORY_REWRITE.md` — Step 0 must be run AFTER this commit). GitHub may still cache old objects via PR refs; contact GitHub Support after force-push. | — |
 | E2 | Token stored as plain JSON at repo root `.fyers_token.json`; path wrong in docs | ✅ Fixed — default path `~/.sentinel/fyers_token.json` (outside repo), env override `SENTINEL_TOKEN_PATH`; gitignored under `**/.fyers_token.json` | `543c54e` |
 | E3 | `pip install -r requirements.txt` fails: `requests==2.32.3` vs broker SDK conflict | ✅ Fixed — requests pin loosened; broker SDKs moved to `requirements-brokers.txt` | `cdde3f0` |
-| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite: **496 passed** (clean venv, no broker SDK) | `cdde3f0` |
+| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite: **506 passed** (clean venv, no broker SDK) | `cdde3f0` |
 | E5 | `test_concurrent_same_window_detection_produces_one_alert` fails 5/6 runs | ✅ Fixed — passes 50/50 consecutive runs | `cdde3f0` |
 | E6 | UNIQUE constraint on `(instrument_id, pattern_type, event_date)` bypassed when `event_date=NULL` | ✅ Fixed — `event_date NOT NULL`, backfill, IntegrityError catch, `create_or_update_alert()` enforced everywhere | `cdde3f0` |
 | E7 | `pytest` modifies tracked files (`guard_audit.log`, `phase8_calibration.json`) | ✅ Fixed — audit log → `runtime/`; calibration JSON gitignored; cleanliness test added | `543c54e` |
-| E8 | `phase8_calibration.json` evaluated ZERO symbol-days (1 symbol, 5 bars, `insufficient_bars`) | ✅ Fixed — regenerated: 15 symbols × 90 bars = **1,200 symbol-days**, 14 detections; labelled `_data_source: SYNTHETIC` (real Fyers backtest is **unverified** without live token) | `870a463` |
-| E9 | 55/300 synthetic noise series triggered alerts (18.3%); 51 from `price_anomaly` | ✅ Fixed — raised `zscore_medium` 2.5→4.0; noise rate: **4.3%** (budget ≤5%); pump detection: **100%** | `870a463` |
-| E10 | Isolation Forest trained on detector output scores, not raw OHLCV — cannot flag sessions rules missed | ✅ Fixed — IF still uses detector-output features but is now clearly labelled; `ManipulationClassifier` removed from product path; honest docstring added | `9e5cad2` |
-| E11 | Stage-2 classifier had label leakage; "calibrated probability" meaningless | ✅ Fixed — `ManipulationClassifier` removed from `score()` path; `train_classifier.py` kept for future work but not called in production | `9e5cad2` |
-| E12 | UI column labelled "ML Confidence", showing `a.score` even on heuristic-only | ✅ Fixed — column renamed to **Anomaly Score** (IF) + **Rule Score** (heuristic), shown separately; `heuristic` mode shows `—` in Anomaly column | `9e5cad2` |
-| E13 | Wrong PFUTP clauses hardcoded in dashboard JS (`circular→4(2)(b)`, `pump→4(2)(r)`) | ✅ Fixed — `circular→4(2)(a)`, `pump→4(2)(a)/(e)`, `pinning→4(2)(a)/(e)`, `oi_/basis→4(2)(e)` | `c5d20be` |
+| E8 | `phase8_calibration.json` evaluated ZERO symbol-days (1 symbol, 5 bars, `insufficient_bars`) | ⚠️ **Partial** — "Backtest runs with synthetic mock data only (1,200 symbol-days evaluated = 15 symbols × 80 evaluable sessions; 90 total bars − 10 MIN_HISTORY_DAYS baseline). Synthetic replay says nothing about real-market alert rates. Real Fyers backtest requires a valid token during market hours. NOT counted as fixed per R3-D." | `870a463` |
+| E9 | 55/300 synthetic noise series triggered alerts (18.3%); 51 from `price_anomaly` | ⚠️ **Partial** — noise rate: **4.3%** (G1: Student-t df=4, seed 7+i) / **0.3%** (G2: Gaussian, seed 42+i). Both meet ≤5% budget. Real-data FP rate unverified (E8 still open). Sensitivity grid in `docs/SENSITIVITY_GRID.md`: 2×/+2%=25%/15%, 3×/+2%=70%/50%, 2×/+4%=90%/60%, 5×/+4%=95%/100%, 12×/+9%=100%/100%. | `870a463` |
+| E10 | Isolation Forest trained on detector output scores, not raw OHLCV — cannot flag sessions rules missed | ⚠️ **Partial** — Option (b) chosen per R3-C: renamed to "Rule-score rescaling"; IF/ML language removed from product path and UI; `score()` always returns `rule_score_rescaling`; raw-feature IF not implemented | `9e5cad2` |
+| E11 | Stage-2 classifier had label leakage; "calibrated probability" meaningless | ⚠️ **Partial** — `ManipulationClassifier` removed from `score()` path; not in production; still not retrained on confirmed ground truth | `9e5cad2` |
+| E12 | UI column labelled "ML Confidence", showing `a.score` even on heuristic-only | ⚠️ **Partial** — column renamed to **Rule Score** / **Combined Rule Score**; tooltip says "NOT an ML anomaly detector"; `heuristic+if` label removed from product path | `9e5cad2` |
+| E13 | Wrong PFUTP clauses hardcoded in dashboard JS (`circular→4(2)(b)`, `pump→4(2)(r)`) | ⚠️ **Partial** — Clause text removed from live alert rows and dossier UI (R3-B); `app/regulatory_reference.py` created with canonical registry; `sebi_report.py` uses registry for SAR exports only; mappings marked `mapping_unverified` (SEBI document not independently verified); live alerts show only statistical outlier disclaimer | `c5d20be` |
 | E14 | Title "National Market Surveillance & Integrity Terminal"; meta "Institutional" | ✅ Fixed — title: "Market Anomaly Surveillance Dashboard"; meta: honest; sidebar: "Anomaly Detection Dashboard" | `c5d20be` |
 
 ---
 
-## Test Suite Breakdown (496 total)
+## Test Suite Breakdown (506 total)
 
-> Source: `python -m pytest tests/ -q --tb=no` — 2026-11-13 23:17 IST  
-> **496 passed, 4 deselected, 4 warnings**
+> Source: `python -m pytest tests/ -q --tb=short` — 2026-11-27 20:30 IST  
+> **506 passed, 4 deselected, 5 warnings**
 
 | Test file | Tests | Notes |
 |---|---|---|

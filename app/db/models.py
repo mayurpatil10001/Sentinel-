@@ -223,7 +223,7 @@ class Alert(Base):
     # NOT NULL — every alert must have a date.  The ingest layer derives this
     # from window_start converted to IST; demo generators use the trade date.
     # Migration: existing rows with NULL are back-filled by init_db() below.
-    event_date = Column(Date, nullable=False, index=True, server_default="2000-01-01")
+    event_date = Column(Date, nullable=False, index=True)
 
     # Phase 1: re-detection tracking — updated on every scan that fires for
     # the same (instrument, pattern, event_date) rather than inserting a new row.
