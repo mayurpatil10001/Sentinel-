@@ -219,7 +219,8 @@ def detect_spoofing_for_account(
         explanation += (
             "Price impact was NOT measured: no market trades by other participants "
             "were available around the resting period, so this signal rests on "
-            "cancellation and size alone."
+            "cancellation and size alone. Severity capped: no market price data "
+            "(without impact the score cannot exceed 0.80, so it is never critical)."
         )
     else:
         explanation += (

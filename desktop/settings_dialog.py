@@ -1,0 +1,74 @@
+"""Settings dialog. Never shows or stores the Fyers secret (read from .env only)."""
+from dataclasses import replace
+
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+    QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QWidget,
+)
+
+from desktop.settings import Settings
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, settings: Settings, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Settings")
+        self._settings = settings
+
+        self.db_path = QLineEdit(settings.db_path)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._browse)
+        db_row = QWidget()
+        h = QHBoxLayout(db_row)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(self.db_path)
+        h.addWidget(browse)
+
+        self.interval = QSpinBox()
+        self.interval.setRange(1, 60)
+        self.interval.setSuffix(" min")
+        self.interval.setValue(settings.scan_interval_minutes)
+
+        self.mode = QComboBox()
+        self.mode.addItems(["live", "demo"])
+        self.mode.setCurrentText(settings.mode)
+
+        self.app_id = QLineEdit(settings.fyers_app_id)
+        self.redirect = QLineEdit(settings.fyers_redirect_uri)
+        self.autostart = QCheckBox("Start the scheduler when the app opens")
+        self.autostart.setChecked(settings.auto_start_scheduler)
+
+        form = QFormLayout(self)
+        form.addRow("Database file", db_row)
+        form.addRow("Scan interval", self.interval)
+        form.addRow("Mode", self.mode)
+        form.addRow("Fyers app ID", self.app_id)
+        form.addRow("Fyers redirect URI", self.redirect)
+        form.addRow("Auto-start scheduler", self.autostart)
+        note = QLabel(
+            "The Fyers secret is read from .env only. It is never shown or saved here.\n"
+            "Database file and mode take effect after restarting the app."
+        )
+        note.setWordWrap(True)
+        form.addRow(note)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def _browse(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Database file", self.db_path.text(), "SQLite (*.db)")
+        if path:
+            self.db_path.setText(path)
+
+    def result_settings(self) -> Settings:
+        return replace(
+            self._settings,
+            db_path=self.db_path.text().strip() or self._settings.db_path,
+            scan_interval_minutes=self.interval.value(),
+            mode=self.mode.currentText(),
+            fyers_app_id=self.app_id.text().strip(),
+            fyers_redirect_uri=self.redirect.text().strip(),
+            auto_start_scheduler=self.autostart.isChecked(),
+        )

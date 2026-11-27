@@ -3,8 +3,12 @@ tests/conftest.py
 ==================
 Session-scoped fixtures shared across all test modules.
 """
+import os
 import subprocess
 import pytest
+
+# Desktop (Qt) tests run headless: no window server needed.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 def _git_porcelain_set() -> set[str]:

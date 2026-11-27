@@ -1042,12 +1042,23 @@ python -m venv .venv
 # Linux / macOS
 source .venv/bin/activate
 
-# Core dependencies (FastAPI, SQLAlchemy, scikit-learn, etc.)
+# Core dependencies (FastAPI, SQLAlchemy, etc.)
 pip install -r requirements.txt
 
 # Optional broker SDKs (Fyers API v3, Zerodha Kite Connect)
 pip install -r requirements-brokers.txt
+
+# Optional desktop app (PySide6 / Qt)
+pip install -r requirements-desktop.txt
 ```
+
+### Desktop app (Phase 1 skeleton)
+
+```bash
+python -m desktop
+```
+
+Opens the native window: a sidebar with the 9 screens (stubs until Phase 2) and a status bar showing LIVE/DEMO, Fyers login state, last scan, scheduler state and the database path. The scheduler is **off** when the app opens; use the Start/Stop button in the status bar, or turn on "Auto-start scheduler" in Settings. If the API server and the desktop app share a database, only one of them runs scheduled scans; the other shows "Scheduler running in another process". Settings and the database live in `%APPDATA%\Nirikshak\`. The Fyers secret is read from `.env` only.
 
 ### Environment Configuration
 
@@ -1059,10 +1070,14 @@ ACCOUNT_ID_SALT=your-cryptographic-salt-here-minimum-32-chars
 
 # Optional: Fyers API v3 configuration for live surveillance
 FYERS_APP_ID=your_fyers_app_id
-FYERS_SECRET_KEY=your_fyers_secret_key
+FYERS_SECRET_ID=your_fyers_secret_id
 FYERS_REDIRECT_URI=https://trade.fyers.in/api-login/redirect-uri/index.html
 # Token storage path defaults to ~/.sentinel/fyers_token.json (never committed)
 SENTINEL_TOKEN_PATH=~/.sentinel/fyers_token.json
+
+# Required for the HTTP API's state-changing endpoints (and evidence/audit reads):
+# any long random string; clients send it as the X-API-Key header. Unset → 503.
+SENTINEL_API_KEY=make-up-a-long-random-string
 
 # Optional: Zerodha Kite Connect for broker order stream
 KITE_API_KEY=your_api_key

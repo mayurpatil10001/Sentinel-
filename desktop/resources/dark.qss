@@ -1,0 +1,26 @@
+/* NIRIKSHAK dark theme */
+QWidget { background: #14171c; color: #d8dde5; font-family: "Segoe UI", "Noto Sans", Arial, sans-serif; font-size: 13px; }
+QMainWindow::separator { background: #222831; }
+QMenuBar, QMenu { background: #1a1e24; }
+QMenu::item:selected, QMenuBar::item:selected { background: #2b3440; }
+
+QListWidget#sidebar { background: #101317; border: none; border-right: 1px solid #222831; padding-top: 8px; }
+QListWidget#sidebar::item { padding: 10px 16px; }
+QListWidget#sidebar::item:selected { background: #22303f; color: #ffffff; border-left: 3px solid #4f9cf9; }
+
+QLabel#viewTitle { font-size: 20px; font-weight: 600; padding: 12px 0 6px 0; }
+
+QStatusBar { background: #101317; border-top: 1px solid #222831; }
+QStatusBar QLabel { padding: 0 10px; }
+QLabel#modeBadge { font-weight: 700; padding: 2px 10px; border-radius: 3px; }
+QLabel#modeBadge[mode="live"] { background: #1f6f3f; color: #ffffff; }
+QLabel#modeBadge[mode="demo"] { background: #8a5a00; color: #ffffff; }
+QLabel#dbPath { color: #8a94a3; font-family: Consolas, "Courier New", monospace; }
+
+QPushButton { background: #232a33; border: 1px solid #343d49; padding: 4px 12px; border-radius: 3px; }
+QPushButton:hover { background: #2c3540; }
+QPushButton:checked { background: #1f4f80; border-color: #4f9cf9; }
+
+QTableView { gridline-color: #2a313b; selection-background-color: #22303f; }
+QHeaderView::section { background: #1a1e24; padding: 6px; border: none; border-bottom: 1px solid #2a313b; }
+QLineEdit, QSpinBox, QComboBox { background: #1b2027; border: 1px solid #343d49; padding: 3px 6px; }

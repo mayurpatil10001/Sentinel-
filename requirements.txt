@@ -36,7 +36,7 @@ statsmodels>=0.14.0       # Statistical models for calibration / backtest
 scipy>=1.11.0             # Statistical utilities (z-scores, distributions)
 
 # ── Scheduler / timezone (Phase 7) ────────────────────────────────────────────
-APScheduler>=3.10.0       # Background scan scheduler (AsyncIOScheduler)
+APScheduler>=3.10.0       # Background scan scheduler (BackgroundScheduler, thread-based)
 pytz>=2024.1              # Timezone handling — IST for market hours
 
 # ── Environment / secrets ──────────────────────────────────────────────────────

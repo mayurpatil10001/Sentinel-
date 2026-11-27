@@ -9,11 +9,10 @@ Regression tests for three bugs found in code review:
      "updated_score" on the event_date path.
   2. /api/reports/watch/html interpolated alert fields into HTML unescaped
      (stored XSS via analyst notes appended to the explanation).
-  3. The scheduler ran the blocking scan directly on the event loop.
+  3. The scheduler ran the blocking scan directly on the event loop (now a
+     thread-based BackgroundScheduler whose jobs open their own sessions).
 """
-import asyncio
 import threading
-import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
@@ -133,7 +132,7 @@ class TestSameDayRefire:
 # ── 2. Watch report HTML escaping ─────────────────────────────────────────────
 
 def test_watch_report_html_escapes_alert_fields(db, instrument, monkeypatch):
-    import app.api.reports as reports
+    import app.services.reports_service as reports
     from app.db.session import get_db
     from app.main import app
 
@@ -160,12 +159,13 @@ def test_watch_report_html_escapes_alert_fields(db, instrument, monkeypatch):
     assert "&lt;script&gt;" in resp.text
 
 
-# ── 3. Scheduler does not block the event loop ────────────────────────────────
+# ── 3. Scheduler work never blocks a server/UI thread ────────────────────────
+# The scheduler is now a BackgroundScheduler (its own threads). The scan job
+# opens and closes its own DB session in the thread that runs it.
 
-def test_do_scan_runs_off_the_event_loop(monkeypatch):
+def test_do_scan_opens_and_closes_its_own_session(monkeypatch):
     import app.scheduler as scheduler
 
-    loop_thread = threading.get_ident()
     seen = {}
 
     class FakeSession:
@@ -176,32 +176,25 @@ def test_do_scan_runs_off_the_event_loop(monkeypatch):
         def close(self):
             seen["closed"] = True
 
-    def slow_blocking_scan(db, mode):
-        seen["thread"] = threading.get_ident()
+    def blocking_scan(db, mode):
+        seen["scan_thread"] = threading.get_ident()
         seen["db"] = db
-        time.sleep(0.3)
 
     monkeypatch.setattr(scheduler, "SessionLocal", FakeSession)
-    monkeypatch.setattr(scheduler, "_do_scan_blocking", slow_blocking_scan)
+    monkeypatch.setattr(scheduler, "_do_scan_blocking", blocking_scan)
 
-    async def main():
-        ticks = 0
+    worker = threading.Thread(target=scheduler._do_scan, args=("intraday",))
+    worker.start()
+    worker.join(5)
 
-        async def ticker():
-            nonlocal ticks
-            while True:
-                await asyncio.sleep(0.02)
-                ticks += 1
-
-        t = asyncio.create_task(ticker())
-        await scheduler._do_scan("intraday")
-        t.cancel()
-        return ticks
-
-    ticks = asyncio.run(main())
-    assert seen["thread"] != loop_thread
-    # The session is created and closed in the worker thread, not on the loop.
     assert isinstance(seen["db"], FakeSession)
-    assert seen["session_thread"] == seen["thread"]
+    assert seen["session_thread"] == seen["scan_thread"] == worker.ident
     assert seen["closed"] is True
-    assert ticks >= 5, "event loop was blocked while the scan ran"
+
+
+def test_scheduler_is_thread_based():
+    from apscheduler.schedulers.background import BackgroundScheduler
+    import app.scheduler as scheduler
+
+    assert scheduler.BackgroundScheduler is BackgroundScheduler
+    assert not hasattr(scheduler, "AsyncIOScheduler")

@@ -32,7 +32,7 @@ def _bar(close, volume, day_offset):
 
 
 def test_live_scan_alerts_have_no_ml_score():
-    from app.api.live_detect import _run_scan
+    from app.services.scan_service import _run_scan
 
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
@@ -52,7 +52,7 @@ def test_live_scan_alerts_have_no_ml_score():
     adapter.get_history.return_value = bars
     adapter.get_connection_status.return_value = {"token_valid": True, "app_id_prefix": "TEST"}
 
-    with patch("app.api.live_detect._get_adapter", return_value=adapter):
+    with patch("app.services.scan_service._get_adapter", return_value=adapter):
         _run_scan(db, [("RELIANCE", "EQUITY")], mode="manual")
 
     alerts = db.query(Alert).all()

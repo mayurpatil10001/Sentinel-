@@ -78,7 +78,7 @@ def _session(_engine):
 @pytest.fixture(scope="module")
 def client(_session):
     # Patch _ist_today so the report window is deterministic
-    import app.api.reports as rep
+    import app.services.reports_service as rep
     rep._ist_today = lambda: date(2026, 11, 7)
 
     def override():

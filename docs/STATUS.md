@@ -1,10 +1,10 @@
 # NIRIKSHAK: AIML-Powered Financial Market Surveillance and Manipulation Detection System
 ## Project Status
 
-> **Generated:** 2026-11-28 02:38 IST (Phase 0 complete, aligned with NIRIKSHAK_BUILD_PROMPT.md)  
+> **Generated:** 2026-11-28 05:14 IST (Phase 1 complete)  
 > **Method:** Numbers copied from a real `pytest` run. No value typed by hand.  
 > **Suite command:** `python -m pytest tests/ -q --tb=short`  
-> **Result (last run):** `576 passed, 4 deselected, 4 warnings in 194.12s (0:03:14)`
+> **Result (last run):** `598 passed, 4 deselected, 4 warnings in 262.17s (0:04:22)`
 
 ---
 
@@ -19,15 +19,15 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | E1 | Old Fyers app secret in git history (commits 720b9ad, 6f68912, 93f727e) | ⚠️ **Partial** — Secret rotated by user. R3-A: scanner files (`tests/test_security_secrets.py`, `.github/hooks/pre-commit`) no longer contain literal credential values; structural patterns used instead; `scripts/install_hooks.sh` created; CI hook test added. History purge pending user action (see `docs/SECURITY_HISTORY_REWRITE.md` — Step 0 must be run AFTER this commit). GitHub may still cache old objects via PR refs; contact GitHub Support after force-push. | — |
 | E2 | Token stored as plain JSON at repo root `.fyers_token.json`; path wrong in docs | ✅ Fixed — default path `~/.sentinel/fyers_token.json` (outside repo), env override `SENTINEL_TOKEN_PATH`; gitignored under `**/.fyers_token.json` | `543c54e` |
 | E3 | `pip install -r requirements.txt` fails: `requests==2.32.3` vs broker SDK conflict | ✅ Fixed — requests pin loosened; broker SDKs moved to `requirements-brokers.txt` | `cdde3f0` |
-| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **576 passed** | `cdde3f0` |
+| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **598 passed** | `cdde3f0` |
 | E5 | `test_concurrent_same_window_detection_produces_one_alert` fails 5/6 runs | ✅ Fixed — passes 50/50 consecutive runs | `cdde3f0` |
 | E6 | UNIQUE constraint on `(instrument_id, pattern_type, event_date)` bypassed when `event_date=NULL` | ✅ Fixed — `event_date NOT NULL`, `create_or_update_alert()` enforced everywhere. Phase 0: same-day re-fire no longer crashes (`670a5fa`); old DBs backfilled with IST dates, collisions merged and audited, unique index ensured (`b84255e`) | `cdde3f0`, `670a5fa`, `b84255e` |
 | E7 | `pytest` modifies tracked files (`guard_audit.log`, `phase8_calibration.json`) | ✅ Fixed — audit log → `runtime/`; calibration JSON gitignored; cleanliness test added | `543c54e` |
 | E8 | `phase8_calibration.json` evaluated ZERO symbol-days (1 symbol, 5 bars, `insufficient_bars`) | ⚠️ **Partial** — "Backtest runs with synthetic mock data only (1,200 symbol-days evaluated = 15 symbols × 80 evaluable sessions; 90 total bars − 10 MIN_HISTORY_DAYS baseline). Synthetic replay says nothing about real-market alert rates. Real Fyers backtest requires a valid token during market hours. NOT counted as fixed per R3-D." | `870a463` |
 | E9 | 55/300 synthetic noise series triggered alerts (18.3%); 51 from `price_anomaly` | ⚠️ **Partial** — noise rate: **4.3%** (G1: Student-t df=4, seed 7+i) / **0.3%** (G2: Gaussian, seed 42+i). Both meet ≤5% budget. Real-data FP rate unverified (E8 still open). Sensitivity grid in `docs/SENSITIVITY_GRID.md`. | `870a463` |
-| E10 | Isolation Forest trained on detector output scores, not raw OHLCV — cannot flag sessions rules missed | ✅ **Resolved: models removed; replaced by Nirikshak AI (build prompt Phases 3–7).** The serialized Isolation Forest, its metadata, and its training script are deleted. `OHLCVScorer.score()` returns `(None, "rule_only")`; alerts carry `ml_anomaly_score=None`. `git grep -n pickle -- app` returns nothing (tested). | phase-0: remove pickled pseudo-ML models |
-| E11 | Stage-2 classifier had label leakage; "calibrated probability" meaningless | ✅ **Resolved: models removed; replaced by Nirikshak AI (build prompt Phases 3–7).** `manipulation_classifier.py` and `train_classifier.py` deleted. | phase-0: remove pickled pseudo-ML models |
-| E12 | UI column labelled "ML Confidence", showing `a.score` even on heuristic-only | ✅ Fixed — column renamed to **Rule Score** / **Combined Rule Score**; with no ML model, the ML/combined value now shows "—" | `9e5cad2`, phase-0 commit |
+| E10 | Isolation Forest trained on detector output scores, not raw OHLCV — cannot flag sessions rules missed | ✅ **Resolved: models removed; replaced by Nirikshak AI (build prompt Phases 3–7).** The serialized Isolation Forest, its metadata, and its training script are deleted. `OHLCVScorer.score()` returns `(None, "rule_only")`; alerts carry `ml_anomaly_score=None`. `git grep -n pickle -- app` returns nothing (tested). | `2a50e6c` |
+| E11 | Stage-2 classifier had label leakage; "calibrated probability" meaningless | ✅ **Resolved: models removed; replaced by Nirikshak AI (build prompt Phases 3–7).** `manipulation_classifier.py` and `train_classifier.py` deleted. | `2a50e6c` |
+| E12 | UI column labelled "ML Confidence", showing `a.score` even on heuristic-only | ✅ Fixed — column renamed to **Rule Score** / **Combined Rule Score**; with no ML model, the ML/combined value now shows "—" | `9e5cad2`, `b3aeee9` |
 | E13 | Wrong PFUTP clauses hardcoded in dashboard JS (`circular→4(2)(b)`, `pump→4(2)(r)`) | ⚠️ **Partial** — Clause text removed from live alert rows and dossier UI (R3-B); `app/regulatory_reference.py` created with canonical registry; `sebi_report.py` uses registry for SAR exports only; mappings marked `mapping_unverified` (SEBI document not independently verified); live alerts show only statistical outlier disclaimer | `c5d20be` |
 | E14 | Title "National Market Surveillance & Integrity Terminal"; meta "Institutional" | ✅ Fixed — title: "Market Anomaly Surveillance Dashboard"; meta: honest; sidebar: "Anomaly Detection Dashboard" | `c5d20be` |
 
@@ -41,23 +41,41 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | Watch-report HTML escaping (stored XSS) | ✅ | `670a5fa` |
 | Scheduler scan off the event loop; DB session opened in the worker thread | ✅ | `670a5fa`, `c8bff91` |
 | `event_date` migration: IST backfill, collision merge + audit log, unique index | ✅ | `b84255e` |
-| Spoofing price impact from market prices (`market_prices`, own fills excluded); no market prices → `price_impact_pct=None`, condition and weight skipped, explanation says so | ✅ | `b9cab8e`, `b52af8b`, phase-0 commit |
+| Spoofing price impact from market prices (`market_prices`, own fills excluded); no market prices → `price_impact_pct=None`, condition and weight skipped, explanation says so | ✅ | `b9cab8e`, `b52af8b`, `b3aeee9` |
 | Spoofing: overlapping sliding windows, one signal per episode | ✅ | `e81bd1a` |
 | Spoofing: `order_ids` one per order | ✅ | `e81bd1a` |
-| API: bind 127.0.0.1 (uvicorn default / `start_dashboard.bat`); CORS only `http://127.0.0.1` / `http://localhost` (any port); every POST/PATCH (+ evidence/audit GETs) requires `X-API-Key` = `SENTINEL_API_KEY`, 503 when unset | ✅ | `afda334`, phase-0 commit |
+| API: bind 127.0.0.1 (uvicorn default / `start_dashboard.bat`); CORS only `http://127.0.0.1` / `http://localhost` (any port); every POST/PATCH (+ evidence/audit GETs) requires `X-API-Key` = `SENTINEL_API_KEY`, 503 when unset | ✅ | `afda334`, `b3aeee9` |
 | Full live scan is `POST /api/live/scan` (it writes alerts) | ✅ | `e20520a` |
-| Pickle removed (pseudo-ML models dropped) | ✅ | phase-0: remove pickled pseudo-ML models |
+| Pickle removed (pseudo-ML models dropped) | ✅ | `2a50e6c` |
 | `graphify-out/` untracked + gitignored | ✅ | `9aeca74` |
-| Debug scripts archived to `tools/archive/` (incl. `diag_symbol_repr.py`, `rerun_case_c2.py`) | ✅ | `9aeca74`, phase-0 commit |
+| Debug scripts archived to `tools/archive/` (incl. `diag_symbol_repr.py`, `rerun_case_c2.py`) | ✅ | `9aeca74`, `b3aeee9` |
 | MIT `LICENSE` | ✅ | `9aeca74` |
-| README hand-typed test counts removed (badge + table); README points to this file | ✅ | phase-0 commit |
+| README hand-typed test counts removed (badge + table); README points to this file | ✅ | `b3aeee9` |
 
 ---
 
-## Test Suite Breakdown (576 total)
+## Phase 1 (build prompt) — Status
 
-> Source: `python -m pytest tests/ -q --tb=short` — 2026-11-28 02:38 IST  
-> **576 passed, 4 deselected, 4 warnings in 194.12s**  
+| Item | Status |
+|---|---|
+| Service layer `app/services/` (alerts, instruments, scan, live, audit, system, backtest, reports); routers are thin wrappers; services return schemas/dicts, raise `app.services.errors` (mapped to HTTP in `app/main.py`) | ✅ |
+| HTTP-level API tests unchanged; unit tests that patched router internals now patch the service modules | ✅ |
+| `BackgroundScheduler` (thread-based); `start_scheduler()` / `stop_scheduler()` / `scheduler_status()`; each job opens/closes its own session | ✅ |
+| One scanner across processes: `scheduler_lock` lease (owner + heartbeat, TTL 2x interval); non-holders show "Scheduler running in another process" | ✅ |
+| One scan at a time in-process: scan lock moved into `scan_service`, shared by API, desktop and scheduler | ✅ |
+| SQLite `PRAGMA journal_mode=WAL` + `PRAGMA busy_timeout=5000` in one connect hook; `check_same_thread=False` | ✅ |
+| `desktop/` skeleton: `python -m desktop`, 9-section sidebar with stub views, menus, Settings dialog (no secrets stored), dark QSS | ✅ |
+| Status bar: LIVE/DEMO badge, Fyers state, last scan, real scheduler state + Start/Stop toggle, DB path; scheduler OFF by default ("Auto-start scheduler" setting, default off) | ✅ |
+| Workers: QThreadPool; DB rows never cross threads (`ensure_detached` rejects ORM objects); failing worker → error dialog | ✅ |
+| `requirements-desktop.txt` (PySide6, pyqtgraph, pytest-qt); desktop tests skip cleanly without PySide6 | ✅ |
+| Spoofing without market data: explanation says "Severity capped: no market price data" (max score 0.80, never critical) | ✅ |
+
+---
+
+## Test Suite Breakdown (598 total)
+
+> Source: `python -m pytest tests/ -q --tb=short` — 2026-11-28 05:14 IST  
+> **598 passed, 4 deselected, 4 warnings in 262.17s**  
 > Per-file counts from `python -m pytest tests/ --collect-only -q`.
 
 | Test file | Tests |
@@ -70,6 +88,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `test_alert_rate_noise.py` | 6 |
 | `test_alerts_phase5.py` | 29 |
 | `test_api_auth.py` | 40 |
+| `test_desktop_skeleton.py` | 12 |
 | `test_detection_phase2.py` | 19 |
 | `test_detection_phase3.py` | 27 |
 | `test_event_date_migration.py` | 5 |
@@ -89,10 +108,11 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `test_r3b_no_pfutp_in_api.py` | 2 |
 | `test_repo_cleanliness.py` | 1 |
 | `test_resilience.py` | 45 |
-| `test_review_fixes.py` | 7 |
+| `test_review_fixes.py` | 8 |
+| `test_scheduler_lease.py` | 8 |
 | `test_security_pii.py` | 37 |
 | `test_security_secrets.py` | 3 |
-| `test_spoofing_price_impact.py` | 19 |
+| `test_spoofing_price_impact.py` | 20 |
 | `test_spoofing_windows.py` | 4 |
 
 **4 deselected** = tests marked `live` (need network / Fyers credentials; excluded by `addopts = -m "not live"`)  
@@ -151,9 +171,13 @@ quantitative source for any numeric threshold.
 
 ---
 
-## Git History (Phase 0)
+## Git History (Phases 0–1)
 
 ```
+(phase-1 commit: see git log)
+80517da  docs: add build specs
+b3aeee9  phase-0: align with build prompt; README rule-only ML section
+2a50e6c  phase-0: remove pickled pseudo-ML models
 9aeca74  chore: archive debug scripts, ignore graphify-out, add MIT LICENSE, fix badge
 e81bd1a  fix(spoofing): overlapping sliding windows, one order id per order
 e20520a  fix(api): make the full live scan POST /api/live/scan

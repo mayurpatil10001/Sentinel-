@@ -251,7 +251,7 @@ class TestAlertDedup:
         return inst
 
     def test_four_scans_produce_one_alert_with_occurrences_4(self):
-        from app.api.live_detect import _persist_or_update
+        from app.services.scan_service import _persist_or_update
 
         db   = self._make_db()
         inst = self._make_instrument(db)
@@ -289,7 +289,7 @@ class TestAlertDedup:
 
     def test_different_event_dates_produce_separate_rows(self):
         """Two pumps on different dates must each get their own alert row."""
-        from app.api.live_detect import _persist_or_update
+        from app.services.scan_service import _persist_or_update
 
         db   = self._make_db()
         inst = self._make_instrument(db)
@@ -413,7 +413,7 @@ class TestFutureSymbolSkipped:
         add a skip entry with 'FUTURE contract expiry not resolved',
         not silently ignore it.
         """
-        from app.api.live_detect import _run_scan
+        from app.services.scan_service import _run_scan
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
         from app.db.models import Base, Instrument, InstrumentType
@@ -430,7 +430,7 @@ class TestFutureSymbolSkipped:
         db.add(inst)
         db.commit()
 
-        with patch("app.api.live_detect._get_adapter") as mock_adapter:
+        with patch("app.services.scan_service._get_adapter") as mock_adapter:
             mock_adapter.return_value = MagicMock()
             result = _run_scan(db, [("RELIANCE", "FUTURE")], mode="manual")
 
@@ -527,11 +527,11 @@ class TestScanRunRow:
 
     def test_scan_run_row_written_even_when_adapter_unavailable(self):
         """When Fyers adapter fails, a 'skipped' ScanRun row must still be written."""
-        from app.api.live_detect import _run_scan
+        from app.services.scan_service import _run_scan
         from app.db.models import ScanRun
 
         db = self._make_db()
-        with patch("app.api.live_detect._get_adapter", return_value=None):
+        with patch("app.services.scan_service._get_adapter", return_value=None):
             result = _run_scan(db, [], mode="manual")
 
         runs = db.query(ScanRun).all()
@@ -541,7 +541,7 @@ class TestScanRunRow:
 
     def test_scan_run_row_written_on_successful_scan(self):
         """A successful scan must write a ScanRun with status='ok'."""
-        from app.api.live_detect import _run_scan
+        from app.services.scan_service import _run_scan
         from app.db.models import ScanRun, Instrument, InstrumentType
 
         db = self._make_db()
@@ -567,7 +567,7 @@ class TestScanRunRow:
         mock_adapter.get_history.return_value = fake_bars
         mock_adapter.get_connection_status.return_value = {"token_valid": True, "app_id_prefix": "TEST"}
 
-        with patch("app.api.live_detect._get_adapter", return_value=mock_adapter):
+        with patch("app.services.scan_service._get_adapter", return_value=mock_adapter):
             result = _run_scan(db, [("RELIANCE", "EQUITY")], mode="manual")
 
         runs = db.query(ScanRun).all()

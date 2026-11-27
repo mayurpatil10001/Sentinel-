@@ -37,8 +37,8 @@ PROTECTED = [
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
     """Stub the Fyers calls behind protected routes so no test reaches the network."""
-    import app.api.live_detect as live_detect
-    import app.api.live_market as live_market
+    import app.services.scan_service as live_detect
+    import app.services.live_service as live_market
 
     class FakeAuth:
         def generate_auth_url(self):

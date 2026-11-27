@@ -91,3 +91,42 @@ class DraftSAROut(BaseModel):
     limitations: str
     recommended_action: str
     text_document: str       # full plain-text SAR for download/filing
+
+
+class InstrumentOut(BaseModel):
+    id: str
+    symbol: str
+    exchange: str
+    instrument_type: str
+    underlying_symbol: Optional[str] = None
+    strike_price: Optional[float] = None
+    expiry_date: Optional[str] = None
+    option_type: Optional[str] = None
+    avg_daily_volume_30d: Optional[float] = None
+    avg_order_size_30d: Optional[float] = None
+    avg_daily_turnover_30d: Optional[float] = None
+    # Computed from recent alerts
+    last_alert_severity: Optional[str] = None   # max severity in last 24 h, or None
+    last_alert_pattern: Optional[str] = None
+    open_alert_count: int = 0
+
+    class Config:
+        from_attributes = True
+
+
+class InstrumentDetailOut(InstrumentOut):
+    """Same as InstrumentOut — kept separate so we can add fields later."""
+    pass
+
+
+class AccessLogEntryOut(BaseModel):
+    id: str
+    alert_id: str
+    accessed_by: str
+    accessed_at: str
+    used_raw_ids: bool
+    evidence_row_count: int
+    source_ip: Optional[str] = None
+
+    class Config:
+        from_attributes = True

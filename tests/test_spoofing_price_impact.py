@@ -151,3 +151,20 @@ def test_synthetic_generator_spoofer_detected(seed):
     instrument, orders = generate_demo_dataset()
     sigs = run_spoofing_detection(orders, instrument)
     assert {s.account_id for s in sigs} == {"ACC9999"}
+
+
+def test_no_market_data_severity_is_capped_below_critical(instr):
+    # Strongest possible no-impact case: full cancellation, 10x size, opposite-side fill.
+    orders = []
+    for i in range(4):
+        orders.append(_order(instr, f"BIG-{i}", OrderSide.BUY, 50_000, 8.50, OrderStatus.PLACED,
+                             T0 + timedelta(minutes=i)))
+        orders.append(_order(instr, f"BIG-{i}", OrderSide.BUY, 50_000, 8.50, OrderStatus.CANCELLED,
+                             T0 + timedelta(minutes=4, seconds=10 * i)))
+    orders.append(_order(instr, "SELL-1", OrderSide.SELL, 10, 8.60, OrderStatus.EXECUTED,
+                         T0 + timedelta(minutes=6)))
+    sig = detect_spoofing_for_account(orders, instr, T0, T0 + timedelta(minutes=15))
+    assert sig is not None and sig.price_impact_pct is None
+    assert sig.score <= 0.80 + 1e-9
+    assert sig.severity != "critical"
+    assert "Severity capped: no market price data" in sig.explanation

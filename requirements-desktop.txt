@@ -1,0 +1,9 @@
+# ── Desktop app (PySide6 / Qt) ──────────────────────────────────────────────────
+# Install on top of the core stack:
+#   pip install -r requirements.txt -r requirements-desktop.txt
+# Kept separate (like requirements-brokers.txt) so a headless server install
+# does not pull in Qt (~200 MB). Desktop tests skip cleanly when these are absent.
+# No QtWebEngine: the app never embeds a browser.
+PySide6>=6.6              # Qt widgets
+pyqtgraph>=0.13           # charts
+pytest-qt>=4.2            # desktop tests (qtbot)

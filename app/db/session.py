@@ -3,7 +3,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import DateTime, Float, Integer, bindparam, create_engine, inspect, text
+from sqlalchemy import DateTime, Float, Integer, bindparam, create_engine, event, inspect, text
 from sqlalchemy.orm import sessionmaker
 
 from app.db.models import Base
@@ -14,6 +14,26 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./sentinel_dev.db")
 
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args)
+
+
+def enable_sqlite_pragmas(eng) -> None:
+    """
+    WAL lets readers and one writer work at the same time (UI thread, scheduler
+    thread, API server); busy_timeout makes a writer wait up to 5 s for a lock
+    instead of failing immediately with "database is locked".
+    """
+    if eng.dialect.name != "sqlite":
+        return
+
+    @event.listens_for(eng, "connect")
+    def _set_pragmas(dbapi_conn, _record):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL")
+        cur.execute("PRAGMA busy_timeout=5000")
+        cur.close()
+
+
+enable_sqlite_pragmas(engine)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 # Placeholder written by an earlier version of this migration

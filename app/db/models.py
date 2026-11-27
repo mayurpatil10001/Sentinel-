@@ -261,6 +261,25 @@ class Alert(Base):
 
 
 # ---------------------------------------------------------------------------
+# SchedulerLock — cross-process lease so only one process runs scheduled scans
+# ---------------------------------------------------------------------------
+
+class SchedulerLock(Base):
+    """
+    One row per named lease (today only "scan"). The process whose `owner`
+    is stored here, with a heartbeat newer than the lease TTL (2 x the scan
+    interval), is the only one allowed to run scheduled scans. A process
+    that dies simply stops heartbeating; another takes over after the TTL.
+    """
+
+    __tablename__ = "scheduler_lock"
+
+    name = Column(String(32), primary_key=True)
+    owner = Column(String(128), nullable=False)       # host:pid:random
+    heartbeat_at = Column(DateTime, nullable=False)   # UTC
+
+
+# ---------------------------------------------------------------------------
 # ScanRun — single source of truth for "is processing happening?"
 # ---------------------------------------------------------------------------
 

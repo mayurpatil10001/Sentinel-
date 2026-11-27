@@ -48,11 +48,11 @@ class TestPackageImports:
     def test_apscheduler_importable(self):
         """APScheduler must be installed (used by app/scheduler.py)."""
         import apscheduler
-        from apscheduler.schedulers.asyncio import AsyncIOScheduler
-        assert AsyncIOScheduler is not None
+        from apscheduler.schedulers.background import BackgroundScheduler
+        assert BackgroundScheduler is not None
 
     def test_apscheduler_version_minimum(self):
-        """APScheduler must be >= 3.10 (AsyncIOScheduler stable)."""
+        """APScheduler must be >= 3.10."""
         import apscheduler
         major, minor = map(int, apscheduler.__version__.split(".")[:2])
         assert (major, minor) >= (3, 10), f"APScheduler {apscheduler.__version__} is too old"
@@ -458,7 +458,7 @@ class TestAlertDedup:
         db.close()
 
     def test_four_scans_yield_one_row_occurrences_four(self, db_with_instrument):
-        from app.api.live_detect import _persist_or_update
+        from app.services.scan_service import _persist_or_update
 
         db, inst = db_with_instrument
         event_date = date(2024, 11, 4)
@@ -485,7 +485,7 @@ class TestAlertDedup:
 
     def test_different_event_dates_yield_separate_rows(self, db_with_instrument):
         """Two pumps on different dates = two separate alert rows."""
-        from app.api.live_detect import _persist_or_update
+        from app.services.scan_service import _persist_or_update
 
         db, inst = db_with_instrument
         base_det = {
@@ -508,7 +508,7 @@ class TestAlertDedup:
 
     def test_different_pattern_types_yield_separate_rows(self, db_with_instrument):
         """volume_spike vs price_anomaly on same date = two rows."""
-        from app.api.live_detect import _persist_or_update
+        from app.services.scan_service import _persist_or_update
 
         db, inst = db_with_instrument
         event_date = date(2024, 11, 4)
@@ -788,8 +788,7 @@ class TestSchedulerHolidayNote:
 # ---------------------------------------------------------------------------
 
 class TestEODOncePerDay:
-    @pytest.mark.asyncio
-    async def test_eod_scan_fires_only_once(self):
+    def test_eod_scan_fires_only_once(self):
         """
         Calling scheduled_scan twice in the EOD window on the same day
         must result in exactly 1 actual scan (the second call is skipped).
@@ -815,7 +814,7 @@ class TestEODOncePerDay:
 
         scan_call_count = 0
 
-        async def mock_do_scan(mode):
+        def mock_do_scan(mode):
             nonlocal scan_call_count
             scan_call_count += 1
 
@@ -825,8 +824,8 @@ class TestEODOncePerDay:
              patch.object(sched_module, "SessionLocal", return_value=db), \
              patch.object(sched_module, "_do_scan", side_effect=mock_do_scan):
 
-            await sched_module.scheduled_scan()
-            await sched_module.scheduled_scan()  # second call — same day
+            sched_module.scheduled_scan()
+            sched_module.scheduled_scan()  # second call — same day
 
         assert scan_call_count == 1, \
             f"EOD scan should fire exactly once per day, got {scan_call_count}"
@@ -867,7 +866,7 @@ class TestScanRunRecord:
         db.add(inst)
         db.commit()
 
-        from app.api.live_detect import _persist_or_update
+        from app.services.scan_service import _persist_or_update
         det = {
             "pattern_type": "volume_spike",
             "severity": "low",

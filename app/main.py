@@ -37,11 +37,13 @@ except ImportError:
 
 import logging
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.db.session import init_db
+from app.services.errors import ServiceError
 from app.api.routes import router as legacy_router
 from app.api.instruments import router as instruments_router
 from app.api.alerts_ext import router as alerts_ext_router
@@ -96,6 +98,12 @@ app = FastAPI(
     version="0.3.0",
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(ServiceError)
+def _service_error_handler(request: Request, exc: ServiceError):
+    # Services raise transport-neutral errors; this is their only HTTP mapping.
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 # Only same-machine browser origins (http://127.0.0.1 / http://localhost, any
 # port). No cookies are used — auth is the X-API-Key header
