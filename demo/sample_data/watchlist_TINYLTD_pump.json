@@ -93,7 +93,7 @@
     "score": 0.5446,
     "severity": "medium",
     "summary": "TINYLTD \u2014 coordinated pump, 7 accounts, 6.1\u00d7 volume, severity: medium",
-    "explanation": "Coordinated buy-side pump detected for TINYLTD (NSE) in window 10:30\u201311:00. 7 distinct accounts placed buy orders with combined volume of 14,000 shares (6.1x the instrument's normal volume for this window). Threshold: >= 3 accounts and >= 5x normal volume. 7 of 7 accounts were dormant in this instrument for >= 30 days before this window (PUMP-04, PUMP-07, PUMP-03...) \u2014 sudden reactivation of dormant accounts raises suspicion of coordinated entry. 7 accounts are newly active (first seen within 7 days). WARNING: TINYLTD is illiquid (30,000 shares/day avg). Any unusual buy interest can trip volume thresholds in illiquid names without implying manipulation. Score discounted 30%. Requires analyst review.",
+    "explanation": "Coordinated buy-side pump detected for TINYLTD (NSE) in window 10:30\u201311:00. 7 distinct accounts placed buy orders with combined volume of 14,000 shares (6.1x the instrument's normal volume for this window). Threshold: >= 3 accounts and >= 5x normal volume. 7 of 7 accounts were dormant in this instrument for >= 30 days before this window (PUMP-05, PUMP-02, PUMP-04...) \u2014 sudden reactivation of dormant accounts raises suspicion of coordinated entry. 7 accounts are newly active (first seen within 7 days). WARNING: TINYLTD is illiquid (30,000 shares/day avg). Any unusual buy interest can trip volume thresholds in illiquid names without implying manipulation. Score discounted 30%. Requires analyst review.",
     "evidence_table": {
       "columns": [
         "Time",

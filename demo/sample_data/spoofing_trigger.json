@@ -4,9 +4,35 @@
     "detector": "spoofing",
     "scenario": "trigger",
     "import": "from app.detection.spoofing import detect_spoofing_for_account",
-    "call": "detect_spoofing_for_account(orders, instrument, window_start, window_end)"
+    "call": "detect_spoofing_for_account(orders, instrument, window_start, window_end, market_prints=market_prints_from_orders(market_trades))"
   },
   "input": {
+    "market_trades": [
+      {
+        "time": "2018-10-12T09:16:30",
+        "account_id": "ACC-MKT-1",
+        "price": 8.45,
+        "quantity": 100
+      },
+      {
+        "time": "2018-10-12T09:17:40",
+        "account_id": "ACC-MKT-1",
+        "price": 8.5,
+        "quantity": 100
+      },
+      {
+        "time": "2018-10-12T09:18:40",
+        "account_id": "ACC-MKT-1",
+        "price": 8.55,
+        "quantity": 100
+      },
+      {
+        "time": "2018-10-12T09:19:40",
+        "account_id": "ACC-MKT-1",
+        "price": 8.62,
+        "quantity": 100
+      }
+    ],
     "instrument": {
       "symbol": "MAURIUDYOG",
       "exchange": "NSE",
@@ -92,12 +118,12 @@
   },
   "output": {
     "fired": true,
-    "score": 0.7084220800851584,
+    "score": 0.7183072175721056,
     "severity": "high",
     "cancel_ratio": 0.9507418773134234,
     "size_multiple": 4.4,
-    "price_impact_pct": 1.7647058823529453,
+    "price_impact_pct": 2.0118343195266264,
     "opposite_side_executed": true,
-    "explanation": "Account ACC-7741 placed orders totaling 79,022 in value for MAURIUDYOG (NSE), then cancelled 95.1% of that value. Peak order size was 4.4x the instrument's 30-day average order size. Price moved 1.76% while the order(s) were resting. The account also executed trades on the opposite side of the cancelled orders, consistent with profiting from the price move it caused."
+    "explanation": "Account ACC-7741 placed orders totaling 79,022 in value for MAURIUDYOG (NSE), then cancelled 95.1% of that value. Peak order size was 4.4x the instrument's 30-day average order size. The market price (trades by other participants) moved 2.01% toward the cancelled orders' side while they were resting. The account also executed trades on the opposite side of the cancelled orders, consistent with profiting from the price move it caused."
   }
 }

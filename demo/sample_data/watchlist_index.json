@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-09-06T10:22:45.613706Z",
+  "generated_at": "2026-11-27T19:46:44.347212Z",
   "sample_data": true,
   "integrity_note": "Every condition listed here has a corresponding real-detector-output JSON file in demo/sample_data/watchlist_{asset}_{condition}.json. The UI is built from this index \u2014 it cannot display a condition without a real file.",
   "assets": [

@@ -47,6 +47,24 @@ def _uid():
     return str(uuid.uuid4())
 
 
+def market_tape(instr, account, base, points):
+    """Executed trades by ANOTHER participant: (seconds from base, price).
+    Price impact is measured from these, not from the spoofer's own limit prices."""
+    from app.db.models import Order, OrderSide, OrderStatus
+    return [
+        Order(id=_uid(), exchange_order_id=f"MKT-{i}", account_id=account,
+              instrument_id=instr.id, side=OrderSide.BUY, status=OrderStatus.EXECUTED,
+              price=px, quantity=100, filled_quantity=100,
+              timestamp=base + timedelta(seconds=sec), exchange="NSE")
+        for i, (sec, px) in enumerate(points)
+    ]
+
+
+def _tape_records(tape):
+    return [{"time": o.timestamp.isoformat(), "account_id": o.account_id,
+             "price": o.price, "quantity": o.quantity} for o in tape]
+
+
 def _save(asset: str, condition: str, payload: dict) -> pathlib.Path:
     path = SD / f"watchlist_{asset}_{condition}.json"
     path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
@@ -187,7 +205,11 @@ def gen_reliance():
         make_order("ER-4", OrderSide.BUY, 1500, 2801.50, OrderStatus.CANCELLED, BASE + timedelta(minutes=5, seconds=30)),
         make_order("ER-5", OrderSide.SELL, 200, 2820.00, OrderStatus.EXECUTED,  BASE + timedelta(minutes=6)),
     ]
-    t_sig = detect_spoofing_for_account(t_orders, instr, win_s, win_e)
+    # Other participants buy higher while the wall rests: 2800 -> 2818 (+0.64%).
+    from app.detection.spoofing import market_prints_from_orders
+    tape = market_tape(instr, "ACC-REL-MKT", BASE, [(-30, 2800.00), (70, 2805.00), (150, 2811.00), (230, 2818.00)])
+    t_sig = detect_spoofing_for_account(t_orders, instr, win_s, win_e,
+                                        market_prints=market_prints_from_orders(tape))
 
     payload_t = {
         "meta": _meta("RELIANCE", "spoofing", "spoofing",
@@ -201,13 +223,14 @@ def gen_reliance():
             "data": {
                 "type": "orders",
                 "count": len(t_orders),
-                "description": "4 large BUY orders (all cancelled within 6 min) + SELL executed at peak price",
+                "description": "4 large BUY orders (all cancelled within 6 min) + SELL executed at peak price; other participants traded up while the orders rested",
                 "records": [
                     {"time": o.timestamp.strftime("%H:%M:%S"), "order_id": o.exchange_order_id,
                      "side": str(o.side).split(".")[-1], "quantity": o.quantity,
                      "price": o.price, "status": str(o.status).split(".")[-1]}
                     for o in t_orders
                 ],
+                "market_trades": _tape_records(tape),
             },
         },
         "output": None if t_sig is None else _fired_output(
@@ -358,7 +381,11 @@ def gen_kavitind():
         make_order("KS-4", "ACC-KAV-2", OrderSide.BUY, 2200, 12.55, OrderStatus.CANCELLED, BASE + timedelta(minutes=5, seconds=30)),
         make_order("KS-5", "ACC-KAV-2", OrderSide.SELL, 450, 12.68, OrderStatus.EXECUTED,  BASE + timedelta(minutes=6)),
     ]
-    t_spoof_sig = detect_spoofing_for_account(t_orders, instr, win_s, win_e)
+    # Other participants buy higher while the wall rests: 12.40 -> 12.62 (+1.8%).
+    from app.detection.spoofing import market_prints_from_orders
+    tape = market_tape(instr, "ACC-KAV-MKT", BASE, [(-30, 12.40), (70, 12.48), (150, 12.55), (230, 12.62)])
+    t_spoof_sig = detect_spoofing_for_account(t_orders, instr, win_s, win_e,
+                                              market_prints=market_prints_from_orders(tape))
 
     payload_s = {
         "meta": _meta("KAVITIND", "spoofing", "spoofing",
@@ -372,13 +399,14 @@ def gen_kavitind():
             "data": {
                 "type": "orders",
                 "count": len(t_orders),
-                "description": "4 large BUY orders (×5.5 normal size), all cancelled. SELL executed at price peak.",
+                "description": "4 large BUY orders (×5.5 normal size), all cancelled. SELL executed at price peak. Other participants traded up while the orders rested.",
                 "records": [
                     {"time": o.timestamp.strftime("%H:%M:%S"), "order_id": o.exchange_order_id,
                      "side": str(o.side).split(".")[-1], "quantity": o.quantity,
                      "price": o.price, "status": str(o.status).split(".")[-1]}
                     for o in t_orders
                 ],
+                "market_trades": _tape_records(tape),
             },
         },
         "output": None if t_spoof_sig is None else _fired_output(

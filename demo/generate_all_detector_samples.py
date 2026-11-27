@@ -52,6 +52,24 @@ RESULTS: dict[str, dict] = {}  # detector → {trigger: ..., normal: ...}
 # 1. SPOOFING / LAYERING
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def market_tape(instr, account, base, points):
+    """Executed trades by ANOTHER participant: (seconds from base, price).
+    Price impact is measured from these, not from the spoofer's own limit prices."""
+    from app.db.models import Order, OrderSide, OrderStatus
+    return [
+        Order(id=_uid(), exchange_order_id=f"MKT-{i}", account_id=account,
+              instrument_id=instr.id, side=OrderSide.BUY, status=OrderStatus.EXECUTED,
+              price=px, quantity=100, filled_quantity=100,
+              timestamp=base + timedelta(seconds=sec), exchange="NSE")
+        for i, (sec, px) in enumerate(points)
+    ]
+
+
+def _tape_records(tape):
+    return [{"time": o.timestamp.isoformat(), "account_id": o.account_id,
+             "price": o.price, "quantity": o.quantity} for o in tape]
+
+
 def run_spoofing() -> None:
     from app.detection.spoofing import detect_spoofing_for_account, MIN_CANCEL_RATIO, MIN_SIZE_MULTIPLE, MIN_PRICE_IMPACT_PCT
     from app.db.models import Order, OrderSide, OrderStatus, Instrument, InstrumentType
@@ -102,13 +120,19 @@ def run_spoofing() -> None:
 
     win_start = BASE_T
     win_end = BASE_T + timedelta(minutes=15)
-    trigger_sig = detect_spoofing_for_account(t_orders, instr, win_start, win_end)
+    # Other participants buy higher while the wall rests: 8.45 -> 8.62 (+2.0%).
+    from app.detection.spoofing import market_prints_from_orders
+    tape = market_tape(instr, "ACC-MKT-1", BASE_T, [(-30, 8.45), (40, 8.50), (100, 8.55), (160, 8.62)])
+    trigger_sig = detect_spoofing_for_account(
+        t_orders, instr, win_start, win_end, market_prints=market_prints_from_orders(tape),
+    )
 
     trigger_payload = {
         "meta": {"sample_data": True, "detector": "spoofing", "scenario": "trigger",
                   "import": "from app.detection.spoofing import detect_spoofing_for_account",
-                  "call": "detect_spoofing_for_account(orders, instrument, window_start, window_end)"},
+                  "call": "detect_spoofing_for_account(orders, instrument, window_start, window_end, market_prints=market_prints_from_orders(market_trades))"},
         "input": {
+            "market_trades": _tape_records(tape),
             "instrument": {"symbol": instr.symbol, "exchange": instr.exchange,
                            "avg_daily_volume_30d": instr.avg_daily_volume_30d,
                            "avg_order_size_30d": instr.avg_order_size_30d},

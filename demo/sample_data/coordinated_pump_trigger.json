@@ -81,27 +81,27 @@
     "severity": "medium",
     "num_accounts": 7,
     "dormant_accounts": [
-      "PUMP-01",
-      "PUMP-05",
-      "PUMP-07",
-      "PUMP-06",
-      "PUMP-03",
       "PUMP-04",
+      "PUMP-05",
+      "PUMP-01",
+      "PUMP-07",
+      "PUMP-03",
+      "PUMP-06",
       "PUMP-02"
     ],
     "new_accounts": [
-      "PUMP-01",
-      "PUMP-05",
-      "PUMP-07",
-      "PUMP-06",
-      "PUMP-03",
       "PUMP-04",
+      "PUMP-05",
+      "PUMP-01",
+      "PUMP-07",
+      "PUMP-03",
+      "PUMP-06",
       "PUMP-02"
     ],
     "combined_buy_volume": 14000,
     "volume_multiple": 6.066666666666666,
     "is_illiquid": true,
-    "explanation": "Coordinated buy-side pump detected for TINYLTD (NSE) in window 10:30\u201311:00. 7 distinct accounts placed buy orders with combined volume of 14,000 shares (6.1x the instrument's normal volume for this window). Threshold: >= 3 accounts and >= 5x normal volume. 7 of 7 accounts were dormant in this instrument for >= 30 days before this window (PUMP-01, PUMP-05, PUMP-07...) \u2014 sudden reactivation of dormant accounts raises suspicion of coordinated entry. 7 accounts are newly active (first seen within 7 days). WARNING: TINYLTD is illiquid (30,000 shares/day avg). Any unusual buy interest can trip volume thresholds in illiquid names without implying manipulation. Score discounted 30%. Requires analyst review.",
+    "explanation": "Coordinated buy-side pump detected for TINYLTD (NSE) in window 10:30\u201311:00. 7 distinct accounts placed buy orders with combined volume of 14,000 shares (6.1x the instrument's normal volume for this window). Threshold: >= 3 accounts and >= 5x normal volume. 7 of 7 accounts were dormant in this instrument for >= 30 days before this window (PUMP-04, PUMP-05, PUMP-01...) \u2014 sudden reactivation of dormant accounts raises suspicion of coordinated entry. 7 accounts are newly active (first seen within 7 days). WARNING: TINYLTD is illiquid (30,000 shares/day avg). Any unusual buy interest can trip volume thresholds in illiquid names without implying manipulation. Score discounted 30%. Requires analyst review.",
     "false_positive_warning": "WARNING: TINYLTD is illiquid (30,000 shares/day avg). Any unusual buy interest can trip volume thresholds in illiquid names without implying manipulation. Score discounted 30%. Requires analyst review."
   }
 }

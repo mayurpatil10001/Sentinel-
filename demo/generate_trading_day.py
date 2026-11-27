@@ -97,10 +97,22 @@ def normal_trades_no_cycle(inst, n_accts=10, trades_each=8, base_price=200.0):
             trades.append(tr)
     return trades
 
+def _market_buy(inst, price, ts, account):
+    """A small executed buy by another participant: the market's reaction."""
+    qty = max(10, int(inst.avg_order_size_30d))
+    return Order(id=_id(), exchange_order_id=_oid(), account_id=account,
+        instrument_id=inst.id, side=OrderSide.BUY, status=OrderStatus.EXECUTED,
+        price=round(price, 2), quantity=qty, filled_quantity=qty,
+        session="normal", timestamp=ts, exchange=inst.exchange)
+
 def inject_spoofing(inst, start_offset=45, account="ACC9999"):
-    orders, t = [], _ts(start_offset)
+    orders, market, t = [], [], _ts(start_offset)
     price = float(inst.avg_daily_turnover_30d / inst.avg_daily_volume_30d)
     if price <= 0: price = 142.0
+    # One other account trades up into the wall. Price impact is measured from
+    # other participants' trades, not from the spoofer's own limit prices.
+    mkt_account = f"{account}-MKT"
+    market.append(_market_buy(inst, price, t, mkt_account))  # reference trade
     for _ in range(5):
         qty = random.randint(int(inst.avg_order_size_30d * 5), int(inst.avg_order_size_30d * 8))
         price += random.uniform(0.3, 0.6)
@@ -109,6 +121,7 @@ def inject_spoofing(inst, start_offset=45, account="ACC9999"):
             instrument_id=inst.id, side=OrderSide.BUY, status=OrderStatus.PLACED,
             price=round(price, 2), quantity=qty, filled_quantity=0,
             session="normal", timestamp=t, exchange=inst.exchange))
+        market.append(_market_buy(inst, price, t + timedelta(seconds=1), mkt_account))
     for o in list(orders):
         t = min(t + timedelta(seconds=random.randint(3, 7)), MARKET_CLOSE - timedelta(seconds=20))
         orders.append(Order(id=_id(), exchange_order_id=o.exchange_order_id, account_id=account,
@@ -120,7 +133,7 @@ def inject_spoofing(inst, start_offset=45, account="ACC9999"):
         instrument_id=inst.id, side=OrderSide.SELL, status=OrderStatus.EXECUTED,
         price=round(price + 0.8, 2), quantity=int(inst.avg_order_size_30d * 1.2), filled_quantity=int(inst.avg_order_size_30d * 1.2),
         session="normal", timestamp=t, exchange=inst.exchange))
-    return orders
+    return orders + market
 
 def inject_circular_trades(inst, n_accounts=5, rounds=6, base_price=78.0):
     """5-account ring: A->B->C->D->E->A with buy_order_id/sell_order_id set."""

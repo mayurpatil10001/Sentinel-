@@ -23,7 +23,7 @@
     "data": {
       "type": "orders",
       "count": 9,
-      "description": "4 large BUY orders (all cancelled within 6 min) + SELL executed at peak price",
+      "description": "4 large BUY orders (all cancelled within 6 min) + SELL executed at peak price; other participants traded up while the orders rested",
       "records": [
         {
           "time": "09:45:00",
@@ -97,6 +97,32 @@
           "price": 2820.0,
           "status": "EXECUTED"
         }
+      ],
+      "market_trades": [
+        {
+          "time": "2024-01-15T09:44:30",
+          "account_id": "ACC-REL-MKT",
+          "price": 2800.0,
+          "quantity": 100
+        },
+        {
+          "time": "2024-01-15T09:46:10",
+          "account_id": "ACC-REL-MKT",
+          "price": 2805.0,
+          "quantity": 100
+        },
+        {
+          "time": "2024-01-15T09:47:30",
+          "account_id": "ACC-REL-MKT",
+          "price": 2811.0,
+          "quantity": 100
+        },
+        {
+          "time": "2024-01-15T09:48:50",
+          "account_id": "ACC-REL-MKT",
+          "price": 2818.0,
+          "quantity": 100
+        }
       ]
     }
   },
@@ -106,10 +132,10 @@
     ],
     "fired": true,
     "detector": "spoofing",
-    "score": 0.7139612912775852,
+    "score": 0.7111041484204423,
     "severity": "high",
     "summary": "RELIANCE \u2014 spoofing/layering, cancel ratio 97%, severity: high",
-    "explanation": "Account ACC-REL-1 placed orders totaling 17,371,500 in value for RELIANCE (NSE), then cancelled 96.8% of that value. Peak order size was 6.0x the instrument's 30-day average order size. Price moved 0.71% while the order(s) were resting. The account also executed trades on the opposite side of the cancelled orders, consistent with profiting from the price move it caused.",
+    "explanation": "Account ACC-REL-1 placed orders totaling 17,371,500 in value for RELIANCE (NSE), then cancelled 96.8% of that value. Peak order size was 6.0x the instrument's 30-day average order size. The market price (trades by other participants) moved 0.64% toward the cancelled orders' side while they were resting. The account also executed trades on the opposite side of the cancelled orders, consistent with profiting from the price move it caused.",
     "evidence_table": {
       "columns": [
         "Time",

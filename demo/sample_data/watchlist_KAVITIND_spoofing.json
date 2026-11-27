@@ -23,7 +23,7 @@
     "data": {
       "type": "orders",
       "count": 9,
-      "description": "4 large BUY orders (\u00d75.5 normal size), all cancelled. SELL executed at price peak.",
+      "description": "4 large BUY orders (\u00d75.5 normal size), all cancelled. SELL executed at price peak. Other participants traded up while the orders rested.",
       "records": [
         {
           "time": "10:00:00",
@@ -97,6 +97,32 @@
           "price": 12.68,
           "status": "EXECUTED"
         }
+      ],
+      "market_trades": [
+        {
+          "time": "2018-03-15T09:59:30",
+          "account_id": "ACC-KAV-MKT",
+          "price": 12.4,
+          "quantity": 100
+        },
+        {
+          "time": "2018-03-15T10:01:10",
+          "account_id": "ACC-KAV-MKT",
+          "price": 12.48,
+          "quantity": 100
+        },
+        {
+          "time": "2018-03-15T10:02:30",
+          "account_id": "ACC-KAV-MKT",
+          "price": 12.55,
+          "quantity": 100
+        },
+        {
+          "time": "2018-03-15T10:03:50",
+          "account_id": "ACC-KAV-MKT",
+          "price": 12.62,
+          "quantity": 100
+        }
       ]
     }
   },
@@ -106,10 +132,10 @@
     ],
     "fired": true,
     "detector": "spoofing",
-    "score": 0.7229715226309076,
+    "score": 0.7363392645663912,
     "severity": "high",
     "summary": "KAVITIND \u2014 spoofing/layering, cancel ratio 95%, severity: high",
-    "explanation": "Account ACC-KAV-2 placed orders totaling 116,036 in value for KAVITIND (NSE), then cancelled 95.1% of that value. Peak order size was 5.5x the instrument's 30-day average order size. Price moved 1.44% while the order(s) were resting. The account also executed trades on the opposite side of the cancelled orders, consistent with profiting from the price move it caused.",
+    "explanation": "Account ACC-KAV-2 placed orders totaling 116,036 in value for KAVITIND (NSE), then cancelled 95.1% of that value. Peak order size was 5.5x the instrument's 30-day average order size. The market price (trades by other participants) moved 1.77% toward the cancelled orders' side while they were resting. The account also executed trades on the opposite side of the cancelled orders, consistent with profiting from the price move it caused.",
     "evidence_table": {
       "columns": [
         "Time",
