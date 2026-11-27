@@ -24,6 +24,7 @@ Config env vars:
   LOOKBACK_SESSIONS      — passed through to detection_worker (default 5)
 """
 
+import asyncio
 import logging
 import os
 import uuid
@@ -138,6 +139,16 @@ async def scheduled_scan() -> None:
 
 
 async def _do_scan(db: Session, mode: str) -> None:
+    """
+    Run the scan in a worker thread. The scan makes blocking Fyers HTTP calls
+    and DB writes; running it directly on the event loop would freeze every
+    API request until it finished. The session is used by one thread at a
+    time (we await the result), so sharing it is safe.
+    """
+    await asyncio.to_thread(_do_scan_blocking, db, mode)
+
+
+def _do_scan_blocking(db: Session, mode: str) -> None:
     """
     Perform an actual detection scan.  Checks token validity first.
     Records a "skipped: not authenticated" ScanRun if token is missing/stale.

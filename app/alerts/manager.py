@@ -184,25 +184,38 @@ def create_or_update_alert(
         return None, "suppressed"
 
     tier = _escalation_tier(score, severity)
+    effective_event_date = event_date if event_date is not None else _derive_event_date(window_start)
 
-    if event_date is not None:
-        existing = (
+    def _same_day_row():
+        # The DB enforces UNIQUE(instrument_id, pattern_type, event_date).
+        return (
             db.query(Alert)
             .filter(
                 Alert.instrument_id == instrument.id,
                 Alert.pattern_type == pattern_type,
-                Alert.event_date == event_date,
+                Alert.event_date == effective_event_date,
             )
             .first()
         )
+
+    same_day_update = event_date is not None
+    if same_day_update:
+        existing = _same_day_row()
     else:
         existing = find_existing_open_alert(db, instrument.id, pattern_type)
+        if existing is None:
+            # No open alert within the dedup window, but a row for this trading
+            # day may still exist (closed, or detected > DEDUP_WINDOW_HOURS ago).
+            # Inserting would violate the unique constraint, so update it instead.
+            existing = _same_day_row()
+            same_day_update = existing is not None
 
     if existing is not None:
-        if event_date is not None:
+        if same_day_update:
+            improved = score > existing.score
             existing.last_seen_at = datetime.utcnow()
             existing.occurrences = (existing.occurrences or 1) + 1
-            if score > existing.score:
+            if improved:
                 existing.score = round(score, 4)
                 existing.severity = severity
                 existing.explanation = explanation
@@ -211,7 +224,7 @@ def create_or_update_alert(
                 existing.score_method = score_method
             db.commit()
             db.refresh(existing)
-            return existing, "updated_score" if score > existing.score else "deduplicated"
+            return existing, "updated_score" if improved else "deduplicated"
         if score > existing.score:
             # Score update — the new observation is more severe
             old_score = existing.score
@@ -239,7 +252,6 @@ def create_or_update_alert(
             return existing, "deduplicated"
 
     # No existing open alert — create new
-    effective_event_date = event_date if event_date is not None else _derive_event_date(window_start)
     alert = Alert(
         instrument_id=instrument.id,
         pattern_type=pattern_type,
@@ -265,15 +277,7 @@ def create_or_update_alert(
         # INSERT.  Roll back and return the existing row — this is correct
         # behaviour, not an error.
         db.rollback()
-        existing = (
-            db.query(Alert)
-            .filter(
-                Alert.instrument_id == instrument.id,
-                Alert.pattern_type == pattern_type,
-                Alert.event_date == event_date,
-            )
-            .first()
-        )
+        existing = _same_day_row()
         if existing is not None:
             existing.occurrences = (existing.occurrences or 1) + 1
             existing.last_seen_at = datetime.utcnow()

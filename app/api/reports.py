@@ -188,9 +188,19 @@ def get_watch_report_html(
     summary = report["summary"]
     period = report["period"]
 
+    from html import escape
+
+    def esc(value) -> str:
+        return escape(str(value), quote=True)
+
     rows_html = ""
     for severity_tier in ("high_critical", "medium", "low"):
         for item in report["alerts"][severity_tier]:
+            # Alert fields come from the DB, and explanation includes analyst
+            # notes submitted through the API — escape everything before
+            # interpolating it into HTML.
+            explanation = item["explanation"] or ""
+            explanation_short = explanation[:200] + ("..." if len(explanation) > 200 else "")
             badge_color = {
                 "critical": "#c0392b",
                 "high": "#e67e22",
@@ -199,23 +209,23 @@ def get_watch_report_html(
             }.get(item["severity"], "#7f8c8d")
             new_badge = '<span style="color:#2980b9;font-size:11px"> [NEW]</span>' if item["is_new"] else ""
             sar_link = (
-                f' <a href="{item["sar_draft_url"]}" target="_blank" '
+                f' <a href="{esc(item["sar_draft_url"])}" target="_blank" '
                 f'style="font-size:11px;color:#c0392b">Draft SAR</a>'
                 if item.get("sar_draft_url") else ""
             )
             rows_html += f"""
             <tr>
-                <td>{item['event_date'] or '—'}</td>
-                <td><strong>{item['instrument']}</strong> ({item['exchange']})</td>
-                <td>{item['pattern_type']}</td>
+                <td>{esc(item['event_date'] or '—')}</td>
+                <td><strong>{esc(item['instrument'])}</strong> ({esc(item['exchange'])})</td>
+                <td>{esc(item['pattern_type'])}</td>
                 <td><span style="color:{badge_color};font-weight:bold">
-                    {item['severity'].upper()}
+                    {esc(item['severity'].upper())}
                 </span></td>
                 <td>{item['score']:.3f}</td>
-                <td>{item['occurrences']}× {new_badge}</td>
-                <td>{item['status']}</td>
+                <td>{esc(item['occurrences'])}× {new_badge}</td>
+                <td>{esc(item['status'])}</td>
                 <td style="font-size:11px;max-width:320px;word-break:break-word">
-                    {item['explanation'][:200]}{'...' if len(item['explanation']) > 200 else ''}
+                    {esc(explanation_short)}
                     {sar_link}
                 </td>
             </tr>"""
@@ -225,7 +235,7 @@ def get_watch_report_html(
 
     last_scan = report["last_scan"]
     scan_info = (
-        f"{last_scan['finished_at']} ({last_scan['mode']}, {last_scan['symbols_scanned']} symbols)"
+        esc(f"{last_scan['finished_at']} ({last_scan['mode']}, {last_scan['symbols_scanned']} symbols)")
         if last_scan["finished_at"]
         else "No scan recorded yet"
     )
