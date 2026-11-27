@@ -72,14 +72,37 @@ def inject_spoofing_pattern(
     smaller genuine position at the inflated price.
     """
     orders = []
+    market = []  # trades by OTHER participants: the market's reaction
     t = start_time
     price = 42.0
 
-    # Step 1: place large buy orders (spoof side), price ticks up as book reacts
+    def market_print(ts, px, n):
+        qty = random.randint(150, 250)
+        return Order(
+            id=_oid(),
+            exchange_order_id=_oid()[:12],
+            account_id=f"MKT{n:03d}",
+            instrument_id=instrument.id,
+            side=OrderSide.BUY,
+            status=OrderStatus.EXECUTED,
+            price=round(px, 2),
+            quantity=qty,
+            filled_quantity=qty,
+            session="normal",
+            timestamp=ts,
+            exchange=instrument.exchange,
+        )
+
+    # Reference trade just before the spoof starts.
+    market.append(market_print(t - timedelta(seconds=1), price, 0))
+
+    # Step 1: place large buy orders (spoof side). Other participants react by
+    # buying higher, so the market price ticks up while the wall rests.
     for i in range(4):
         qty = random.randint(1200, 1800)  # ~6-9x baseline of 200
         price += random.uniform(0.15, 0.3)
         t += timedelta(seconds=random.randint(3, 8))
+        market.append(market_print(t + timedelta(seconds=1), price, i + 1))
         orders.append(
             Order(
                 id=_oid(),
@@ -137,7 +160,7 @@ def inject_spoofing_pattern(
         )
     )
 
-    return orders
+    return orders + market
 
 
 def generate_demo_dataset():
