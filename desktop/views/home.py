@@ -100,6 +100,9 @@ class HomeView(BaseView):
         grid.addWidget(self.results, 3, 0)
         grid.addWidget(self.heat, 3, 1)
 
+        self.tables = [("Priority alerts", self.priority), ("Scan results", self.results),
+                       ("Highest-scoring instruments", self.heat)]
+
         layout = QVBoxLayout(self)
         layout.addWidget(title)
         layout.addWidget(self.demo_banner)

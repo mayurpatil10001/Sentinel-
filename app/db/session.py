@@ -50,6 +50,9 @@ _MIGRATION_AUDIT_LOG = Path(
 
 def init_db(bind=None):
     bind = bind or engine
+    # Models defined outside app/db/models.py must be imported so create_all
+    # sees them; otherwise a fresh DB (e.g. the desktop app's) lacks the table.
+    import app.security.access_log  # noqa: F401  (EvidenceAccessLog)
     Base.metadata.create_all(bind=bind)
     _safe_migrate_columns(bind)
 

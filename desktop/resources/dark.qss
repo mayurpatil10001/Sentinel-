@@ -41,3 +41,4 @@ QTabBar::tab { background: #1a1e24; padding: 6px 14px; }
 QTabBar::tab:selected { background: #22303f; }
 QTableView { alternate-background-color: #171b21; }
 QFrame#statTile QLabel { background: transparent; }
+QPushButton:disabled { color: #59616c; background: #1a1e24; border-color: #262d36; }

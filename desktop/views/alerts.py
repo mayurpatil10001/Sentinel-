@@ -210,6 +210,7 @@ class AlertsView(BaseView):
         self.table.selectionModel().selectionChanged.connect(self._selected)
         self.table.sortByColumn(EVENT_DATE_COLUMN, Qt.DescendingOrder)
         self.detail = AlertDetail(self)
+        self.tables = [("Alerts", self.table)]
 
         split = QSplitter()
         split.addWidget(self.table)

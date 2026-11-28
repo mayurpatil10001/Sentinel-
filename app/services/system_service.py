@@ -399,3 +399,34 @@ def mode() -> dict:
             "Pass ?source=synthetic_demo or enable demo mode to include them."
         ),
     }
+
+
+# ── Database statistics ───────────────────────────────────────────────────────
+
+_STAT_TABLES = (
+    "instruments", "orders", "trades", "alerts", "scan_runs",
+    "option_chain_snapshots", "evidence_access_log", "scheduler_lock",
+)
+
+
+def db_stats(db) -> dict:
+    """Row counts per table, database file/size and SQLite journal mode (real values)."""
+    import os
+    from sqlalchemy import inspect, text
+
+    bind = db.get_bind()
+    existing = set(inspect(bind).get_table_names())
+    counts = {
+        t: (db.execute(text(f'SELECT COUNT(*) FROM "{t}"')).scalar() if t in existing else None)
+        for t in _STAT_TABLES
+    }
+    path = bind.url.database
+    size = os.path.getsize(path) if path and path != ":memory:" and os.path.exists(path) else None
+    journal = db.execute(text("PRAGMA journal_mode")).scalar() if bind.dialect.name == "sqlite" else None
+    return {
+        "dialect": bind.dialect.name,
+        "database": path or str(bind.url),
+        "size_bytes": size,
+        "journal_mode": journal,
+        "row_counts": counts,
+    }

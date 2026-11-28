@@ -103,6 +103,8 @@ class WatchlistView(BaseView):
         ibar.addWidget(self.asset_filter)
         ibar.addWidget(refresh)
         self.instruments, self.inst_model, self.inst_proxy = make_table(INSTRUMENT_COLUMNS)
+        self.tables = [("Live quotes", self.quotes), ("Scan results", self.results),
+                       ("Instruments", self.instruments)]
 
         layout = QVBoxLayout(self)
         layout.addWidget(title)

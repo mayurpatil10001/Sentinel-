@@ -44,9 +44,18 @@ def _default_stop():
 
 def _real_views() -> dict:
     from desktop.views.alerts import AlertsView
+    from desktop.views.backtest import BacktestView
+    from desktop.views.detectors import DetectorsView
     from desktop.views.home import HomeView
+    from desktop.views.instruments import InstrumentsView
+    from desktop.views.sources import AuditView, SourcesView
+    from desktop.views.system import SystemView
     from desktop.views.watchlist import WatchlistView
-    return {"home": HomeView, "alerts": AlertsView, "watchlist": WatchlistView}
+    return {
+        "home": HomeView, "alerts": AlertsView, "watchlist": WatchlistView,
+        "instruments": InstrumentsView, "detectors": DetectorsView, "backtest": BacktestView,
+        "sources": SourcesView, "audit": AuditView, "system": SystemView,
+    }
 
 
 def _default_status():
@@ -96,9 +105,8 @@ class MainWindow(QMainWindow):
         self.status.set_mode(settings.mode)
         self.status.scheduler_button.toggled.connect(self._toggle_scheduler)
         self.status.fyers_button.clicked.connect(self.open_fyers_login)
-        self.nav.setCurrentRow(0)
-
         self._build_menus()
+        self.nav.setCurrentRow(0)
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh_status)
@@ -108,9 +116,8 @@ class MainWindow(QMainWindow):
     # ── menus ────────────────────────────────────────────────────────────────
     def _build_menus(self):
         file_menu = self.menuBar().addMenu("&File")
-        self.export_action = file_menu.addAction("Export…")
-        self.export_action.setEnabled(False)
-        self.export_action.setStatusTip("Export is available on table screens (Phase 2).")
+        self.export_action = file_menu.addAction("Export table as CSV…", self.export_current)
+        self.export_action.setShortcut("Ctrl+E")
         file_menu.addAction("Settings…", self.open_settings)
         file_menu.addSeparator()
         file_menu.addAction("Quit", self.close)
@@ -144,6 +151,37 @@ class MainWindow(QMainWindow):
         view = self.stack.widget(index)
         if hasattr(view, "refresh"):
             view.refresh()
+        self.export_action.setEnabled(bool(getattr(view, "tables", None)))
+
+    # ── export ───────────────────────────────────────────────────────────────
+    def choose_table(self, tables):
+        """Which table to export when a screen has several. Returns (label, view) or None."""
+        if len(tables) == 1:
+            return tables[0]
+        from PySide6.QtWidgets import QInputDialog
+        label, ok = QInputDialog.getItem(self, "Export table", "Table:", [t[0] for t in tables], 0, False)
+        return next((t for t in tables if t[0] == label), None) if ok else None
+
+    def choose_export_path(self, default_name: str):
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getSaveFileName(self, "Export CSV", default_name, "CSV (*.csv)")
+        return path or None
+
+    def export_current(self) -> None:
+        from desktop.export import export_csv
+
+        view = self.stack.currentWidget()
+        tables = getattr(view, "tables", None)
+        if not tables:
+            return
+        chosen = self.choose_table(tables)
+        if not chosen:
+            return
+        label, table = chosen
+        path = self.choose_export_path(f"nirikshak_{getattr(view, 'key', 'table')}_{label.lower().replace(' ', '_')}.csv")
+        if path:
+            n = export_csv(table, path)
+            self.status.showMessage(f"Exported {n} rows to {path}", 10_000)
 
     def go_to(self, key: str) -> None:
         self.nav.setCurrentRow([k for k, _, _ in VIEWS].index(key))
@@ -198,9 +236,19 @@ class MainWindow(QMainWindow):
         FyersLoginDialog(self).exec()
 
     def _toggle_scheduler(self, on: bool):
+        self.set_scheduler(on)
+
+    def set_scheduler(self, on: bool, after=None):
+        """Start/stop the scheduler in a worker (status bar toggle and System screen)."""
         interval = self.settings.scan_interval_minutes
         fn = (lambda: self._start_fn(interval)) if on else self._stop_fn
-        self.run_task(fn, lambda _=None: self.refresh_status())
+
+        def done(_=None):
+            self.refresh_status()
+            if after:
+                after()
+
+        self.run_task(fn, done)
 
     # ── settings ─────────────────────────────────────────────────────────────
     def open_settings(self):

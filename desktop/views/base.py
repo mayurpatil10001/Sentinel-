@@ -17,6 +17,8 @@ class BaseView(QWidget):
         super().__init__(parent)
         self.ctx = ctx
         self.setObjectName(f"view_{self.key}")
+        # (label, QTableView) pairs that File → Export can save as CSV
+        self.tables: list = []
 
     @property
     def demo(self) -> bool:
