@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from app.alerts.manager import allowed_transitions
 from app.services import alerts_service
 from desktop.views.base import BaseView
 from desktop.widgets.common import Banner, make_table
@@ -76,26 +77,31 @@ class AlertDetail(QWidget):
         self.explanation = QPlainTextEdit()
         self.explanation.setReadOnly(True)
 
-        self.notes = QLineEdit()
-        self.notes.setPlaceholderText("Notes for the status change (optional, stored on the alert)")
-        self.btn_investigate = QPushButton("Mark under investigation")
-        self.btn_close_fp = QPushButton("Close (false positive)")
+        self.btn_investigate = QPushButton("Mark under investigation…")
+        self.btn_escalate = QPushButton("Mark escalated to SEBI…")
+        self.btn_escalate.setToolTip("Only from 'investigating'. Records the escalation; nothing is sent.")
+        self.btn_close = QPushButton("Close…")
+        self.btn_close.setToolTip("Asks for the outcome: confirmed manipulation / false positive / inconclusive.")
+        self.btn_reopen = QPushButton("Reopen…")
         self.btn_sar = QPushButton("Generate draft SAR")
         self.btn_sar.setToolTip("View, copy or save a draft. Does not change the alert.")
-        self.btn_escalate = QPushButton("Mark escalated to SEBI…")
-        self.btn_escalate.setToolTip("Records the escalation on the alert (asks for confirmation and notes).")
         self.btn_investigate.clicked.connect(lambda: self.view.change_status("investigating"))
-        self.btn_close_fp.clicked.connect(lambda: self.view.change_status("closed"))
+        self.btn_escalate.clicked.connect(lambda: self.view.change_status("escalated"))
+        self.btn_close.clicked.connect(lambda: self.view.change_status("closed"))
+        self.btn_reopen.clicked.connect(lambda: self.view.change_status("open"))
         self.btn_sar.clicked.connect(self.view.draft_sar)
-        self.btn_escalate.clicked.connect(self.view.mark_escalated)
+        self.status_buttons = {"investigating": self.btn_investigate, "escalated": self.btn_escalate,
+                               "closed": self.btn_close, "open": self.btn_reopen}
         actions = QHBoxLayout()
-        for b in (self.btn_investigate, self.btn_close_fp, self.btn_sar, self.btn_escalate):
+        for b in (*self.status_buttons.values(), self.btn_sar):
             actions.addWidget(b)
+        self.workflow = QLabel("Every status change needs a reason (≥ 20 characters); closing needs an outcome.")
+        self.workflow.setWordWrap(True)
 
         summary = QWidget()
         s = QVBoxLayout(summary)
         for w in (self.sample, self.meta, self.scores, note, QLabel("Why it was flagged"),
-                  self.explanation, self.notes):
+                  self.explanation, self.workflow):
             s.addWidget(w)
         s.addLayout(actions)
 
@@ -117,8 +123,12 @@ class AlertDetail(QWidget):
         self.raw = QPlainTextEdit()
         self.raw.setReadOnly(True)
 
+        self.history = QPlainTextEdit()
+        self.history.setReadOnly(True)
+
         self.tabs = QTabWidget()
         self.tabs.addTab(summary, "Summary")
+        self.tabs.addTab(self.history, "Status history")
         self.tabs.addTab(ev, "Evidence log")
         self.tabs.addTab(self.raw, "Raw record")
 
@@ -128,11 +138,17 @@ class AlertDetail(QWidget):
         self.set_alert(None)
 
     def set_alert(self, alert) -> None:
+        same = bool(alert and self.alert and alert["id"] == self.alert["id"])
         self.alert = alert
         enabled = alert is not None
-        for b in (self.btn_investigate, self.btn_close_fp, self.btn_sar, self.btn_escalate, self.btn_evidence):
+        allowed = allowed_transitions(alert.get("status")) if alert else ()
+        for status, b in self.status_buttons.items():
+            b.setEnabled(status in allowed)
+        for b in (self.btn_sar, self.btn_evidence):
             b.setEnabled(enabled)
-        self.evidence.clear()
+        if not same:  # a refresh of the same alert keeps its loaded history / evidence
+            self.evidence.clear()
+            self.history.clear()
         if not alert:
             self.title.setText("Select an alert")
             self.sample.hide()
@@ -156,6 +172,21 @@ class AlertDetail(QWidget):
         )
         self.explanation.setPlainText(alert.get("explanation") or "")
         self.raw.setPlainText(json.dumps(alert, indent=2, default=str))
+
+    def set_history(self, events: list) -> None:
+        if not events:
+            self.history.setPlainText("No status changes recorded yet.")
+            return
+        lines = []
+        for e in events:
+            when = (e.get("created_at") or "")[:19].replace("T", " ")
+            if e["kind"] == "legacy_note":
+                lines.append(f"[{when} UTC] note (moved from an older version): {e['reason']}")
+            else:
+                outcome = f"  outcome: {e['outcome']}" if e.get("outcome") else ""
+                lines.append(f"[{when} UTC] {e['from_status']} → {e['to_status']} by {e['actor']}{outcome}\n"
+                             f"    {e['reason']}")
+        self.history.setPlainText("\n".join(lines))
 
     def set_evidence(self, ev: dict) -> None:
         rows = ev.get("rows") or []
@@ -281,20 +312,42 @@ class AlertsView(BaseView):
 
     def _selected(self, *_):
         rows = self.table.selectionModel().selectedRows()
-        self.detail.set_alert(self.proxy.source_row(rows[0].row()) if rows else None)
+        alert = self.proxy.source_row(rows[0].row()) if rows else None
+        self.detail.set_alert(alert)
+        if alert:
+            self.load_history(alert["id"])
+
+    def load_history(self, alert_id: str) -> None:
+        self.load(alerts_service.list_status_events, alert_id,
+                  on_result=lambda ev: self.detail.alert and self.detail.alert["id"] == alert_id
+                  and self.detail.set_history(ev))
 
     # ── actions ──────────────────────────────────────────────────────────────
+    def ask_status(self, alert: dict, new_status: str):
+        """Reason (+ outcome when closing). Returns (reason, outcome) or None if cancelled."""
+        from desktop.dialogs.status_dialog import StatusDialog
+        dlg = StatusDialog(alert, new_status, self)
+        return (dlg.reason(), dlg.outcome()) if dlg.exec() else None
+
     def change_status(self, new_status: str) -> None:
         alert = self.detail.alert
-        if not alert:
+        if not alert or new_status not in allowed_transitions(alert.get("status")):
             return
-        notes = self.detail.notes.text().strip()
-        self.load(alerts_service.update_status, alert["id"], new_status, notes,
-                  on_result=self._status_changed)
+        answer = self.ask_status(alert, new_status)
+        if answer is None:
+            return
+        reason, outcome = answer
+        if new_status == "escalated":
+            self.load(alerts_service.mark_escalated, alert["id"], notes=reason, actor="desktop analyst",
+                      on_result=self._status_changed)
+        else:
+            self.load(alerts_service.update_status, alert["id"], new_status, reason,
+                      actor="desktop analyst", outcome=outcome, on_result=self._status_changed)
 
     def _status_changed(self, updated) -> None:
-        self.detail.notes.clear()
-        self.detail.set_alert(_prepare(updated.model_dump(mode="json")))
+        alert = _prepare(updated.model_dump(mode="json"))
+        self.detail.set_alert(alert)
+        self.load_history(alert["id"])
         self.refresh()
 
     def load_evidence(self) -> None:
@@ -308,22 +361,6 @@ class AlertsView(BaseView):
         if alert:
             self.load(alerts_service.generate_sar_draft, alert["id"],
                       on_result=lambda sar: self.show_sar(sar.model_dump()))
-
-    def ask_escalation(self, alert: dict):
-        """Confirmation + notes. Returns the notes (possibly "") or None if cancelled."""
-        from desktop.dialogs.escalate_dialog import EscalateDialog
-        dlg = EscalateDialog(alert, self)
-        return dlg.notes() if dlg.exec() else None
-
-    def mark_escalated(self) -> None:
-        alert = self.detail.alert
-        if not alert:
-            return
-        notes = self.ask_escalation(alert)
-        if notes is None:
-            return
-        self.load(alerts_service.mark_escalated, alert["id"], notes=notes, actor="desktop analyst",
-                  on_result=self._status_changed)
 
     def show_sar(self, sar: dict) -> None:
         from desktop.dialogs.sar_dialog import SarDialog

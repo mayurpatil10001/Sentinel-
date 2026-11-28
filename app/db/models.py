@@ -261,6 +261,36 @@ class Alert(Base):
 
 
 # ---------------------------------------------------------------------------
+# AlertStatusEvent — one row per alert lifecycle change (the status audit trail)
+# ---------------------------------------------------------------------------
+
+class AlertStatusEvent(Base):
+    """
+    Append-only history of an alert's lifecycle. Every status change goes
+    through app.alerts.manager.escalate_alert(), which enforces the allowed
+    transitions, requires a reason, requires an `outcome` when closing, and
+    writes one row here. Closing outcomes (confirmed_manipulation /
+    false_positive / inconclusive) are the seed of Phase 3 verdicts.
+
+    kind = "transition" for real changes; "legacy_note" for notes that older
+    versions appended to Alert.explanation (moved here by the migration, with
+    from/to status unknown).
+    """
+
+    __tablename__ = "alert_status_events"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    alert_id = Column(String(36), ForeignKey("alerts.id"), nullable=False, index=True)
+    kind = Column(String(16), nullable=False, default="transition")
+    from_status = Column(String(16), nullable=True)
+    to_status = Column(String(16), nullable=True)
+    reason = Column(String(4096), nullable=False)
+    outcome = Column(String(32), nullable=True)   # only on → closed
+    actor = Column(String(128), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+# ---------------------------------------------------------------------------
 # SchedulerLock — cross-process lease so only one process runs scheduled scans
 # ---------------------------------------------------------------------------
 

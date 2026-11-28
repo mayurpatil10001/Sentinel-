@@ -187,6 +187,7 @@ def _build_trade_graph(
     """
     if not _NX_AVAILABLE:
         raise RuntimeError(
+        
             "networkx is required for circular trading detection. "
             "Install with: pip install networkx"
         )

@@ -161,17 +161,41 @@ def test_alerts_demo_rows_labelled_sample_data(window, qtbot):
     assert view.detail.sample.isVisible()
 
 
-def test_status_change_with_notes(window, qtbot, seeded):
+def test_status_change_asks_reason_and_records_event(window, qtbot, seeded, monkeypatch, error_dialogs):
+    from app.db.models import AlertStatusEvent
+
     factory, ids = seeded
     w = window()
     view = _alerts(w, qtbot)
     view.table.selectRow(0)
-    view.detail.notes.setText("checked with exchange data")
+    assert view.detail.btn_investigate.isEnabled() and not view.detail.btn_escalate.isEnabled()
+    monkeypatch.setattr(view, "ask_status", lambda alert, st: ("checked with exchange data today", None))
     view.detail.btn_investigate.click()
-    qtbot.waitUntil(lambda: view.detail.alert and view.detail.alert["status"] == "investigating")
+    qtbot.waitUntil(lambda: error_dialogs or (view.detail.alert and view.detail.alert["status"] == "investigating"))
+    assert not error_dialogs, error_dialogs
     a = factory().get(Alert, ids["live"])
-    assert a.status == "investigating"
-    assert "checked with exchange data" in a.explanation
+    assert a.status == "investigating" and "checked with exchange data" not in a.explanation
+    ev = factory().query(AlertStatusEvent).filter_by(alert_id=ids["live"]).one()
+    assert (ev.from_status, ev.to_status, ev.actor) == ("open", "investigating", "desktop analyst")
+    qtbot.waitUntil(lambda: "open → investigating" in view.detail.history.toPlainText())
+
+
+def test_close_needs_outcome_and_reopen(window, qtbot, seeded, monkeypatch):
+    from app.db.models import AlertStatusEvent
+
+    factory, ids = seeded
+    w = window()
+    view = _alerts(w, qtbot)
+    view.table.selectRow(0)
+    monkeypatch.setattr(view, "ask_status", lambda a, st: ("explained by a public results announcement",
+                                                           "false_positive" if st == "closed" else None))
+    view.detail.btn_close.click()
+    qtbot.waitUntil(lambda: view.detail.alert and view.detail.alert["status"] == "closed")
+    assert view.detail.btn_reopen.isEnabled() and not view.detail.btn_close.isEnabled()
+    view.detail.btn_reopen.click()
+    qtbot.waitUntil(lambda: view.detail.alert and view.detail.alert["status"] == "open")
+    events = factory().query(AlertStatusEvent).filter_by(alert_id=ids["live"]).order_by(AlertStatusEvent.created_at).all()
+    assert [(e.to_status, e.outcome) for e in events] == [("closed", "false_positive"), ("open", None)]
 
 
 def test_generate_draft_sar_does_not_change_alert(window, qtbot, seeded, monkeypatch):
@@ -191,31 +215,39 @@ def test_generate_draft_sar_does_not_change_alert(window, qtbot, seeded, monkeyp
     assert (after.status, after.escalated_to_sebi, after.explanation) == before_state
 
 
-def test_mark_escalated_needs_confirmation_and_records_notes(window, qtbot, seeded, monkeypatch):
+def test_mark_escalated_only_from_investigating(window, qtbot, seeded, monkeypatch):
     factory, ids = seeded
     w = window()
     view = _alerts(w, qtbot)
     view.table.selectRow(0)
+    assert not view.detail.btn_escalate.isEnabled()                       # open: not allowed
 
-    monkeypatch.setattr(view, "ask_escalation", lambda alert: None)   # cancelled
-    view.detail.btn_escalate.click()
+    monkeypatch.setattr(view, "ask_status", lambda alert, st: None)        # cancelled
+    view.detail.btn_investigate.click()
     assert factory().get(Alert, ids["live"]).status == "open"
 
-    monkeypatch.setattr(view, "ask_escalation", lambda alert: "submitted via SCORES ref 123")
+    monkeypatch.setattr(view, "ask_status", lambda alert, st: ("submitted via SCORES ref 123 today", None))
+    view.detail.btn_investigate.click()
+    qtbot.waitUntil(lambda: view.detail.alert and view.detail.alert["status"] == "investigating")
     view.detail.btn_escalate.click()
     qtbot.waitUntil(lambda: view.detail.alert and view.detail.alert["status"] == "escalated")
     a = factory().get(Alert, ids["live"])
-    assert a.status == "escalated" and a.escalated_to_sebi is True
-    assert "[ESCALATION NOTE] Marked escalated to SEBI by desktop analyst: submitted via SCORES ref 123"         in a.explanation
+    assert a.escalated_to_sebi is True and "ESCALATION NOTE" not in a.explanation
 
 
-def test_escalate_dialog_collects_notes(qtbot):
-    from desktop.dialogs.escalate_dialog import EscalateDialog
+def test_status_dialog_validates_reason_and_outcome(qtbot):
+    from desktop.dialogs.status_dialog import StatusDialog
 
-    dlg = EscalateDialog({"instrument_symbol": "RELIANCE", "pattern_type": "volume_spike"})
+    alert = {"instrument_symbol": "RELIANCE", "pattern_type": "volume_spike", "status": "open"}
+    dlg = StatusDialog(alert, "closed")
     qtbot.addWidget(dlg)
-    dlg.notes_edit.setPlainText("  reviewed by A  ")
-    assert dlg.notes() == "reviewed by A"
+    ok = dlg.buttons.button(dlg.buttons.StandardButton.Ok)
+    dlg.reason_edit.setPlainText("too short")
+    assert not ok.isEnabled()
+    dlg.reason_edit.setPlainText("  a reason that is long enough  ")
+    assert not ok.isEnabled()                                              # no outcome yet
+    dlg.outcome_box.setCurrentIndex(dlg.outcome_box.findData("inconclusive"))
+    assert ok.isEnabled() and dlg.outcome() == "inconclusive" and dlg.reason() == "a reason that is long enough"
 
 
 def test_sar_export_txt_and_pdf_carry_draft_notice(tmp_path, seeded):

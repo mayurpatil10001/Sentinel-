@@ -73,17 +73,27 @@ def get_alert(alert_id: str, db: Session = Depends(get_db)):
 
 
 class StatusUpdate(BaseModel):
-    new_status: str   # open | investigating | escalated | closed
-    notes: str = ""
+    new_status: str               # open | investigating | escalated | closed
+    notes: str = ""               # the reason — required, at least 20 characters
+    outcome: Optional[str] = None # required when closing: confirmed_manipulation | false_positive | inconclusive
 
 
 @router.patch("/{alert_id}/status", response_model=AlertOut, dependencies=[Depends(require_api_key)])
 def update_alert_status(alert_id: str, body: StatusUpdate, db: Session = Depends(get_db)):
     """
     Transition an alert's lifecycle status via app.alerts.manager (not a raw DB write).
-    Valid transitions: open → investigating → escalated → closed; open → closed.
+    Allowed: open → investigating | closed; investigating → escalated | closed;
+    escalated → closed; closed → open. `notes` (reason, ≥ 20 chars) is required;
+    closing requires `outcome`. Each change is recorded in alert_status_events.
     """
-    return alerts_service.update_status(db, alert_id, body.new_status, notes=body.notes)
+    return alerts_service.update_status(db, alert_id, body.new_status, notes=body.notes,
+                                        actor="api", outcome=body.outcome)
+
+
+@router.get("/{alert_id}/status-events", response_model=list)
+def status_events(alert_id: str, db: Session = Depends(get_db)):
+    """The alert's status history (oldest first)."""
+    return alerts_service.list_status_events(db, alert_id)
 
 
 @router.post("/{alert_id}/escalate-to-sebi", response_model=DraftSAROut, dependencies=[Depends(require_api_key)])
@@ -92,8 +102,9 @@ def escalate_to_sebi(
     mark_escalated: bool = Query(
         False,
         description="Default false: only build the draft (no status change). "
-                    "true: also set status=escalated and record an escalation note.",
+                    "true: also set status=escalated (alert must be 'investigating').",
     ),
+    reason: str = Query("", description="Required with mark_escalated=true (at least 20 characters)."),
     db: Session = Depends(get_db),
 ):
     """
@@ -101,4 +112,4 @@ def escalate_to_sebi(
     Viewing a draft never changes the alert; pass ?mark_escalated=true to record
     the escalation. Nothing is ever filed with SEBI by this system.
     """
-    return alerts_service.escalate_to_sebi(db, alert_id, mark_escalated_flag=mark_escalated)
+    return alerts_service.escalate_to_sebi(db, alert_id, mark_escalated_flag=mark_escalated, reason=reason)

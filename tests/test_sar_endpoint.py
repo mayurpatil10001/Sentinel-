@@ -44,7 +44,13 @@ def test_escalate_to_sebi_returns_draft_text(monkeypatch):
         draft = client.post(url, headers={"X-API-Key": KEY})          # default: draft only
         db.refresh(alert)
         status_after_draft = (alert.status, alert.escalated_to_sebi)
-        marked = client.post(url + "?mark_escalated=true", headers={"X-API-Key": KEY})
+        from_open = client.post(url + "?mark_escalated=true&reason=Reviewed%20and%20submitted%20via%20SCORES",
+                                headers={"X-API-Key": KEY})
+        client.patch(f"/api/alerts/{alert.id}/status", headers={"X-API-Key": KEY},
+                     json={"new_status": "investigating", "notes": "Pulling the order logs for review"})
+        no_reason = client.post(url + "?mark_escalated=true", headers={"X-API-Key": KEY})
+        marked = client.post(url + "?mark_escalated=true&reason=Reviewed%20and%20submitted%20via%20SCORES",
+                             headers={"X-API-Key": KEY})
     finally:
         app.dependency_overrides.pop(get_db, None)
 
@@ -54,7 +60,11 @@ def test_escalate_to_sebi_returns_draft_text(monkeypatch):
     assert "NOT A REGULATORY DETERMINATION" in body["text_document"]
     assert status_after_draft == ("open", False)                       # viewing changes nothing
 
+    assert no_reason.status_code == 422 and "reason" in no_reason.json()["detail"]
+    assert from_open.status_code == 422 and "Cannot move" in from_open.json()["detail"]
     assert marked.status_code == 200, marked.text
     db.refresh(alert)
     assert alert.status == "escalated" and alert.escalated_to_sebi is True
-    assert f"Marked escalated to SEBI by api (SAR draft {marked.json()['case_reference']})" in alert.explanation
+    from app.db.models import AlertStatusEvent
+    last = db.query(AlertStatusEvent).filter_by(alert_id=alert.id, to_status="escalated").one()
+    assert last.actor == "api" and f"[SAR draft {marked.json()['case_reference']}]" in last.reason

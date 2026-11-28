@@ -92,7 +92,52 @@ def _safe_migrate_columns(bind=None):
             # sees placeholder dates.
             _backfill_alert_event_dates(conn)
             _ensure_event_date_unique_index(conn, bind)
+            if "alert_status_events" in set(inspect(conn).get_table_names()):
+                _move_escalation_notes(conn)
             conn.commit()
+
+
+LEGACY_NOTE_MARKER = "\n[ESCALATION NOTE] "
+
+
+def _move_escalation_notes(conn) -> None:
+    """
+    Older versions appended status notes to Alert.explanation as
+    "\n[ESCALATION NOTE] <text>". Move each note, word for word, into
+    alert_status_events (kind="legacy_note"; from/to status unknown) and
+    restore the explanation to the detector's text. Every moved alert is
+    written to the migration audit log. Idempotent: once moved, no markers remain.
+    """
+    import uuid
+
+    rows = conn.execute(
+        text("SELECT id, explanation, last_seen_at, detected_at FROM alerts "
+             "WHERE explanation LIKE :pat").columns(last_seen_at=DateTime, detected_at=DateTime),
+        {"pat": "%[ESCALATION NOTE]%"},
+    ).mappings().all()
+    for row in rows:
+        parts = row["explanation"].split(LEGACY_NOTE_MARKER)
+        base, notes = parts[0], [n.strip() for n in parts[1:] if n.strip()]
+        if not notes:
+            continue
+        when = row["last_seen_at"] or row["detected_at"] or datetime.utcnow()
+        for note in notes:
+            conn.execute(
+                text("INSERT INTO alert_status_events "
+                     "(id, alert_id, kind, from_status, to_status, reason, outcome, actor, created_at) "
+                     "VALUES (:id, :a, 'legacy_note', NULL, NULL, :r, NULL, :actor, :t)").bindparams(
+                    bindparam("t", type_=DateTime)),
+                {"id": str(uuid.uuid4()), "a": row["id"], "r": note,
+                 "actor": "migrated from explanation", "t": when},
+            )
+        conn.execute(text("UPDATE alerts SET explanation = :e WHERE id = :id"),
+                     {"e": base, "id": row["id"]})
+        _MIGRATION_AUDIT_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(_MIGRATION_AUDIT_LOG, "a", encoding="utf-8") as f:
+            f.write(f"{datetime.utcnow().isoformat(timespec='milliseconds')}Z | event=escalation_notes_moved | "
+                    f"alert_id={row['id']} | notes_moved={len(notes)}\n")
+    if rows:
+        logger.info("Moved escalation notes of %d alert(s) into alert_status_events.", len(rows))
 
 
 def _audit_merge(keeper_id: str, merged: list[dict], event_date: str) -> None:

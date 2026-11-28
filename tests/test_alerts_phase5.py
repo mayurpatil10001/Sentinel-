@@ -268,22 +268,23 @@ class TestAlertManager:
         )
         assert alert.status == "open"
 
-        alert = escalate_alert(db, alert, "investigating", notes="Pulling order logs.")
+        alert = escalate_alert(db, alert, "investigating", notes="Pulling order logs for all accounts.")
         assert alert.status == "investigating"
-        assert "ESCALATION NOTE" in alert.explanation
+        assert "ESCALATION NOTE" not in alert.explanation   # notes live in alert_status_events now
 
-        alert = escalate_alert(db, alert, "escalated")
+        alert = escalate_alert(db, alert, "escalated", notes="SAR draft reviewed and submitted.")
         assert alert.status == "escalated"
         assert alert.escalated_to_sebi is True
 
     def test_escalate_to_closed(self, db, instrument):
-        """Alert can be closed directly with a note."""
+        """Alert can be closed directly with a reason and an outcome."""
         start, end = _window()
         alert, _ = create_or_update_alert(
             db, instrument, "circular_trading", 0.60, "medium",
             ["ACC1"], start, end, "Ring detected."
         )
-        alert = escalate_alert(db, alert, "closed", notes="False positive — news event.")
+        alert = escalate_alert(db, alert, "closed", notes="False positive — news event explains it.",
+                               outcome="false_positive")
         assert alert.status == "closed"
 
     def test_invalid_escalation_status_raises(self, db, instrument):

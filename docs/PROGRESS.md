@@ -15,7 +15,8 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 | 2a — Home, Alerts, Watchlist, Fyers login | `cd874a3` | 633 passed, 1 skipped | — |
 | 2a follow-ups | `550a30c` | 686 passed, 1 skipped | SAR draft without side effects, two-pointer spoofing sweep |
 | 2b — six remaining screens + CSV export | `5c7bb69` | 698 passed, 1 skipped | — |
-| 2c — honesty port, packaging, parity checklist | this commit (hash in next entry) | 746 passed, 1 skipped, 5 warnings | **Stopped: parity checklist awaits sign-off** (`docs/PARITY_CHECKLIST.md`) |
+| 2c — honesty port, packaging, parity checklist | `39ff5f2` | 746 passed, 1 skipped, 5 warnings | Stopped for parity sign-off; approved 2026-11-28 |
+| 2c follow-ups — status workflow, alert_status_events, synthetic detector alerts | this commit | 773 passed, 1 skipped, 5 warnings | — |
 
 ## Assumptions and decisions taken (by phase)
 
@@ -45,5 +46,14 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Background workers: signal objects owned by the QApplication and deleted on the GUI thread (fixes an intermittent access violation when Python's GC freed Qt objects on a worker thread). Tests drain workers and run `gc.collect()` on the main thread after each test.
 - Parity additions beyond the spec table: IST clock + session state, last-scan duration, master search ("/"), open-alert count in the sidebar, 30 s / 15 s auto-refresh while a screen is visible.
 
-## Open decisions (waiting on the owner)
-See `docs/PARITY_CHECKLIST.md` → "Decisions for you": Siren/audio alert, UTC clock, status workflow + mandatory reason (console parity), HTML removal scope.
+### 2c follow-ups (owner decisions of 2026-11-28)
+- Workflow enforced in `app.alerts.manager.escalate_alert` (one place, used by API and desktop): open → investigating | closed; investigating → escalated | closed; escalated → closed; closed → open. Reason ≥ 20 characters for every change (stripped). Closing requires outcome confirmed_manipulation / false_positive / inconclusive; passing an outcome on any other move is rejected.
+- "Mark escalated to SEBI" therefore only works from investigating (console rule). `POST /escalate?mark_escalated=true` now also needs `&reason=`.
+- Reopening keeps `escalated_to_sebi=True` if it was set (it records history; not reset).
+- Old `[ESCALATION NOTE]` lines are moved word for word into `alert_status_events` as `kind="legacy_note"` (from/to status unknown, timestamp = alert's last_seen_at), the explanation is restored to the detector text, and each moved alert is written to the migration audit log. Runs on every `init_db`; idempotent. This rewrites `alerts.explanation` on existing DBs, but no text is lost (moved, not deleted).
+- Alerts from the on-demand detector run (`run_spoofing`) are `source="synthetic_demo"`: order-level data on this profile is always synthetic.
+- System screen Refresh button already existed since 2b (`desktop/views/system.py`).
+- Fixed on the way: an auto-refresh of the Alerts screen wiped the loaded evidence log / status history of the selected alert.
+
+## Owner decisions (2026-11-28)
+Parity checklist approved. Sound: optional, off by default, only for new high/critical alerts from a scan; dossier chime removed. UTC clock: no. Workflow: as above. Removal: approved as scoped.

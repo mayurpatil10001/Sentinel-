@@ -13,7 +13,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from app.alerts.manager import create_or_update_alert, escalate_alert
+from app.alerts.manager import MIN_REASON_CHARS, create_or_update_alert, escalate_alert
 from app.alerts.sebi_report import format_sar_as_dict, format_sar_as_text, generate_draft_sar
 from app.db.models import Alert, Instrument, Order
 from app.detection.evidence import build_evidence_log
@@ -140,17 +140,36 @@ def get_alert(db: Session, alert_id: str) -> AlertOut:
     return alert_to_out(_get_alert_row(db, alert_id))
 
 
-def update_status(db: Session, alert_id: str, new_status: str, notes: str = "") -> AlertOut:
+def update_status(
+    db: Session, alert_id: str, new_status: str, notes: str = "", actor: str = "analyst",
+    outcome: Optional[str] = None,
+) -> AlertOut:
     """
     Lifecycle transition via app.alerts.manager.escalate_alert (not a raw write).
-    Valid: open → investigating → escalated → closed; open → closed.
+    Allowed: open → investigating | closed; investigating → escalated | closed;
+    escalated → closed; closed → open. `notes` is the required reason
+    (≥ 20 chars); closing requires an outcome. Writes an alert_status_events row.
     """
     alert = _get_alert_row(db, alert_id)
     try:
-        updated = escalate_alert(db, alert, new_status, notes=notes)
+        updated = escalate_alert(db, alert, new_status, notes=notes, actor=actor, outcome=outcome)
     except ValueError as exc:
         raise InvalidInput(str(exc))
     return alert_to_out(updated)
+
+
+def list_status_events(db: Session, alert_id: str) -> list[dict]:
+    """The alert's status history (oldest first), including migrated legacy notes."""
+    from app.db.models import AlertStatusEvent
+
+    _get_alert_row(db, alert_id)
+    rows = (db.query(AlertStatusEvent).filter(AlertStatusEvent.alert_id == alert_id)
+            .order_by(AlertStatusEvent.created_at, AlertStatusEvent.id).all())
+    return [{
+        "id": r.id, "kind": r.kind, "from_status": r.from_status, "to_status": r.to_status,
+        "reason": r.reason, "outcome": r.outcome, "actor": r.actor,
+        "created_at": r.created_at.isoformat() if r.created_at else None,
+    } for r in rows]
 
 
 def generate_sar_draft(db: Session, alert_id: str) -> DraftSAROut:
@@ -176,29 +195,30 @@ def mark_escalated(
     case_reference: Optional[str] = None,
 ) -> AlertOut:
     """
-    Record that the analyst escalated this alert to SEBI: status → escalated,
-    escalated_to_sebi=True, and an [ESCALATION NOTE] audit line on the alert
-    (who, case reference if any, notes). Nothing is sent anywhere.
+    Record that the analyst escalated this alert to SEBI: status → escalated
+    (only from 'investigating'), escalated_to_sebi=True, and a status event
+    with the reason (≥ 20 chars) and the SAR draft reference if any.
+    Nothing is sent anywhere.
     """
-    alert = _get_alert_row(db, alert_id)
-    note = f"Marked escalated to SEBI by {actor}"
-    if case_reference:
-        note += f" (SAR draft {case_reference})"
-    if notes.strip():
-        note += f": {notes.strip()}"
-    updated = escalate_alert(db, alert, "escalated", notes=note)
+    reason = notes.strip()
+    if case_reference and len(reason) >= MIN_REASON_CHARS:
+        reason += f" [SAR draft {case_reference}]"
+    updated = update_status(db, alert_id, "escalated", notes=reason, actor=actor)
     logger.info("Alert %s marked escalated to SEBI by %s", alert_id, actor)
-    return alert_to_out(updated)
+    return updated
 
 
-def escalate_to_sebi(db: Session, alert_id: str, mark_escalated_flag: bool = False) -> DraftSAROut:
+def escalate_to_sebi(
+    db: Session, alert_id: str, mark_escalated_flag: bool = False, reason: str = "",
+) -> DraftSAROut:
     """
     API helper: the SAR draft, and only if mark_escalated_flag is True also
-    the status change (see mark_escalated). Default: no side effects.
+    the status change (see mark_escalated — needs a reason and status
+    'investigating'). Default: no side effects.
     """
     draft = generate_sar_draft(db, alert_id)
     if mark_escalated_flag:
-        mark_escalated(db, alert_id, actor="api", case_reference=draft.case_reference)
+        mark_escalated(db, alert_id, notes=reason, actor="api", case_reference=draft.case_reference)
     return draft
 
 
@@ -233,6 +253,9 @@ def run_spoofing(db: Session, instrument_id: str, window_minutes: int = 15) -> l
             window_start=sig.window_start,
             window_end=sig.window_end,
             explanation=sig.explanation,
+            # Order-level data on the laptop profile is synthetic (no broker
+            # provides market-wide orders): label these alerts SAMPLE DATA.
+            source="synthetic_demo",
         )
         if alert is not None:
             created.append(alert)

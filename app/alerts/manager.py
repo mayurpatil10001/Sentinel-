@@ -299,40 +299,71 @@ def create_or_update_alert(
     return alert, "created"
 
 
-def escalate_alert(db, alert: Alert, new_status: str, notes: str = "") -> Alert:
-    """
-    Transition an alert to a new lifecycle status.
+VALID_STATUSES = ("open", "investigating", "escalated", "closed")
+# Allowed lifecycle moves (console workflow + reopen).
+TRANSITIONS = {
+    "open": ("investigating", "closed"),
+    "investigating": ("escalated", "closed"),
+    "escalated": ("closed",),
+    "closed": ("open",),
+}
+CLOSE_OUTCOMES = ("confirmed_manipulation", "false_positive", "inconclusive")
+MIN_REASON_CHARS = 20
 
-    Valid transitions:
-      open → investigating → escalated → closed
-      open → closed (analyst dismisses)
+
+def allowed_transitions(status: Optional[str]) -> tuple:
+    return TRANSITIONS.get(status or "open", ())
+
+
+def escalate_alert(
+    db, alert: Alert, new_status: str, notes: str = "", actor: str = "system",
+    outcome: Optional[str] = None,
+) -> Alert:
+    """
+    Move an alert to a new lifecycle status — the ONLY place status changes.
+
+    Rules (raise ValueError otherwise):
+      open → investigating | closed;  investigating → escalated | closed;
+      escalated → closed;  closed → open (reopen)
+      `notes` is the reason: at least MIN_REASON_CHARS characters, always.
+      → closed requires `outcome` in CLOSE_OUTCOMES (it is stored on the
+      event and becomes a Phase 3 verdict); other moves must not pass one.
+    Each change writes one AlertStatusEvent row (the status audit trail).
+    Nothing is appended to Alert.explanation any more.
 
     HARD RULE #1: raises if alert or db is None.
     """
+    from app.db.models import AlertStatusEvent
+
     if alert is None:
         raise ValueError("escalate_alert: alert is None.")
     if db is None:
         raise TypeError("escalate_alert: db is None.")
+    if new_status not in VALID_STATUSES:
+        raise ValueError(f"Invalid status '{new_status}'. Must be one of: {list(VALID_STATUSES)}")
 
-    valid_statuses = {"open", "investigating", "escalated", "closed"}
-    if new_status not in valid_statuses:
-        raise ValueError(
-            f"Invalid status '{new_status}'. "
-            f"Must be one of: {valid_statuses}"
-        )
+    old_status = alert.status or "open"
+    if new_status not in allowed_transitions(old_status):
+        allowed = ", ".join(allowed_transitions(old_status)) or "none"
+        raise ValueError(f"Cannot move an alert from '{old_status}' to '{new_status}'. Allowed: {allowed}.")
+    reason = (notes or "").strip()
+    if len(reason) < MIN_REASON_CHARS:
+        raise ValueError(f"A reason of at least {MIN_REASON_CHARS} characters is required for every status change.")
+    if new_status == "closed":
+        if outcome not in CLOSE_OUTCOMES:
+            raise ValueError(f"Closing an alert requires an outcome: one of {list(CLOSE_OUTCOMES)}.")
+    elif outcome is not None:
+        raise ValueError("An outcome is only recorded when closing an alert.")
 
-    old_status = alert.status
     alert.status = new_status
-
     if new_status == "escalated":
         alert.escalated_to_sebi = True
-
-    if notes:
-        alert.explanation = alert.explanation + f"\n[ESCALATION NOTE] {notes}"
-
+    db.add(AlertStatusEvent(
+        alert_id=alert.id, kind="transition", from_status=old_status, to_status=new_status,
+        reason=reason, outcome=outcome, actor=actor or "system",
+    ))
     db.commit()
     db.refresh(alert)
-    logger.info(
-        "Alert %s status: %s → %s", alert.id, old_status, new_status
-    )
+    logger.info("Alert %s status: %s → %s by %s%s", alert.id, old_status, new_status, actor,
+                f" (outcome {outcome})" if outcome else "")
     return alert
