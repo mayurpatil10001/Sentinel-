@@ -19,14 +19,14 @@ from typing import Optional
 
 import numpy as np
 
-from app.nirikshak_ai.normality import quarantine
+from app.nirikshak_ai.normality.quarantine import SCALE_BIAS, Quarantine
 from app.nirikshak_ai.normality.baselines import RobustBaselines
 from app.nirikshak_ai.normality.features import FEATURES, DayData, derive
 from app.nirikshak_ai.normality.peers import PeerGroups
 from app.nirikshak_ai.normality.regime import RegimeModel, market_features
 from app.nirikshak_ai.normality.seasonality import Seasonality
 
-STATE_VERSION = 1
+STATE_VERSION = 3   # 3: persistence quarantine + bias-corrected scale
 
 
 @dataclass
@@ -47,7 +47,9 @@ class NormalityEngine:
     def __init__(self, quarantine_enabled: bool = True, calendar: Optional[dict] = None, alpha: float = 0.05,
                  min_obs: int = 10, peer_k: int = 20, seed: int = 7):
         self.quarantine_enabled = quarantine_enabled
-        self.baselines = RobustBaselines(alpha=alpha, min_obs=min_obs)
+        self.baselines = RobustBaselines(alpha=alpha, min_obs=min_obs,
+                                         scale_bias=SCALE_BIAS if quarantine_enabled else 1.0)
+        self.quarantine = Quarantine(quarantine_enabled)
         self.seasonality = Seasonality(calendar)
         self.peers = PeerGroups(k=peer_k, seed=seed)
         self.regime = RegimeModel()
@@ -70,7 +72,7 @@ class NormalityEngine:
         mkt = market_features(X[:, FEATURES.index("log_return")], dd.turnover)
         regime = self.regime.label(mkt)
 
-        self.baselines.update(idx, X, quarantine.weights(pz, self.quarantine_enabled))
+        self.baselines.update(idx, X, self.quarantine.weights(idx, pz))
         self.seasonality.update(key, z_raw)
         self.peers.update(pidx, X[:, FEATURES.index("log_return")])
         self.regime.update(mkt)
@@ -85,7 +87,8 @@ class NormalityEngine:
                 "last_day": self.last_day.isoformat() if self.last_day else None,
                 "last_close": dict(sorted(self.last_close.items())),
                 "baselines": self.baselines.state_dict(), "seasonality": self.seasonality.state_dict(),
-                "peers": self.peers.state_dict(), "regime": self.regime.state_dict()}
+                "peers": self.peers.state_dict(), "regime": self.regime.state_dict(),
+                "quarantine_state": self.quarantine.state_dict()}
 
     def load_state_dict(self, st: dict) -> None:
         if st.get("version") != STATE_VERSION or st.get("features") != list(FEATURES):
@@ -97,3 +100,4 @@ class NormalityEngine:
         self.seasonality.load_state_dict(st["seasonality"])
         self.peers.load_state_dict(st["peers"])
         self.regime.load_state_dict(st["regime"])
+        self.quarantine.load_state_dict(st["quarantine_state"])

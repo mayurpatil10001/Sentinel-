@@ -9,12 +9,14 @@ import numpy as np
 
 from app.nirikshak_ai.normality.features import FEATURES, SCALE_FLOOR
 
-MAD_TO_SIGMA = 1.4826
+# The baseline tracks the MEAN absolute deviation: σ = √(π/2) × E|x − μ| for normal data.
+MEAN_ABS_TO_SIGMA = float(np.sqrt(np.pi / 2.0))
 
 
 class RobustBaselines:
-    def __init__(self, alpha: float = 0.05, min_obs: int = 10, huber_c: float = 3.0):
+    def __init__(self, alpha: float = 0.05, min_obs: int = 10, huber_c: float = 3.0, scale_bias: float = 1.0):
         self.alpha, self.min_obs, self.huber_c = alpha, min_obs, huber_c
+        self.scale_bias = scale_bias   # < 1 when updates are quarantine-weighted (see quarantine.SCALE_BIAS)
         self.symbols: list[str] = []
         self._index: dict[str, int] = {}
         F = len(FEATURES)
@@ -36,7 +38,12 @@ class RobustBaselines:
         return np.array([self._index[s] for s in symbols], dtype=np.int64)
 
     def scale(self, idx: np.ndarray) -> np.ndarray:
-        return np.maximum(MAD_TO_SIGMA * self.mad[idx], self.floor)
+        # The EW MAD starts at 0, so early on it underestimates (after 10 updates at α=0.05 it is
+        # only 40 % of the way there) and every z looks 2.5× too big. Divide by 1-(1-α)^(n-1),
+        # the bias correction of an EW average started at zero.
+        updates = np.maximum(self.n[idx] - 1, 1)
+        correction = 1.0 - np.power(1.0 - self.alpha, updates)
+        return np.maximum(MEAN_ABS_TO_SIGMA * self.mad[idx] / correction / self.scale_bias, self.floor)
 
     def score(self, idx: np.ndarray, X: np.ndarray):
         """(z, mu, scale) for today's values, using the baseline BEFORE today is learned."""
@@ -58,11 +65,13 @@ class RobustBaselines:
         self.n[idx] += valid
 
     def state_dict(self) -> dict:
-        return {"alpha": self.alpha, "min_obs": self.min_obs, "huber_c": self.huber_c, "symbols": self.symbols,
+        return {"alpha": self.alpha, "min_obs": self.min_obs, "huber_c": self.huber_c,
+                "scale_bias": self.scale_bias, "symbols": self.symbols,
                 "mu": self.mu.tolist(), "mad": self.mad.tolist(), "n": self.n.tolist()}
 
     def load_state_dict(self, st: dict) -> None:
         self.alpha, self.min_obs, self.huber_c = st["alpha"], st["min_obs"], st["huber_c"]
+        self.scale_bias = st["scale_bias"]
         self.symbols = list(st["symbols"])
         self._index = {s: i for i, s in enumerate(self.symbols)}
         F = len(FEATURES)

@@ -169,3 +169,31 @@ def test_warm_up_scores_are_nan_not_zero():
     assert np.isnan(res[-1].z).all()                         # no score until 10 observations
     with pytest.raises(ValueError, match="in order"):
         eng.step(mkt.day(date(2025, 1, 6)))
+
+
+def test_scale_bias_constant():
+    """quarantine.SCALE_BIAS is what the weighting does to the scale of pure N(0,1) noise."""
+    from app.nirikshak_ai.normality.quarantine import PERSISTENCE_B, PERSISTENCE_SD, SCALE_BIAS
+
+    rng = np.random.default_rng(0)
+    z = rng.standard_normal(400_000)
+    q = np.empty_like(z)
+    e = 0.0
+    for i, x in enumerate(z):
+        e = (1 - PERSISTENCE_B) * e + PERSISTENCE_B * x
+        q[i] = e / PERSISTENCE_SD
+    a = np.maximum(np.abs(z), np.abs(q))
+    w = 1 / (1 + a * a)
+    assert (np.sum(w * np.abs(z)) / np.sum(w)) / np.mean(np.abs(z)) == pytest.approx(SCALE_BIAS, abs=0.002)
+
+
+def test_noise_scale_is_honest():
+    """After learning, pure-noise z has unit spread (no inflated tails from a biased scale)."""
+    eng, mkt = NormalityEngine(), Market(seed=8, n_groups=10, per_group=20)
+    zs = []
+    for k, r in enumerate(run(eng, mkt, trading_days(date(2025, 1, 6), 160))):
+        if k >= 60:
+            zs.append(r.z[:, LV])
+    z = np.concatenate(zs)
+    z = z[np.isfinite(z)]
+    assert 0.85 < np.std(z) < 1.15 and np.mean(np.abs(z) >= 3) < 0.01

@@ -1,0 +1,159 @@
+{
+ "meta": {
+  "sample_data": true,
+  "synthetic": true,
+  "detector": "bulk_deal_roundtrip",
+  "scenario": "trigger",
+  "seed": 20261128,
+  "call": "detect_bulk_deal_roundtrips(deals, as_of)"
+ },
+ "input": {
+  "deals": [
+   {
+    "day": "2026-03-02",
+    "symbol": "MIDCAP",
+    "client_name": "BUYER FUND 0 LTD",
+    "side": "BUY",
+    "quantity": 108220,
+    "price": 120.0
+   },
+   {
+    "day": "2026-03-02",
+    "symbol": "MIDCAP",
+    "client_name": "SELLER CAPITAL 0 LLP",
+    "side": "SELL",
+    "quantity": 372202,
+    "price": 120.5
+   },
+   {
+    "day": "2026-03-03",
+    "symbol": "MIDCAP",
+    "client_name": "BUYER FUND 1 LTD",
+    "side": "BUY",
+    "quantity": 313037,
+    "price": 121.0
+   },
+   {
+    "day": "2026-03-03",
+    "symbol": "MIDCAP",
+    "client_name": "SELLER CAPITAL 1 LLP",
+    "side": "SELL",
+    "quantity": 302805,
+    "price": 121.5
+   },
+   {
+    "day": "2026-03-04",
+    "symbol": "MIDCAP",
+    "client_name": "BUYER FUND 2 LTD",
+    "side": "BUY",
+    "quantity": 391832,
+    "price": 122.0
+   },
+   {
+    "day": "2026-03-04",
+    "symbol": "MIDCAP",
+    "client_name": "SELLER CAPITAL 0 LLP",
+    "side": "SELL",
+    "quantity": 301145,
+    "price": 122.5
+   },
+   {
+    "day": "2026-03-05",
+    "symbol": "MIDCAP",
+    "client_name": "BUYER FUND 0 LTD",
+    "side": "BUY",
+    "quantity": 386800,
+    "price": 123.0
+   },
+   {
+    "day": "2026-03-05",
+    "symbol": "MIDCAP",
+    "client_name": "SELLER CAPITAL 1 LLP",
+    "side": "SELL",
+    "quantity": 224736,
+    "price": 123.5
+   },
+   {
+    "day": "2026-03-06",
+    "symbol": "MIDCAP",
+    "client_name": "BUYER FUND 1 LTD",
+    "side": "BUY",
+    "quantity": 293037,
+    "price": 124.0
+   },
+   {
+    "day": "2026-03-06",
+    "symbol": "MIDCAP",
+    "client_name": "SELLER CAPITAL 0 LLP",
+    "side": "SELL",
+    "quantity": 226678,
+    "price": 124.5
+   },
+   {
+    "day": "2026-03-09",
+    "symbol": "MIDCAP",
+    "client_name": "BUYER FUND 2 LTD",
+    "side": "BUY",
+    "quantity": 187306,
+    "price": 125.0
+   },
+   {
+    "day": "2026-03-09",
+    "symbol": "MIDCAP",
+    "client_name": "SELLER CAPITAL 1 LLP",
+    "side": "SELL",
+    "quantity": 379415,
+    "price": 125.5
+   },
+   {
+    "day": "2026-03-10",
+    "symbol": "MIDCAP",
+    "client_name": "BUYER FUND 0 LTD",
+    "side": "BUY",
+    "quantity": 285079,
+    "price": 126.0
+   },
+   {
+    "day": "2026-03-10",
+    "symbol": "MIDCAP",
+    "client_name": "SELLER CAPITAL 0 LLP",
+    "side": "SELL",
+    "quantity": 284010,
+    "price": 126.5
+   },
+   {
+    "day": "2026-03-11",
+    "symbol": "MIDCAP",
+    "client_name": "BUYER FUND 1 LTD",
+    "side": "BUY",
+    "quantity": 206392,
+    "price": 127.0
+   },
+   {
+    "day": "2026-03-11",
+    "symbol": "MIDCAP",
+    "client_name": "SELLER CAPITAL 1 LLP",
+    "side": "SELL",
+    "quantity": 251965,
+    "price": 127.5
+   },
+   {
+    "day": "2026-03-06",
+    "symbol": "MIDCAP",
+    "client_name": "ALPHA TRADING LLP",
+    "side": "BUY",
+    "quantity": 500000,
+    "price": 124.0
+   },
+   {
+    "day": "2026-03-10",
+    "symbol": "MIDCAP",
+    "client_name": "Alpha Trading L.L.P.",
+    "side": "SELL",
+    "quantity": 480000,
+    "price": 126.1
+   }
+  ],
+  "as_of": "2026-03-10"
+ }
+}

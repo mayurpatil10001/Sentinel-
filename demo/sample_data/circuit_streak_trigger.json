@@ -1,0 +1,77 @@
+{
+ "meta": {
+  "sample_data": true,
+  "synthetic": true,
+  "detector": "circuit_streak",
+  "scenario": "trigger",
+  "seed": 20261128,
+  "call": "detect_circuit_streak(symbol, history, median_turnover_cr, peer_upper_circuit_rate)"
+ },
+ "input": {
+  "symbol": "CIRCUITCO",
+  "median_turnover_cr": 1.5,
+  "peer_upper_circuit_rate": 0.02,
+  "history": [
+   {
+    "day": "2026-02-02",
+    "ret_pct": 1.133,
+    "close": 15.17,
+    "high": 15.35
+   },
+   {
+    "day": "2026-02-03",
+    "ret_pct": -0.593,
+    "close": 15.08,
+    "high": 15.26
+   },
+   {
+    "day": "2026-02-04",
+    "ret_pct": -0.597,
+    "close": 14.99,
+    "high": 15.17
+   },
+   {
+    "day": "2026-02-05",
+    "ret_pct": 5.003,
+    "close": 15.74,
+    "high": 15.74
+   },
+   {
+    "day": "2026-02-06",
+    "ret_pct": -0.191,
+    "close": 15.71,
+    "high": 15.9
+   },
+   {
+    "day": "2026-02-09",
+    "ret_pct": 5.029,
+    "close": 16.5,
+    "high": 16.5
+   },
+   {
+    "day": "2026-02-10",
+    "ret_pct": 4.97,
+    "close": 17.32,
+    "high": 17.32
+   },
+   {
+    "day": "2026-02-11",
+    "ret_pct": 0.0,
+    "close": 17.32,
+    "high": 17.53
+   },
+   {
+    "day": "2026-02-12",
+    "ret_pct": 5.023,
+    "close": 18.19,
+    "high": 18.19
+   },
+   {
+    "day": "2026-02-13",
+    "ret_pct": 3.024,
+    "close": 18.74,
+    "high": 18.96
+   }
+  ]
+ }
+}

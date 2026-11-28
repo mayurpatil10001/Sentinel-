@@ -115,6 +115,20 @@ def _severity(score: float) -> str:
     return "low"
 
 
+def l1_basis_threshold(l1_basis_scale: float, floor: float = 0.001) -> float:
+    """
+    Opt-in threshold from the L1 normality layer: k × the instrument's learned basis scale
+    (k = registry 'l1_basis_k'), never below `floor`. Pass it as basis_deviation_threshold.
+    Live scans still use the fixed BASIS_DEVIATION_THRESHOLD (changing that needs owner approval).
+    """
+    import math
+
+    from app.detection import threshold_registry as reg
+    if l1_basis_scale is None or math.isnan(l1_basis_scale) or l1_basis_scale <= 0:
+        return BASIS_DEVIATION_THRESHOLD
+    return max(floor, reg.get("l1_basis_k") * l1_basis_scale)
+
+
 def detect_basis_distortion(
     symbol: str,
     exchange: str,

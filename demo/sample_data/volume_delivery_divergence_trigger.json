@@ -1,0 +1,293 @@
+{
+ "meta": {
+  "sample_data": true,
+  "synthetic": true,
+  "detector": "volume_delivery_divergence",
+  "scenario": "trigger",
+  "seed": 20261128,
+  "call": "detect_volume_delivery_divergence(rows)"
+ },
+ "input": {
+  "rows": [
+   {
+    "symbol": "SYM00",
+    "day": "2026-03-16",
+    "log_volume_pz": 0.636,
+    "delivery_pct_pz": -0.545,
+    "delivery_pct": 41.75,
+    "delivery_pct_mu": 45.0,
+    "volume": 480201
+   },
+   {
+    "symbol": "SYM01",
+    "day": "2026-03-16",
+    "log_volume_pz": -0.274,
+    "delivery_pct_pz": 0.316,
+    "delivery_pct": 52.92,
+    "delivery_pct_mu": 45.0,
+    "volume": 237105
+   },
+   {
+    "symbol": "SYM02",
+    "day": "2026-03-16",
+    "log_volume_pz": -0.123,
+    "delivery_pct_pz": -1.014,
+    "delivery_pct": 59.38,
+    "delivery_pct_mu": 45.0,
+    "volume": 422877
+   },
+   {
+    "symbol": "SYM03",
+    "day": "2026-03-16",
+    "log_volume_pz": 1.683,
+    "delivery_pct_pz": -1.416,
+    "delivery_pct": 50.3,
+    "delivery_pct_mu": 45.0,
+    "volume": 393907
+   },
+   {
+    "symbol": "SYM04",
+    "day": "2026-03-16",
+    "log_volume_pz": -0.595,
+    "delivery_pct_pz": -0.464,
+    "delivery_pct": 47.61,
+    "delivery_pct_mu": 45.0,
+    "volume": 279276
+   },
+   {
+    "symbol": "SYM05",
+    "day": "2026-03-16",
+    "log_volume_pz": -0.693,
+    "delivery_pct_pz": 0.276,
+    "delivery_pct": 40.58,
+    "delivery_pct_mu": 45.0,
+    "volume": 62155
+   },
+   {
+    "symbol": "SYM06",
+    "day": "2026-03-16",
+    "log_volume_pz": 0.966,
+    "delivery_pct_pz": -0.859,
+    "delivery_pct": 53.01,
+    "delivery_pct_mu": 45.0,
+    "volume": 496431
+   },
+   {
+    "symbol": "SYM07",
+    "day": "2026-03-16",
+    "log_volume_pz": 1.68,
+    "delivery_pct_pz": 0.016,
+    "delivery_pct": 44.23,
+    "delivery_pct_mu": 45.0,
+    "volume": 410289
+   },
+   {
+    "symbol": "SYM08",
+    "day": "2026-03-16",
+    "log_volume_pz": 0.514,
+    "delivery_pct_pz": 0.423,
+    "delivery_pct": 39.25,
+    "delivery_pct_mu": 45.0,
+    "volume": 328260
+   },
+   {
+    "symbol": "SYM09",
+    "day": "2026-03-16",
+    "log_volume_pz": 2.065,
+    "delivery_pct_pz": 0.736,
+    "delivery_pct": 51.71,
+    "delivery_pct_mu": 45.0,
+    "volume": 182381
+   },
+   {
+    "symbol": "SYM10",
+    "day": "2026-03-16",
+    "log_volume_pz": -1.586,
+    "delivery_pct_pz": -1.729,
+    "delivery_pct": 43.12,
+    "delivery_pct_mu": 45.0,
+    "volume": 167273
+   },
+   {
+    "symbol": "SYM11",
+    "day": "2026-03-16",
+    "log_volume_pz": -0.833,
+    "delivery_pct_pz": 0.218,
+    "delivery_pct": 40.28,
+    "delivery_pct_mu": 45.0,
+    "volume": 81485
+   },
+   {
+    "symbol": "SYM12",
+    "day": "2026-03-16",
+    "log_volume_pz": -0.935,
+    "delivery_pct_pz": -0.715,
+    "delivery_pct": 55.4,
+    "delivery_pct_mu": 45.0,
+    "volume": 196413
+   },
+   {
+    "symbol": "SYM13",
+    "day": "2026-03-16",
+    "log_volume_pz": -0.944,
+    "delivery_pct_pz": 0.341,
+    "delivery_pct": 41.02,
+    "delivery_pct_mu": 45.0,
+    "volume": 339499
+   },
+   {
+    "symbol": "SYM14",
+    "day": "2026-03-16",
+    "log_volume_pz": -0.04,
+    "delivery_pct_pz": 1.006,
+    "delivery_pct": 49.53,
+    "delivery_pct_mu": 45.0,
+    "volume": 70516
+   },
+   {
+    "symbol": "SYM15",
+    "day": "2026-03-16",
+    "log_volume_pz": 0.2,
+    "delivery_pct_pz": -0.484,
+    "delivery_pct": 50.88,
+    "delivery_pct_mu": 45.0,
+    "volume": 120141
+   },
+   {
+    "symbol": "SYM16",
+    "day": "2026-03-16",
+    "log_volume_pz": -1.022,
+    "delivery_pct_pz": -2.534,
+    "delivery_pct": 42.86,
+    "delivery_pct_mu": 45.0,
+    "volume": 188758
+   },
+   {
+    "symbol": "SYM17",
+    "day": "2026-03-16",
+    "log_volume_pz": -0.867,
+    "delivery_pct_pz": 1.862,
+    "delivery_pct": 48.02,
+    "delivery_pct_mu": 45.0,
+    "volume": 347513
+   },
+   {
+    "symbol": "SYM18",
+    "day": "2026-03-16",
+    "log_volume_pz": -0.723,
+    "delivery_pct_pz": -0.469,
+    "delivery_pct": 49.14,
+    "delivery_pct_mu": 45.0,
+    "volume": 59687
+   },
+   {
+    "symbol": "SYM19",
+    "day": "2026-03-16",
+    "log_volume_pz": -0.552,
+    "delivery_pct_pz": 0.265,
+    "delivery_pct": 48.27,
+    "delivery_pct_mu": 45.0,
+    "volume": 88762
+   },
+   {
+    "symbol": "SYM20",
+    "day": "2026-03-16",
+    "log_volume_pz": 0.112,
+    "delivery_pct_pz": 1.02,
+    "delivery_pct": 38.16,
+    "delivery_pct_mu": 45.0,
+    "volume": 477492
+   },
+   {
+    "symbol": "SYM21",
+    "day": "2026-03-16",
+    "log_volume_pz": 0.997,
+    "delivery_pct_pz": -1.071,
+    "delivery_pct": 47.32,
+    "delivery_pct_mu": 45.0,
+    "volume": 250023
+   },
+   {
+    "symbol": "SYM22",
+    "day": "2026-03-16",
+    "log_volume_pz": 0.992,
+    "delivery_pct_pz": 1.05,
+    "delivery_pct": 48.08,
+    "delivery_pct_mu": 45.0,
+    "volume": 324389
+   },
+   {
+    "symbol": "SYM23",
+    "day": "2026-03-16",
+    "log_volume_pz": -1.312,
+    "delivery_pct_pz": 0.072,
+    "delivery_pct": 44.1,
+    "delivery_pct_mu": 45.0,
+    "volume": 368232
+   },
+   {
+    "symbol": "SYM24",
+    "day": "2026-03-16",
+    "log_volume_pz": 1.156,
+    "delivery_pct_pz": 1.817,
+    "delivery_pct": 57.35,
+    "delivery_pct_mu": 45.0,
+    "volume": 114488
+   },
+   {
+    "symbol": "SYM25",
+    "day": "2026-03-16",
+    "log_volume_pz": -1.416,
+    "delivery_pct_pz": -0.358,
+    "delivery_pct": 42.97,
+    "delivery_pct_mu": 45.0,
+    "volume": 369504
+   },
+   {
+    "symbol": "SYM26",
+    "day": "2026-03-16",
+    "log_volume_pz": -0.835,
+    "delivery_pct_pz": 0.083,
+    "delivery_pct": 40.5,
+    "delivery_pct_mu": 45.0,
+    "volume": 91270
+   },
+   {
+    "symbol": "SYM27",
+    "day": "2026-03-16",
+    "log_volume_pz": 0.917,
+    "delivery_pct_pz": -0.307,
+    "delivery_pct": 58.3,
+    "delivery_pct_mu": 45.0,
+    "volume": 152344
+   },
+   {
+    "symbol": "SYM28",
+    "day": "2026-03-16",
+    "log_volume_pz": -0.247,
+    "delivery_pct_pz": 0.613,
+    "delivery_pct": 49.33,
+    "delivery_pct_mu": 45.0,
+    "volume": 247685
+   },
+   {
+    "symbol": "SYM29",
+    "day": "2026-03-16",
+    "log_volume_pz": -0.937,
+    "delivery_pct_pz": -0.013,
+    "delivery_pct": 42.72,
+    "delivery_pct_mu": 45.0,
+    "volume": 334165
+   },
+   {
+    "symbol": "WASHCO",
+    "day": "2026-03-16",
+    "log_volume_pz": 4.6,
+    "delivery_pct_pz": -3.3,
+    "delivery_pct": 9.5,
+    "delivery_pct_mu": 48.0,
+    "volume": 4800000
+   }
+  ]
+ }
+}

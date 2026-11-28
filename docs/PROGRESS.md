@@ -20,7 +20,8 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 | HTML retirement + alert sound + `python -m app.main` | `4cd2f39` | 740 passed, 1 skipped, 5 warnings | 37 HTML-only tests removed (ported earlier to `test_desktop_honesty.py`), 4 added |
 | A — ports, adapters, profiles, bhavcopy fix | `ed2df9a` | 757 passed, 1 skipped, 5 warnings | ⚠ committed with "pickle" in 3 comments (Phase 0 rule; the run was before the files were tracked) — fixed in B |
 | B — public NSE ingestion, market store, L0 gate, backfill, Sources view | `f34aaf4` | 775 passed, 1 skipped, 5 warnings | — |
-| C — L1 normality layer + Normality Explorer | this commit | 790 passed, 1 skipped, 5 warnings | suite now 7.7 min |
+| C — L1 normality layer + Normality Explorer | `f89f163` | 790 passed, 1 skipped, 5 warnings | suite now 7.7 min |
+| D — five public-data detectors (+ L1 scale fixes) | this commit | 803 passed, 1 skipped, 5 warnings | noise 4.3 % of 300 (budget 5 %) |
 
 ## Assumptions and decisions taken (by phase)
 
@@ -104,6 +105,23 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Regime: online k-means, k = 4, 20-day warm-up; names derived from centroids (volatile = most dispersed, trending = largest |median return|, event = highest turnover, rest calm). In my first test on a noisy synthetic market the labels were unreliable (turnover noise dominated), so the test checks the model on clearly separated states instead. Real-data regime quality is untested.
 - `ParquetMarketStore.read` now reads all partitions in one DuckDB query (was one call per day, ~150 ms each).
 - Normality runs only when started ("Learn new days" in the explorer, or the Phase F daily loop); it isn't scheduled yet.
+
+### Architecture Phase D
+- Detectors take plain rows (dicts / pandas Series) built from the MarketStore + L1 residuals by `app/services/public_detection_service.py`; they live in `app/detection/` (L2), so pandas is allowed there (only `app/nirikshak_ai/` is NumPy-only).
+- Severity capped at "high" for public-data signals; every explanation says it's a pattern, not proof, with unvalidated thresholds.
+- Upper circuit = close at the day's high with the rise within 0.25 pp of the price band (known band, else the nearest standard NSE band 2/5/10/20 %). NSE doesn't publish a per-day circuit-hit flag in the ingested files.
+- "Illiquid" = median daily turnover < ₹10 crore (registry). Pump lifecycle and circuit streaks only run for those.
+- Bulk-deal client names are matched after removing dots / punctuation / extra spaces only ("Alpha Trading L.L.P." = "ALPHA TRADING LLP"); no fuzzy matching.
+- Pre-announcement uses an equal-weight median of all stored instruments as the market return (no index file is ingested); price-sensitive categories are a fixed substring list in the detector.
+- Derivatives detectors: only an opt-in `l1_basis_threshold()`; wiring L1 into live scans would change live-scan behaviour → left for the owner (stop rule d). Option-chain detectors have no L1 features.
+- `run_public_detectors` returns signals and stores the pump state; it doesn't write alerts — the Phase F daily case list will.
+- **L1 fixes found by the noise test** (these change Phase C numbers; STATUS updated with re-measured values):
+  1. EW-MAD warm-up bias: the scale started at 0 and was ~40 % of its true value after 10 observations → bias correction 1/(1−(1−α)^(n−1)).
+  2. Wrong constant: the baseline tracks the mean absolute deviation, so σ = √(π/2)·MAD-mean (1.2533), not 1.4826 (that's for the median absolute deviation).
+  3. Quarantine biased the scale low (weighted MAD ≈ 70–75 % of the true one) → normal noise looked anomalous (70.7 % of clean instruments flagged before the fixes). The scale is now divided by `SCALE_BIAS` (0.7510, measured by simulation; a test recomputes it).
+  4. With an honest scale, a weight from |z| alone let the slow pump be learned (each day only |z| ≈ 2). The quarantine score is now max(|z|, |persistence|), persistence = standardised EW mean (b = 0.2) of recent peer residuals. Spec formula 1/(1+a²) kept.
+  A new test checks pure-noise z has unit spread (0.85–1.15) and < 1 % beyond 3σ.
+- Engine state version bumped to 3 (old saved states are refused with a clear error, not silently mixed).
 
 ## Owner decisions (2026-11-28)
 Parity checklist approved. Sound: optional, off by default, only for new high/critical alerts from a scan; dossier chime removed. UTC clock: no. Workflow: as above. Removal: approved as scoped.

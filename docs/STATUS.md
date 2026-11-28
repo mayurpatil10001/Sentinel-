@@ -1,10 +1,10 @@
 # NIRIKSHAK: AIML-Powered Financial Market Surveillance and Manipulation Detection System
 ## Project Status
 
-> **Generated:** 2026-11-28 17:43 IST (Architecture Phase C complete)  
+> **Generated:** 2026-11-28 18:27 IST (Architecture Phase D complete)  
 > **Method:** Numbers copied from a real `pytest` run. No value typed by hand.  
 > **Suite command:** `.venv\Scripts\python -m pytest tests/ -q --tb=short` (Python 3.11.9 venv: requirements.txt + requirements-desktop.txt, no broker SDK)  
-> **Result (last run):** `790 passed, 1 skipped, 4 deselected, 5 warnings in 464.83s (0:07:44)`
+> **Result (last run):** `803 passed, 1 skipped, 4 deselected, 5 warnings in 366.80s (0:06:06)`
 
 ---
 
@@ -19,7 +19,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | E1 | Old Fyers app secret in git history (commits 720b9ad, 6f68912, 93f727e) | ⚠️ **Partial** — Secret rotated by user. R3-A: scanner files (`tests/test_security_secrets.py`, `.github/hooks/pre-commit`) no longer contain literal credential values; structural patterns used instead; `scripts/install_hooks.sh` created; CI hook test added. History purge pending user action (see `docs/SECURITY_HISTORY_REWRITE.md` — Step 0 must be run AFTER this commit). GitHub may still cache old objects via PR refs; contact GitHub Support after force-push. | — |
 | E2 | Token stored as plain JSON at repo root `.fyers_token.json`; path wrong in docs | ✅ Fixed — default path `~/.sentinel/fyers_token.json` (outside repo), env override `SENTINEL_TOKEN_PATH`; gitignored under `**/.fyers_token.json` | `543c54e` |
 | E3 | `pip install -r requirements.txt` fails: `requests==2.32.3` vs broker SDK conflict | ✅ Fixed — requests pin loosened; broker SDKs moved to `requirements-brokers.txt` | `cdde3f0` |
-| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **790 passed, 1 skipped** (skip = optional broker SDK not installed) | `cdde3f0` |
+| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **803 passed, 1 skipped** (skip = optional broker SDK not installed) | `cdde3f0` |
 | E5 | `test_concurrent_same_window_detection_produces_one_alert` fails 5/6 runs | ✅ Fixed — passes 50/50 consecutive runs | `cdde3f0` |
 | E6 | UNIQUE constraint on `(instrument_id, pattern_type, event_date)` bypassed when `event_date=NULL` | ✅ Fixed — `event_date NOT NULL`, `create_or_update_alert()` enforced everywhere. Phase 0: same-day re-fire no longer crashes (`670a5fa`); old DBs backfilled with IST dates, collisions merged and audited, unique index ensured (`b84255e`) | `cdde3f0`, `670a5fa`, `b84255e` |
 | E7 | `pytest` modifies tracked files (`guard_audit.log`, `phase8_calibration.json`) | ✅ Fixed — audit log → `runtime/`; calibration JSON gitignored; cleanliness test added | `543c54e` |
@@ -130,8 +130,8 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `residuals` table (MarketStore): per instrument per day each feature's value, baseline, scale, z vs own baseline, z vs peers, regime, calendar key | ✅ |
 | Only days that passed the L0 gate are learned; state saved as a ModelStore JSON version per run | ✅ |
 | Desktop **Normality Explorer**: price / volume / delivery % with baseline ± 2-scale bands, peer group, today's residuals, "Learn new days" | ✅ |
-| Acceptance (synthetic): market-wide shock → raw return z median 6.2, peer residual median 0.46 | ✅ |
-| Acceptance (synthetic): slow pump, log-volume peer z after 80 days ≈ 10 with quarantine vs ≈ 0.7 without | ✅ |
+| Acceptance (synthetic): market-wide shock → raw return z median 5.3, peer residual median 0.40 (re-measured after the Phase D scale fixes) | ✅ |
+| Acceptance (synthetic): slow pump, log-volume peer z after 80 days 8.7 with quarantine vs 0.84 without (re-measured in Phase D) | ✅ |
 | Acceptance: same input → identical JSON state; save/load mid-run continues identically | ✅ |
 | Measured: 2,500 synthetic instruments × 120 days: 51 ms/day mean, 494 ms max (re-cluster days); state 4.2 MB JSON | ✅ measured once |
 | Expiry weekday change (Thu → Tue from 2025-09-01) in `config/calendar.yaml` | ⏸ unverified, from memory — check NSE circular |
@@ -139,10 +139,27 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 
 ---
 
-## Test Suite Breakdown (791 collected)
+## Architecture Phase D — Status
 
-> Source: `.venv\Scripts\python -m pytest tests/ -q --tb=short` — 2026-11-28 17:43 IST  
-> **790 passed, 1 skipped, 4 deselected, 5 warnings in 464.83s**  
+| Item | Status |
+|---|---|
+| Volume–delivery divergence (`app/detection/volume_delivery_divergence.py`) | ✅ |
+| Bulk/block-deal round trip (`bulk_deal_roundtrip.py`) | ✅ |
+| Pump lifecycle state machine (`pump_lifecycle.py`), state per instrument across days in the KB (ModelStore `pump_lifecycle`), alert on entering markup with state + day count | ✅ |
+| Circuit-hit streaks vs peers (`circuit_streaks.py`) | ✅ |
+| Pre-announcement abnormal returns (`pre_announcement.py`, reuses `event_study.py`) | ✅ |
+| Each: `_normal` / `_trigger` synthetic fixture in `demo/sample_data/` (`demo/generate_public_detector_samples.py`), registry entries (UNVALIDATED_HEURISTIC), plain-English explanations | ✅ |
+| Noise test (300 synthetic non-manipulated instruments × 150 days, all 5 detectors): **4.3 %** flagged (budget ≤ 5 %) | ✅ close to the budget |
+| Derivatives detectors on L1 baselines | ➕ opt-in helper `l1_basis_threshold()` only; live scans unchanged (needs owner approval); OI/pinning have no L1 features yet |
+| Service `run_public_detectors(platform, day)` | ✅ returns signals; creates no alerts (daily case list is Phase F) |
+| Severity of public-data signals | capped at "high" (EOD data can't confirm manipulation) |
+
+---
+
+## Test Suite Breakdown (804 collected)
+
+> Source: `.venv\Scripts\python -m pytest tests/ -q --tb=short` — 2026-11-28 18:27 IST  
+> **803 passed, 1 skipped, 4 deselected, 5 warnings in 366.80s**  
 > Per-file counts from `python -m pytest tests/ --collect-only -q`.
 
 | Test file | Tests |
@@ -171,7 +188,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `test_legacy_import.py` | 6 |
 | `test_ml_phase4.py` | 21 |
 | `test_no_pickle_models.py` | 3 |
-| `test_normality_phase_c.py` | 9 |
+| `test_normality_phase_c.py` | 11 |
 | `test_normality_service.py` | 6 |
 | `test_phase1_detection.py` | 19 |
 | `test_phase3_derivative_detectors.py` | 19 |
@@ -180,6 +197,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `test_phase7_requirements.py` | 59 |
 | `test_phase8_backtest.py` | 4 |
 | `test_platform_phase_a.py` | 17 |
+| `test_public_detectors_phase_d.py` | 11 |
 | `test_r3b_no_pfutp_in_api.py` | 2 |
 | `test_repo_cleanliness.py` | 1 |
 | `test_resilience.py` | 45 |
