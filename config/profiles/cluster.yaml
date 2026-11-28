@@ -1,0 +1,13 @@
+# Cluster (SEBI-scale) profile. Adapters are stubs until real ones are written;
+# building this profile raises NotImplementedError naming docs/ARCHITECTURE_CLUSTER.md.
+profile: cluster
+data_dir: var/nirikshak-cluster
+
+adapters:
+  clock:         {class: "app.platform.clock:SystemClock"}
+  event_bus:     {class: "app.platform.adapters.cluster:ClusterEventBus"}
+  market_store:  {class: "app.platform.adapters.cluster:ClusterMarketStore"}
+  graph_store:   {class: "app.platform.adapters.cluster:ClusterGraphStore"}
+  feature_store: {class: "app.platform.adapters.cluster:ClusterFeatureStore"}
+  model_store:   {class: "app.platform.adapters.cluster:ClusterModelStore"}
+  job_runner:    {class: "app.platform.adapters.cluster:ClusterJobRunner"}

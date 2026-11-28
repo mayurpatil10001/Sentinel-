@@ -17,7 +17,8 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 | 2b — six remaining screens + CSV export | `5c7bb69` | 698 passed, 1 skipped | — |
 | 2c — honesty port, packaging, parity checklist | `39ff5f2` | 746 passed, 1 skipped, 5 warnings | Stopped for parity sign-off; approved 2026-11-28 |
 | 2c follow-ups — status workflow, alert_status_events, synthetic detector alerts | `ae28855` | 773 passed, 1 skipped, 5 warnings | — |
-| HTML retirement + alert sound + `python -m app.main` | this commit | 740 passed, 1 skipped, 5 warnings | 37 HTML-only tests removed (ported earlier to `test_desktop_honesty.py`), 4 added |
+| HTML retirement + alert sound + `python -m app.main` | `4cd2f39` | 740 passed, 1 skipped, 5 warnings | 37 HTML-only tests removed (ported earlier to `test_desktop_honesty.py`), 4 added |
+| A — ports, adapters, profiles, bhavcopy fix | this commit | 757 passed, 1 skipped, 5 warnings | — |
 
 ## Assumptions and decisions taken (by phase)
 
@@ -64,6 +65,17 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Test DB fixture `memory_db` now uses a WAL SQLite file instead of a shared in-memory connection: with one connection shared by all worker threads, one session's close rolled back another's write (made two desktop tests flaky; can't happen in the app, which opens one connection per session).
 - Alerts screen: results of an older list refresh are ignored if a newer one was started (a slow refresh could otherwise show a stale status after a change).
 - `tools/regen_status.py` rewrites the STATUS.md numbers from a saved pytest run, so no count is typed by hand.
+
+### Architecture Phase A
+- Clock implementations (`SystemClock`, `FixedClock`) live in `app/platform/clock.py`, shared by both profiles: a clock is not infrastructure, so the cluster profile uses the real one and fails on its first infrastructure adapter.
+- Profile YAML names adapters as `module:Class`; only modules under `app.platform.` are accepted (a config file can't load arbitrary code).
+- Laptop data directory: `var/nirikshak/` under the repo (git-ignored), override with `NIRIKSHAK_DATA_DIR`. Graph, feature and model stores share one SQLite file `ai_stores.db`, separate from the alerts DB.
+- MarketStore layout `<root>/<dataset>/date=YYYY-MM-DD/part-0.parquet`; `write` replaces a day's partition atomically; the `date` column is the partition key (not stored inside the file). Same frame → byte-identical file (tested), which Phase B's idempotency check relies on.
+- `duckdb==1.1.3` and `pyarrow==17.0.0` pinned because both still support numpy 1.26 (pins unchanged). PyYAML was already installed transitively (uvicorn[standard]); now listed explicitly.
+- Bhavcopy URLs verified on 2026-11-28 by downloading one real file per format: legacy `cm05JUL2024bhav.csv.zip` (200), UDiFF on `nsearchives.nseindia.com` for 2024-07-08, 2024-11-14, 2026-11-27 (200). The NSE "All Reports" page itself is a script-rendered page and was not scraped; the downloads are the verification. UDiFF host is `nsearchives.nseindia.com` (not `archives.`).
+- The parser detects the format from the header (`TckrSymb`), not the date, so a misfiled date can't pick the wrong mapping. `TtlTrfVal` is in rupees like `TOTTRDVAL` (checked: RELIANCE volume × close ≈ turnover).
+- Fixtures are the real files trimmed to 6 rows (4 EQ + 1 BE + 1 other series), original header and inner filename kept.
+- Bhavcopy is used only by the backtest; live scans don't call it, so this fix doesn't change live-scan behaviour.
 
 ## Owner decisions (2026-11-28)
 Parity checklist approved. Sound: optional, off by default, only for new high/critical alerts from a scan; dossier chime removed. UTC clock: no. Workflow: as above. Removal: approved as scoped.

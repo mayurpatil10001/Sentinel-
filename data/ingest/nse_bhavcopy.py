@@ -8,11 +8,13 @@ every security traded on NSE that day.
 
 Data source
 -----------
-NSE Archives (public, no authentication required, 1-day delayed):
-    https://archives.nseindia.com/content/historical/EQUITIES/{YYYY}/{MON}/cm{DD}{MON}{YYYY}bhav.csv.zip
-
-Example for 2024-01-15:
-    https://archives.nseindia.com/content/historical/EQUITIES/2024/JAN/cm15JAN2024bhav.csv.zip
+NSE Archives (public, no authentication required). Two formats, URL
+templates in config/nse_sources.yaml:
+    legacy (up to 2024-07-05):  cm{DD}{MON}{YYYY}bhav.csv.zip       SYMBOL, SERIES, OPEN, ...
+    UDiFF  (from 2024-07-08):   BhavCopy_NSE_CM_0_0_0_{YYYYMMDD}_F_0000.csv.zip
+                                TckrSymb, SctySrs, OpnPric, ...
+Both are parsed into the same internal schema (see BHAVCOPY_SCHEMA). The
+parser detects the format from the header, not the date.
 
 What this gives you
 -------------------
@@ -40,9 +42,12 @@ import logging
 import time
 import zipfile
 from datetime import date, timedelta
+from functools import lru_cache
+from pathlib import Path
 
 import pandas as pd
 import requests
+import yaml
 
 from data.ingest.errors import BhavcopyFetchError, BhavcopyParseError, IngestError
 from data.ingest.resilience import bhavcopy_circuit, delivery_circuit, retry_with_backoff
@@ -51,19 +56,28 @@ logger = logging.getLogger(__name__)
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
-_BASE_URL = "https://archives.nseindia.com/content/historical/EQUITIES"
+_SOURCES_FILE = Path(__file__).resolve().parents[2] / "config" / "nse_sources.yaml"
 
-# Columns the bhavcopy CSV must contain for us to consider it valid.
-# NSE has used this schema consistently since ~2010; if they change it,
-# BhavcopyParseError will tell us which columns went missing.
-_REQUIRED_COLUMNS = {
-    "SYMBOL", "SERIES", "OPEN", "HIGH", "LOW", "CLOSE",
-    "TOTTRDQTY", "TOTTRDVAL", "TIMESTAMP", "ISIN",
+# Source column → internal column, per format. If NSE changes a header,
+# BhavcopyParseError names the missing columns.
+_LEGACY_COLUMNS = {
+    "SYMBOL": "symbol", "SERIES": "series", "ISIN": "isin",
+    "OPEN": "open", "HIGH": "high", "LOW": "low", "CLOSE": "close",
+    "TOTTRDQTY": "volume", "TOTTRDVAL": "turnover", "TIMESTAMP": "timestamp_raw",
 }
+_UDIFF_COLUMNS = {
+    "TCKRSYMB": "symbol", "SCTYSRS": "series", "ISIN": "isin",
+    "OPNPRIC": "open", "HGHPRIC": "high", "LWPRIC": "low", "CLSPRIC": "close",
+    "TTLTRADGVOL": "volume", "TTLTRFVAL": "turnover", "TRADDT": "timestamp_raw",
+}
+_REQUIRED_COLUMNS = set(_LEGACY_COLUMNS)  # legacy header (kept for callers/messages)
 
-# Delivery data lives in a separate file on the same archive server.
-# Format: https://archives.nseindia.com/products/content/sec_deliverypos_{DDMONYYYY}.dat
-_DELIVERY_BASE_URL = "https://archives.nseindia.com/products/content"
+# The one internal schema both formats are mapped to (column → dtype).
+BHAVCOPY_SCHEMA = {
+    "symbol": "object", "series": "object", "isin": "object",
+    "open": "float64", "high": "float64", "low": "float64", "close": "float64",
+    "volume": "int64", "turnover": "float64", "date": "object", "exchange": "object",
+}
 
 # NSE month abbreviations (uppercase 3-letter, matches their URL scheme exactly)
 _MONTH_ABBR = {
@@ -159,32 +173,30 @@ _shared_bhav_session = _BhavSession()
 
 # ── URL builders ─────────────────────────────────────────────────────────────
 
-def _bhavcopy_url(trading_date: date) -> str:
-    """
-    Returns the exact archive URL for a given trading date.
+@lru_cache(maxsize=1)
+def _sources() -> dict:
+    return yaml.safe_load(_SOURCES_FILE.read_text(encoding="utf-8"))
 
-    NSE URL format:
-        https://archives.nseindia.com/content/historical/EQUITIES/{YYYY}/{MON}/cm{DD}{MON}{YYYY}bhav.csv.zip
-    """
-    mon = _MONTH_ABBR[trading_date.month]
-    dd = f"{trading_date.day:02d}"
-    yyyy = trading_date.year
-    filename = f"cm{dd}{mon}{yyyy}bhav.csv.zip"
-    return f"{_BASE_URL}/{yyyy}/{mon}/{filename}"
+
+def _fill(template: str, d: date) -> str:
+    return template.format(yyyy=d.year, mm=f"{d.month:02d}", dd=f"{d.day:02d}",
+                           MON=_MONTH_ABBR[d.month], yyyymmdd=d.strftime("%Y%m%d"))
+
+
+def is_udiff_date(trading_date: date) -> bool:
+    """True if NSE publishes this date's CM bhavcopy in UDiFF format."""
+    return trading_date >= _sources()["bhavcopy_cm"]["udiff_from"]
+
+
+def _bhavcopy_url(trading_date: date) -> str:
+    """Archive URL for the date: legacy format before 2024-07-08, UDiFF from then on."""
+    cfg = _sources()["bhavcopy_cm"]
+    return _fill(cfg["udiff_url"] if is_udiff_date(trading_date) else cfg["legacy_url"], trading_date)
 
 
 def _delivery_url(trading_date: date) -> str:
-    """
-    Returns the URL for the delivery position file for a given date.
-
-    NSE URL format:
-        https://archives.nseindia.com/products/content/sec_deliverypos_{DDMONYYYY}.dat
-    """
-    mon = _MONTH_ABBR[trading_date.month]
-    dd = f"{trading_date.day:02d}"
-    yyyy = trading_date.year
-    filename = f"sec_deliverypos_{dd}{mon}{yyyy}.dat"
-    return f"{_DELIVERY_BASE_URL}/{filename}"
+    """URL of the security-wise delivery position file for the date."""
+    return _fill(_sources()["delivery"]["url"], trading_date)
 
 
 # ── Core fetchers ────────────────────────────────────────────────────────────
@@ -250,50 +262,34 @@ def _parse_bhavcopy_csv(raw_zip: bytes, trading_date: date) -> pd.DataFrame:
         raise BhavcopyParseError([], f"Could not unzip/parse bhavcopy: {exc}") from exc
 
     # Normalise column names (strip whitespace, uppercase)
-    df.columns = [c.strip().upper() for c in df.columns]
+    df.columns = [str(c).strip().upper() for c in df.columns]
 
-    missing = _REQUIRED_COLUMNS - set(df.columns)
+    # Detect the format from the header (UDiFF has TCKRSYMB), not from the date.
+    mapping = _UDIFF_COLUMNS if "TCKRSYMB" in df.columns else _LEGACY_COLUMNS
+    missing = set(mapping) - set(df.columns)
     if missing:
         raise BhavcopyParseError(
             sorted(missing),
             f"NSE may have changed their bhavcopy schema. "
-            f"Expected columns: {sorted(_REQUIRED_COLUMNS)}"
+            f"Expected columns: {sorted(mapping)}"
         )
-
-    # Rename to our internal schema
-    df = df.rename(columns={
-        "SYMBOL":    "symbol",
-        "SERIES":    "series",
-        "OPEN":      "open",
-        "HIGH":      "high",
-        "LOW":       "low",
-        "CLOSE":     "close",
-        "TOTTRDQTY": "volume",
-        "TOTTRDVAL": "turnover",
-        "TIMESTAMP": "timestamp_raw",
-        "ISIN":      "isin",
-    })
+    df = df[list(mapping)].rename(columns=mapping)
 
     df["date"] = trading_date
     df["exchange"] = "NSE"
 
     # Strip whitespace from string columns.
     # NSE bhavcopy CSV pads SYMBOL (and ISIN) with trailing spaces — a quirk
-    # of their fixed-width-origin CSV format. The SERIES column is already
-    # stripped inline below for the EQ filter, but SYMBOL was missed, causing
-    # exact-match lookups (e.g. df["symbol"].str.upper() == "MAURIUDYOG") to
-    # silently fail on every row even when the symbol is genuinely present.
-    df["symbol"] = df["symbol"].str.strip()
-    df["isin"]   = df["isin"].str.strip()
+    # of their fixed-width-origin CSV format; exact-match lookups
+    # (e.g. df["symbol"] == "MAURIUDYOG") silently fail without this.
+    for col in ("symbol", "series", "isin"):
+        df[col] = df[col].astype(str).str.strip()
 
     # Keep only EQ (equity) series unless caller requests all series
     # (BE, BZ etc. are special categories; mixing them skews volume baselines)
-    df = df[df["series"].str.strip() == "EQ"].copy()
+    df = df[df["series"] == "EQ"].copy()
 
-    df = df[[
-        "symbol", "series", "isin", "open", "high", "low", "close",
-        "volume", "turnover", "date", "exchange",
-    ]]
+    df = df[list(BHAVCOPY_SCHEMA)].astype(BHAVCOPY_SCHEMA)
     df = df.reset_index(drop=True)
     logger.info(
         "Bhavcopy parsed: %d EQ records for %s", len(df), trading_date
