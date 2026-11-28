@@ -106,7 +106,12 @@ def test_start_stop_real_background_scheduler(Session):
     assert status["lease_owner"] is None  # released on stop
 
 
-def test_one_watchlist_scan_at_a_time_in_process():
+def _fake_scan_result():
+    return {"scan_id": "x", "symbols_scanned": 0, "alerts_created": 0,
+            "alerts_updated": 0, "detections": []}
+
+
+def test_one_watchlist_scan_at_a_time_in_process(Session):
     from app.services import scan_service
 
     started, release = threading.Event(), threading.Event()
@@ -119,14 +124,58 @@ def test_one_watchlist_scan_at_a_time_in_process():
 
     results = {}
     with patch.object(scan_service, "_run_scan", slow_scan):
-        t = threading.Thread(target=lambda: results.setdefault("first", scan_service.run_watchlist_scan(None)))
+        t = threading.Thread(target=lambda: results.setdefault("first", scan_service.run_watchlist_scan(Session())))
         t.start()
         assert started.wait(5)
         assert scan_service.is_scan_running()
-        results["second"] = scan_service.run_watchlist_scan(None)
+        results["second"] = scan_service.run_watchlist_scan(Session())
         release.set()
         t.join(5)
 
     assert results["second"]["status"] == "already_running"
     assert results["first"]["status"] == "complete"
     assert not scan_service.is_scan_running()
+
+
+# ── manual "Scan now" uses the same lease, short-lived ────────────────────────
+
+def test_manual_scan_refused_when_another_process_holds_lease(Session):
+    from app.services import scan_service
+
+    db = Session()
+    db.add(SchedulerLock(name="scan", owner="desktop-pc:4242:abcd", heartbeat_at=datetime.utcnow()))
+    db.commit()
+    with patch.object(scan_service, "_run_scan") as run:
+        out = scan_service.run_watchlist_scan(Session())
+    run.assert_not_called()
+    assert out["status"] == "already_running"
+    assert out["message"] == "Scan already running in desktop-pc:4242:abcd"
+    assert not scan_service.is_scan_running()
+    assert scan_service._scan_lock.acquire(blocking=False)  # refusal must not leak the lock
+    scan_service._scan_lock.release()
+
+
+def test_manual_scan_takes_and_releases_short_lived_lease(Session):
+    from app.services import scan_service
+
+    seen = {}
+
+    def scan(db, symbols, mode="manual", source="live_fyers"):
+        seen["owner_during_scan"] = sched.lease_info(db)["owner"]
+        return _fake_scan_result()
+
+    with patch.object(scan_service, "_run_scan", scan):
+        out = scan_service.run_watchlist_scan(Session())
+    assert out["status"] == "complete"
+    assert seen["owner_during_scan"] == sched.OWNER
+    assert Session().get(SchedulerLock, "scan") is None  # released when done
+
+
+def test_scheduled_scan_keeps_its_lease(Session):
+    from app.services import scan_service
+
+    db = Session()
+    assert sched.acquire_lease(db)  # this process's scheduler holds it
+    with patch.object(scan_service, "_run_scan", lambda *a, **k: _fake_scan_result()):
+        scan_service.run_watchlist_scan(Session(), mode="intraday")
+    assert Session().get(SchedulerLock, "scan").owner == sched.OWNER

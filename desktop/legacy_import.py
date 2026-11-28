@@ -1,0 +1,69 @@
+"""
+First-launch import of the API server's database (./sentinel_dev.db) into the
+desktop database in %APPDATA%. Always a COPY (SQLite online backup, which also
+picks up pages still in the -wal file); the source file is never moved or
+modified. What was imported is logged.
+"""
+import logging
+import sqlite3
+from pathlib import Path
+from typing import Optional
+
+logger = logging.getLogger(__name__)
+
+LEGACY_NAME = "sentinel_dev.db"
+# Tables whose rows count as "data" when deciding whether a DB is empty.
+DATA_TABLES = ("instruments", "alerts", "orders", "trades", "scan_runs", "evidence_access_log")
+
+
+def find_legacy_db(search_dirs) -> Optional[Path]:
+    """First existing ./sentinel_dev.db in the given directories (cwd, repo root)."""
+    for d in search_dirs:
+        p = Path(d) / LEGACY_NAME
+        if p.is_file():
+            return p.resolve()
+    return None
+
+
+def table_counts(path: Path) -> dict:
+    """Row counts of the data tables that exist in the SQLite file at `path`."""
+    con = sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True)
+    try:
+        existing = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        return {t: con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
+                for t in DATA_TABLES if t in existing}
+    finally:
+        con.close()
+
+
+def is_empty(path: Path) -> bool:
+    """True if the DB file does not exist or has no rows in any data table."""
+    path = Path(path)
+    if not path.exists() or path.stat().st_size == 0:
+        return True
+    return sum(table_counts(path).values()) == 0
+
+
+def should_offer(legacy: Optional[Path], target: Path) -> bool:
+    return bool(legacy) and Path(legacy).resolve() != Path(target).resolve() and is_empty(target)
+
+
+def import_legacy_db(source: Path, target: Path) -> dict:
+    """
+    Copy `source` into `target` (overwriting the empty target). Returns the
+    imported row counts per table and logs them. The source is opened
+    read-only and left untouched.
+    """
+    source, target = Path(source), Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    src = sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True)
+    dst = sqlite3.connect(str(target))
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    counts = table_counts(target)
+    logger.info("Imported legacy database %s -> %s (copy; source unchanged). Rows: %s",
+                source, target, ", ".join(f"{t}={n}" for t, n in counts.items()) or "none")
+    return counts

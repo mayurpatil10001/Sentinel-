@@ -25,6 +25,7 @@ Scheduler:
     After close: one EOD scan per day.
     If token is missing/expired: writes "skipped: not authenticated" ScanRun row.
 """
+import os
 import pathlib
 from contextlib import asynccontextmanager
 
@@ -57,6 +58,12 @@ from app.api.reports import router as reports_router
 logger = logging.getLogger(__name__)
 
 
+def scheduler_autostart_enabled() -> bool:
+    """SENTINEL_SCHEDULER_AUTOSTART: default true; 0/false/no/off disables it."""
+    value = os.environ.get("SENTINEL_SCHEDULER_AUTOSTART", "true").strip().lower()
+    return value not in ("0", "false", "no", "off")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -70,13 +77,17 @@ async def lifespan(app: FastAPI):
     # init_db() also backfills alert event_date (IST) and merges any
     # resulting duplicates — see app/db/session.py.
 
-    # Start background scanner
-    try:
-        from app.scheduler import start_scheduler
-        start_scheduler()
-        logger.info("Detection scheduler started.")
-    except Exception as e:
-        logger.error("Could not start scheduler: %s", e)
+    # Start background scanner unless SENTINEL_SCHEDULER_AUTOSTART is off
+    # (default on for the server, as before; the desktop app defaults to off).
+    if scheduler_autostart_enabled():
+        try:
+            from app.scheduler import start_scheduler
+            start_scheduler()
+            logger.info("Detection scheduler started.")
+        except Exception as e:
+            logger.error("Could not start scheduler: %s", e)
+    else:
+        logger.info("Scheduler not started (SENTINEL_SCHEDULER_AUTOSTART is off).")
 
     yield
 

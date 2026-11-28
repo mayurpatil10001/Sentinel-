@@ -365,13 +365,31 @@ def run_watchlist_scan(
     source: str = "live_fyers",
 ) -> Dict:
     """
-    Scan the watchlist (or `symbols`), at most one at a time per process.
-    Returns {"status": "already_running", ...} instead of starting a second
-    scan while one is in progress (API "Scan now", desktop and scheduler alike).
+    Scan the watchlist (or `symbols`). One scan at a time:
+      - within this process: _scan_lock (API "Scan now", desktop, scheduler);
+      - across processes: the scheduler_lock lease. A manual scan takes it as a
+        short-lived lease and releases it when done; if another process holds
+        it, the scan is refused with "Scan already running in <owner>".
+    A scheduled scan already holds the lease, so it keeps it afterwards.
     """
+    from app import scheduler as sched
+
     if not _scan_lock.acquire(blocking=False):
         with _lock:
-            return {"status": "already_running", "last_scan": _state["timestamp"]}
+            return {"status": "already_running", "last_scan": _state["timestamp"],
+                    "message": "Scan already running in this process"}
+    held_before = False
+    try:
+        info = sched.lease_info(db)
+        held_before = info["ours"] and info["fresh"]
+        if not sched.acquire_lease(db):
+            owner = sched.lease_info(db)["owner"]
+            _scan_lock.release()
+            return {"status": "already_running", "owner": owner,
+                    "message": f"Scan already running in {owner}"}
+    except Exception:
+        _scan_lock.release()
+        raise
     try:
         with _lock:
             _state["running"] = True
@@ -409,7 +427,11 @@ def run_watchlist_scan(
     finally:
         with _lock:
             _state["running"] = False
-        _scan_lock.release()
+        try:
+            if not held_before:
+                sched.release_lease(db)  # short-lived manual lease
+        finally:
+            _scan_lock.release()
 
 
 def _run_to_dict(r: ScanRun) -> Dict:

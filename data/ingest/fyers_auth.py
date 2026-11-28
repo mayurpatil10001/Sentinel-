@@ -28,7 +28,6 @@ import os
 from datetime import date, datetime
 from pathlib import Path
 
-from fyers_apiv3 import fyersModel
 
 try:
     from dotenv import load_dotenv
@@ -76,6 +75,21 @@ class FyersAuthError(Exception):
     """Raised when Fyers authentication fails or token is missing/expired."""
 
 
+def _fyers_model():
+    """
+    Import the Fyers SDK only when it is used, so the API server and the
+    desktop app start without the optional broker SDK (requirements-brokers.txt).
+    """
+    try:
+        from fyers_apiv3 import fyersModel
+    except ImportError as exc:
+        raise FyersAuthError(
+            "Fyers SDK (fyers-apiv3) is not installed. "
+            "Install it with: pip install -r requirements-brokers.txt"
+        ) from exc
+    return fyersModel
+
+
 class FyersAuthManager:
     """Manages Fyers OAuth2 token generation and storage."""
 
@@ -114,7 +128,7 @@ class FyersAuthManager:
         if "auth_code=" in auth_code:
             auth_code = auth_code.split("auth_code=")[1].split("&")[0]
 
-        session = fyersModel.SessionModel(
+        session = _fyers_model().SessionModel(
             client_id=self._app_id,
             secret_key=self._secret_id,
             redirect_uri=self._redirect_uri,
@@ -198,12 +212,12 @@ class FyersAuthManager:
             )
         return data["access_token"]
 
-    def get_fyers_client(self, log_path: str = "logs/") -> fyersModel.FyersModel:
+    def get_fyers_client(self, log_path: str = "logs/"):
         """Return an authenticated FyersModel client."""
         import pathlib
         pathlib.Path(log_path).mkdir(exist_ok=True)
         token = self.get_access_token()
-        return fyersModel.FyersModel(
+        return _fyers_model().FyersModel(
             client_id=self._app_id,
             token=token,
             log_path=log_path,

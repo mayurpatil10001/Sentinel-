@@ -1,4 +1,5 @@
 """QApplication setup: settings → environment → DB → theme → main window."""
+import logging
 import sys
 from pathlib import Path
 
@@ -14,22 +15,72 @@ def maybe_autostart(settings) -> bool:
     return True
 
 
+def setup_logging(log_dir: Path) -> Path:
+    """Log to %APPDATA%/Nirikshak/logs/desktop.log (never next to the exe)."""
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = log_dir / "desktop.log"
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=[logging.FileHandler(log_file, encoding="utf-8")],
+    )
+    return log_file
+
+
+def offer_legacy_import(settings, parent=None, ask=None, search_dirs=None) -> dict:
+    """
+    First launch only: if ./sentinel_dev.db exists and the desktop DB is empty,
+    ask whether to import it (copy, never move). Returns the imported row
+    counts, or {} if nothing was imported. `ask(question) -> bool` is
+    injectable for tests; by default it is a Yes/No message box.
+    """
+    from desktop.legacy_import import find_legacy_db, import_legacy_db, should_offer
+    from desktop.settings import save_settings
+
+    if settings.legacy_import_offered:
+        return {}
+    legacy = find_legacy_db(search_dirs or [Path.cwd(), Path(__file__).resolve().parents[1]])
+    if not should_offer(legacy, Path(settings.db_path)):
+        return {}
+
+    if ask is None:
+        from PySide6.QtWidgets import QMessageBox
+
+        def ask(question):
+            return QMessageBox.question(parent, "Import existing data?", question) == QMessageBox.Yes
+
+    settings.legacy_import_offered = True
+    save_settings(settings)
+    question = (
+        f"Found an existing database from the API server:\n{legacy}\n\n"
+        f"Copy it into the desktop database?\n{settings.db_path}\n\n"
+        "The original file is not moved or changed."
+    )
+    if not ask(question):
+        logging.getLogger(__name__).info("Legacy database import declined: %s", legacy)
+        return {}
+    return import_legacy_db(legacy, Path(settings.db_path))
+
+
 def main(argv=None) -> int:
-    from desktop.settings import apply_to_environment, load_settings
+    from desktop.settings import APP_DIR, apply_to_environment, load_settings
 
     settings = load_settings()
+    setup_logging(APP_DIR / "logs")
     # Must happen before any app.* import: app.db.session reads DATABASE_URL at import.
     apply_to_environment(settings)
     Path(settings.db_path).parent.mkdir(parents=True, exist_ok=True)
 
     from PySide6.QtWidgets import QApplication
 
+    qt_app = QApplication(argv if argv is not None else sys.argv)
+    # Before the app's DB engine first connects, so the copy lands in an untouched file.
+    offer_legacy_import(settings)
+
     from app.db.session import init_db
     from desktop.main_window import MainWindow
 
-    init_db()
-
-    qt_app = QApplication(argv if argv is not None else sys.argv)
+    init_db()  # also migrates an imported older schema
     qt_app.setApplicationName("Nirikshak")
     qss = RESOURCES / "dark.qss"
     if qss.exists():
