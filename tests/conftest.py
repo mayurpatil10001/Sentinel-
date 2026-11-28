@@ -44,3 +44,35 @@ def git_status_baseline() -> set[str]:
     """Provide the git-porcelain snapshot taken before any test ran."""
     return _GIT_STATUS_AT_SESSION_START
 
+
+
+# ── Desktop (Qt) test fixtures ────────────────────────────────────────────────
+# Imports are inside the fixtures, so this file needs neither Qt nor PySide6.
+from sqlalchemy import create_engine as _create_engine  # noqa: E402
+from sqlalchemy.orm import sessionmaker as _sessionmaker  # noqa: E402
+from sqlalchemy.pool import StaticPool as _StaticPool  # noqa: E402
+
+
+@pytest.fixture
+def memory_db(monkeypatch):
+    import app.db.session as session_mod
+    import app.scheduler as sched
+    from app.db.models import Base
+
+    engine = _create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False},
+                           poolclass=_StaticPool)
+    Base.metadata.create_all(engine)
+    factory = _sessionmaker(bind=engine)
+    monkeypatch.setattr(session_mod, "SessionLocal", factory)
+    monkeypatch.setattr(sched, "SessionLocal", factory)
+    return factory
+
+
+@pytest.fixture
+def error_dialogs(monkeypatch):
+    """QMessageBox.critical records its message instead of opening a modal box."""
+    import desktop.main_window as mw
+
+    shown = []
+    monkeypatch.setattr(mw.QMessageBox, "critical", lambda *a, **k: shown.append(a[2]))
+    return shown

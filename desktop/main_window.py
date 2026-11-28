@@ -42,6 +42,13 @@ def _default_stop():
     stop_scheduler()
 
 
+def _real_views() -> dict:
+    from desktop.views.alerts import AlertsView
+    from desktop.views.home import HomeView
+    from desktop.views.watchlist import WatchlistView
+    return {"home": HomeView, "alerts": AlertsView, "watchlist": WatchlistView}
+
+
 def _default_status():
     from desktop.status import collect_status
     return collect_status()
@@ -68,11 +75,14 @@ class MainWindow(QMainWindow):
         self.nav.setObjectName("sidebar")
         self.nav.setFixedWidth(200)
         self.stack = QStackedWidget()
+        real = _real_views()
+        self.views = {}
         for key, title, description in VIEWS:
             self.nav.addItem(title)
-            self.stack.addWidget(StubView(key, title, description))
-        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
-        self.nav.setCurrentRow(0)
+            view = real[key](self) if key in real else StubView(key, title, description)
+            self.views[key] = view
+            self.stack.addWidget(view)
+        self.nav.currentRowChanged.connect(self._switch_view)
 
         central = QWidget()
         layout = QHBoxLayout(central)
@@ -85,6 +95,8 @@ class MainWindow(QMainWindow):
         self.setStatusBar(self.status)
         self.status.set_mode(settings.mode)
         self.status.scheduler_button.toggled.connect(self._toggle_scheduler)
+        self.status.fyers_button.clicked.connect(self.open_fyers_login)
+        self.nav.setCurrentRow(0)
 
         self._build_menus()
 
@@ -118,7 +130,72 @@ class MainWindow(QMainWindow):
         QMessageBox.critical(self, "Something went wrong", message)
 
     def refresh_status(self):
-        self.run_task(self._status_fn, self.status.update_status)
+        self.run_task(self._status_fn, self._status_loaded)
+
+    def _status_loaded(self, st: dict) -> None:
+        self.status.update_status(st)
+        home = self.views.get("home")
+        if hasattr(home, "set_fyers"):
+            home.set_fyers(st.get("fyers") or {})
+
+    # ── navigation ───────────────────────────────────────────────────────────
+    def _switch_view(self, index: int) -> None:
+        self.stack.setCurrentIndex(index)
+        view = self.stack.widget(index)
+        if hasattr(view, "refresh"):
+            view.refresh()
+
+    def go_to(self, key: str) -> None:
+        self.nav.setCurrentRow([k for k, _, _ in VIEWS].index(key))
+
+    def show_alert(self, alert_id: str) -> None:
+        """Open the Alerts screen with `alert_id` selected."""
+        alerts = self.views["alerts"]
+        alerts.pending_select = alert_id
+        if self.stack.currentWidget() is alerts:
+            alerts.refresh()
+        else:
+            self.go_to("alerts")
+
+    # ── shared actions ───────────────────────────────────────────────────────
+    SCAN_LIMIT = 15  # same as the HTML dashboard's "Scan now"
+
+    def _scan_views(self):
+        return [v for v in (self.views.get("home"), self.views.get("watchlist")) if hasattr(v, "set_scan_result")]
+
+    def scan_now(self) -> None:
+        """Manual scan of the first SCAN_LIMIT watchlist symbols, in a worker."""
+        from app.services import scan_service
+        from desktop.workers import with_session
+
+        for v in self._scan_views():
+            v.set_scan_running(True)
+
+        def failed(message, tb):
+            for v in self._scan_views():
+                v.set_scan_running(False)
+            self.show_error(message, tb)
+
+        run_async(
+            with_session(scan_service.run_watchlist_scan,
+                         scan_service.SCAN_WATCHLIST[: self.SCAN_LIMIT], mode="manual"),
+            on_result=self._scan_done, on_error=failed,
+        )
+
+    def _scan_done(self, result: dict) -> None:
+        for v in self._scan_views():
+            v.set_scan_running(False)
+            v.set_scan_result(result)
+        if result.get("status") == "already_running":
+            self.status.showMessage(result.get("message") or "Scan already running", 10_000)
+        current = self.stack.currentWidget()
+        if hasattr(current, "refresh"):
+            current.refresh()
+        self.refresh_status()
+
+    def open_fyers_login(self) -> None:
+        from desktop.dialogs.fyers_login import FyersLoginDialog
+        FyersLoginDialog(self).exec()
 
     def _toggle_scheduler(self, on: bool):
         interval = self.settings.scan_interval_minutes

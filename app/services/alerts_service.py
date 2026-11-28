@@ -13,7 +13,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.alerts.manager import create_or_update_alert, escalate_alert
-from app.alerts.sebi_report import format_sar_as_dict, generate_draft_sar
+from app.alerts.sebi_report import format_sar_as_dict, format_sar_as_text, generate_draft_sar
 from app.db.models import Alert, Instrument, Order
 from app.detection.evidence import build_evidence_log
 from app.detection.spoofing import run_spoofing_detection
@@ -163,6 +163,9 @@ def escalate_to_sebi(db: Session, alert_id: str) -> DraftSAROut:
     try:
         sar = generate_draft_sar(alert, instrument)
         sar_dict = format_sar_as_dict(sar)
+        # DraftSAROut requires the full plain-text document; format_sar_as_dict
+        # never included it, so this endpoint always failed validation before.
+        sar_dict["text_document"] = format_sar_as_text(sar)
     except Exception as exc:
         raise ServiceError(f"SAR generation failed: {exc}")
 
@@ -177,10 +180,10 @@ def escalate_to_sebi(db: Session, alert_id: str) -> DraftSAROut:
     return DraftSAROut(**sar_dict)
 
 
-def get_evidence_log(db: Session, alert_id: str) -> EvidenceLogOut:
-    """Exact order-level records behind an alert (access is audited)."""
+def get_evidence_log(db: Session, alert_id: str, accessed_by: str = "system") -> EvidenceLogOut:
+    """Exact order-level records behind an alert (every access is audited)."""
     alert = _get_alert_row(db, alert_id)
-    return EvidenceLogOut.model_validate(asdict(build_evidence_log(db, alert)))
+    return EvidenceLogOut.model_validate(asdict(build_evidence_log(db, alert, accessed_by=accessed_by)))
 
 
 def run_spoofing(db: Session, instrument_id: str, window_minutes: int = 15) -> list[AlertOut]:

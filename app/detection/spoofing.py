@@ -66,20 +66,32 @@ def _severity_from_score(score: float) -> str:
 MarketPrice = tuple[datetime, float]
 
 
+class MarketTape(list):
+    """
+    A list of (timestamp, price) sorted by time, with its timestamp index
+    built once. run_spoofing_detection checks many windows against the same
+    tape; rebuilding the index per window made large runs quadratic.
+    """
+
+    def __init__(self, prices=()):
+        super().__init__(prices)
+        self.times = [p[0] for p in self]
+
+
 def market_prices_from_orders(
     orders: Sequence[Order], exclude_account: Optional[str] = None,
-) -> list[MarketPrice]:
+) -> MarketTape:
     """
     Executed order events as the instrument's trade tape, sorted by time.
     Pass exclude_account to drop that account's own fills, so a spoofer's
     limit prices or profit-taking trade can't count as market impact.
     """
-    return sorted(
+    return MarketTape(sorted(
         ((o.timestamp, o.price) for o in orders
          if o.status == OrderStatus.EXECUTED and o.price and o.price > 0
          and o.account_id != exclude_account),
         key=lambda p: p[0],
-    )
+    ))
 
 
 def _market_impact_pct(
@@ -98,7 +110,7 @@ def _market_impact_pct(
 
     Returns None if there is no reference trade or no trade while resting.
     """
-    times = [p[0] for p in prices]
+    times = getattr(prices, "times", None) or [p[0] for p in prices]
     i = bisect_right(times, rest_start)
     if i == 0 or prices[i - 1][1] <= 0:
         return None
@@ -279,6 +291,12 @@ def run_spoofing_detection(
 
     signals = []
     baseline_size = instrument.avg_order_size_30d or 1.0
+    # all_orders is already time-sorted: build the full tape once, then each
+    # account's tape is a linear filter (no re-sort per account).
+    full_tape = [
+        (o.timestamp, o.price, o.account_id) for o in all_orders
+        if o.status == OrderStatus.EXECUTED and o.price and o.price > 0
+    ]
     for account_id, orders in by_account.items():
         # Only accounts that could pass the cancel + size checks need a tape;
         # building one per account for every account is O(accounts x orders).
@@ -287,7 +305,7 @@ def run_spoofing_detection(
         )
         if not could_fire:
             continue
-        prices = market_prices_from_orders(all_orders, exclude_account=account_id)
+        prices = MarketTape((t, p) for t, p, a in full_tape if a != account_id)
         times = [o.timestamp for o in orders]
         end = times[-1]
         cursor = times[0]

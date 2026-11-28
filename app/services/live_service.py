@@ -154,24 +154,27 @@ def watchlist() -> dict:
     Live quotes for the default watchlist. If Fyers is not authenticated,
     returns placeholder rows with null prices (not an error).
     """
-    adapter = get_fyers_adapter()
-    status = adapter.get_connection_status()
-
-    if not status["token_valid"]:
-        placeholders = [
+    def placeholders(status: str, message: str) -> dict:
+        rows = [
             {"symbol": s, "ltp": None, "change_pct": None, "volume": None, "oi": None,
-             "source": "not_connected"}
+             "source": status}
             for s in DEFAULT_WATCHLIST
         ]
-        return {
-            "status": "not_connected",
-            "message": "Fyers not authenticated. Call POST /api/live/authenticate to connect.",
-            "count": len(placeholders),
-            "quotes": placeholders,
-        }
+        return {"status": status, "message": message, "count": len(rows), "quotes": rows}
+
+    try:
+        adapter = get_fyers_adapter()
+        status = adapter.get_connection_status()
+    except Exception as exc:  # credentials missing in .env, SDK not installed, ...
+        return placeholders("unavailable", f"Fyers unavailable: {exc}")
+
+    if not status["token_valid"]:
+        return placeholders(
+            "not_connected", "Fyers not authenticated. Call POST /api/live/authenticate to connect."
+        )
 
     try:
         q = adapter.get_quotes_normalized(DEFAULT_WATCHLIST)
         return {"status": "ok", "count": len(q), "quotes": q, "source": "Fyers API v3"}
     except (BrokerAuthError, BrokerStreamError) as exc:
-        return {"status": "error", "message": str(exc), "count": 0, "quotes": []}
+        return placeholders("error", str(exc))

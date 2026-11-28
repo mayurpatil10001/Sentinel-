@@ -8,6 +8,7 @@ class AppStatusBar(QStatusBar):
         self.mode_label = QLabel()
         self.mode_label.setObjectName("modeBadge")
         self.fyers_label = QLabel("Fyers: …")
+        self.fyers_button = QPushButton("Login to Fyers…")
         self.scan_label = QLabel("Last scan: …")
         self.scheduler_label = QLabel("Scheduler …")
         self.scheduler_button = QPushButton("Start scheduler")
@@ -20,7 +21,7 @@ class AppStatusBar(QStatusBar):
         self.db_label = QLabel()
         self.db_label.setObjectName("dbPath")
 
-        for w in (self.mode_label, self.fyers_label, self.scan_label,
+        for w in (self.mode_label, self.fyers_label, self.fyers_button, self.scan_label,
                   self.scheduler_label, self.scheduler_button):
             self.addWidget(w)
         self.addPermanentWidget(self.db_label)
@@ -40,6 +41,7 @@ class AppStatusBar(QStatusBar):
         self.set_mode(st.get("mode", "live"))
 
         fy = st.get("fyers") or {}
+        self.fyers_button.setText("Re-authenticate…" if fy.get("token_valid") else "Login to Fyers…")
         if fy.get("token_valid"):
             self.fyers_label.setText(f"Fyers: connected ({fy.get('token_date') or 'today'})")
         elif fy.get("error"):

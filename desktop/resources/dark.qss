@@ -24,3 +24,20 @@ QPushButton:checked { background: #1f4f80; border-color: #4f9cf9; }
 QTableView { gridline-color: #2a313b; selection-background-color: #22303f; }
 QHeaderView::section { background: #1a1e24; padding: 6px; border: none; border-bottom: 1px solid #2a313b; }
 QLineEdit, QSpinBox, QComboBox { background: #1b2027; border: 1px solid #343d49; padding: 3px 6px; }
+
+/* Phase 2 widgets */
+QFrame#statTile { background: #1a1e24; border: 1px solid #262d36; border-radius: 6px; }
+QLabel#tileTitle { color: #8a94a3; font-size: 11px; text-transform: uppercase; }
+QLabel#tileValue { font-size: 22px; font-weight: 700; font-family: Consolas, "Courier New", monospace; }
+QLabel#tileSub { color: #8a94a3; font-size: 11px; }
+QLabel#banner { padding: 6px 10px; border-radius: 4px; background: #17222f; border: 1px solid #23415f; color: #b9cde3; }
+QLabel#banner[kind="warn"] { background: #2a2000; border-color: #8a6d00; color: #f0d27a; }
+QLabel#banner[kind="sample"] { background: #2a2000; border-color: #e3b341; color: #e3b341; font-weight: 600; }
+QLabel#detailTitle { font-size: 16px; font-weight: 600; }
+QLabel#scores { font-family: Consolas, "Courier New", monospace; }
+QPlainTextEdit { background: #101317; border: 1px solid #262d36; }
+QTabWidget::pane { border: 1px solid #262d36; }
+QTabBar::tab { background: #1a1e24; padding: 6px 14px; }
+QTabBar::tab:selected { background: #22303f; }
+QTableView { alternate-background-color: #171b21; }
+QFrame#statTile QLabel { background: transparent; }

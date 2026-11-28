@@ -28,6 +28,11 @@ from desktop.views import VIEWS  # noqa: E402
 from desktop.workers import ensure_detached, run_async, with_session  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _isolated(memory_db, error_dialogs):
+    """Every test: in-memory DB (real views load data) and non-blocking error dialogs."""
+
+
 def _status(mode="live", message="Scheduler stopped", running=False, other=False):
     return {
         "mode": mode,
@@ -70,9 +75,8 @@ def test_nav_switches_views(make_window):
 
 # ── workers ───────────────────────────────────────────────────────────────────
 
-def test_failing_worker_shows_error_dialog(make_window, qtbot, monkeypatch):
-    shown = []
-    monkeypatch.setattr(mw.QMessageBox, "critical", lambda *a, **k: shown.append(a[2]))
+def test_failing_worker_shows_error_dialog(make_window, qtbot, error_dialogs):
+    shown = error_dialogs
     w = make_window()
     w.run_task(lambda: 1 / 0)
     qtbot.waitUntil(lambda: bool(shown))
@@ -80,11 +84,10 @@ def test_failing_worker_shows_error_dialog(make_window, qtbot, monkeypatch):
     assert w.isVisible()  # did not crash
 
 
-def test_worker_returning_orm_row_is_rejected(make_window, qtbot, monkeypatch):
+def test_worker_returning_orm_row_is_rejected(make_window, qtbot, error_dialogs):
     from app.db.models import Alert
 
-    shown = []
-    monkeypatch.setattr(mw.QMessageBox, "critical", lambda *a, **k: shown.append(a[2]))
+    shown = error_dialogs
     w = make_window()
     w.run_task(lambda: {"rows": [Alert(id="x")]})
     qtbot.waitUntil(lambda: bool(shown))
@@ -172,18 +175,9 @@ def test_other_process_message_shown(make_window, qtbot):
     qtbot.waitUntil(lambda: "Scheduler running in another process" in w.status.scheduler_label.text())
 
 
-def test_status_bar_shows_real_scheduler_state(qtbot, monkeypatch):
-    import app.db.session as session_mod
+def test_status_bar_shows_real_scheduler_state(qtbot):
     import app.scheduler as sched
-    from app.db.models import Base
     from desktop.status import collect_status
-
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False},
-                           poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(bind=engine)
-    monkeypatch.setattr(session_mod, "SessionLocal", factory)
-    monkeypatch.setattr(sched, "SessionLocal", factory)
 
     assert collect_status()["scheduler"]["state"] == "stopped"
     try:
