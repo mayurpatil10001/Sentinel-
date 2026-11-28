@@ -2,9 +2,40 @@
 from PySide6.QtWidgets import QLabel, QPushButton, QStatusBar
 
 
+def _parse_utc(value):
+    from datetime import datetime, timezone
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).rstrip("Z")).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def describe_scan(last: dict) -> str:
+    """'HH:MM:SS IST (mode, status, 12.3s)' from a scan_status dict — real DB times only."""
+    import pytz
+    started, finished = _parse_utc(last.get("started_at")), _parse_utc(last.get("finished_at"))
+    when = (finished or started).astimezone(pytz.timezone("Asia/Kolkata"))
+    bits = [last.get("mode"), last.get("status")]
+    if started and finished:
+        secs = (finished - started).total_seconds()
+        bits.append(f"{secs:.1f}s" if secs < 60 else f"{secs / 60:.1f}m")
+    return f"{when:%Y-%m-%d %H:%M:%S} IST (" + ", ".join(b for b in bits if b) + ")"
+
+
+def session_text(now_ist) -> str:
+    """IST clock + whether the NSE continuous session (Mon–Fri 09:15–15:30) is on. Holidays not known."""
+    open_ = now_ist.weekday() < 5 and (9, 15) <= (now_ist.hour, now_ist.minute) < (15, 30)
+    return f"{now_ist:%H:%M:%S} IST · " + ("NSE session open" if open_ else "NSE closed (09:15–15:30 IST Mon–Fri)")
+
+
 class AppStatusBar(QStatusBar):
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.clock_label = QLabel("")
+        self.clock_label.setObjectName("clock")
+        self.clock_label.setToolTip("Exchange holidays are not known to the app.")
         self.mode_label = QLabel()
         self.mode_label.setObjectName("modeBadge")
         self.fyers_label = QLabel("Fyers: …")
@@ -24,7 +55,13 @@ class AppStatusBar(QStatusBar):
         for w in (self.mode_label, self.fyers_label, self.fyers_button, self.scan_label,
                   self.scheduler_label, self.scheduler_button):
             self.addWidget(w)
+        self.addPermanentWidget(self.clock_label)
         self.addPermanentWidget(self.db_label)
+
+    def tick(self, now_ist=None) -> None:
+        from datetime import datetime
+        import pytz
+        self.clock_label.setText(session_text(now_ist or datetime.now(pytz.timezone("Asia/Kolkata"))))
 
     def set_mode(self, mode: str) -> None:
         live = mode == "live"
@@ -52,8 +89,7 @@ class AppStatusBar(QStatusBar):
 
         last = st.get("last_scan") or {}
         if last.get("finished_at") or last.get("started_at"):
-            when = last.get("finished_at") or last.get("started_at")
-            self.scan_label.setText(f"Last scan: {when} ({last.get('status')})")
+            self.scan_label.setText(f"Last scan: {describe_scan(last)}")
         else:
             self.scan_label.setText("Last scan: none yet")
 

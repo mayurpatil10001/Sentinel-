@@ -13,7 +13,8 @@ import traceback
 from typing import Any, Callable, Optional
 
 from pydantic import BaseModel
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+import shiboken6
+from PySide6.QtCore import QCoreApplication, QObject, QThreadPool, Signal
 
 
 def ensure_detached(obj: Any, _depth: int = 0) -> Any:
@@ -54,31 +55,22 @@ class WorkerSignals(QObject):
     error = Signal(str, str)      # (message, traceback)
 
 
-class Worker(QRunnable):
-    def __init__(self, fn: Callable[[], Any]):
-        super().__init__()
-        self.fn = fn
-        self.signals = WorkerSignals()
+def _guarded(owner, callback):
+    """Call `callback` only while `owner` (a QObject) still exists on the C++ side."""
+    if owner is None or callback is None:
+        return callback
 
-    def run(self) -> None:
-        try:
-            out = ensure_detached(self.fn())
-        except Exception as e:
-            self._emit(self.signals.error, str(e) or type(e).__name__, traceback.format_exc())
-        else:
-            self._emit(self.signals.result, out)
-
-    @staticmethod
-    def _emit(signal, *args) -> None:
-        try:
-            signal.emit(*args)
-        except RuntimeError:
-            pass  # app shut down while this worker was running; nobody is listening
+    def call(*args):
+        if shiboken6.isValid(owner):
+            callback(*args)
+    return call
 
 
-# Workers (and their signal objects) must outlive the caller's reference until
-# they finish, or Python may collect them mid-run and the result is lost.
-_ACTIVE: set = set()
+def _emit(signal, *args) -> None:
+    try:
+        signal.emit(*args)
+    except RuntimeError:
+        pass  # app shut down while the job was running; nobody is listening
 
 
 def run_async(
@@ -86,15 +78,36 @@ def run_async(
     on_result: Optional[Callable[[Any], None]] = None,
     on_error: Optional[Callable[[str, str], None]] = None,
     pool: Optional[QThreadPool] = None,
-) -> Worker:
-    worker = Worker(fn)
-    worker.setAutoDelete(False)
-    _ACTIVE.add(worker)
-    worker.signals.result.connect(lambda *_: _ACTIVE.discard(worker))
-    worker.signals.error.connect(lambda *_: _ACTIVE.discard(worker))
+    owner=None,
+) -> WorkerSignals:
+    """
+    Run fn in the thread pool; deliver its result (or error) on the GUI thread.
+
+    Lifetime rules (Qt objects must only be destroyed on the thread that owns them):
+      - the signals object is parented to the QApplication, so Python never
+        deletes it (not even if a garbage-collection pass runs on a worker
+        thread); it is removed with deleteLater() on the GUI thread once it
+        has reported;
+      - no QRunnable subclass: the pool runs a plain callable, so no Qt object
+        lives in a reference cycle with the job.
+    If `owner` is given, results/errors are dropped once it has been destroyed
+    (e.g. a window closed while its data loaded).
+    """
+    signals = WorkerSignals(QCoreApplication.instance())
     if on_result:
-        worker.signals.result.connect(on_result)
+        signals.result.connect(_guarded(owner, on_result))
     if on_error:
-        worker.signals.error.connect(on_error)
-    (pool or QThreadPool.globalInstance()).start(worker)
-    return worker
+        signals.error.connect(_guarded(owner, on_error))
+    signals.result.connect(signals.deleteLater)
+    signals.error.connect(signals.deleteLater)
+
+    def job() -> None:
+        try:
+            out = ensure_detached(fn())
+        except Exception as e:
+            _emit(signals.error, str(e) or type(e).__name__, traceback.format_exc())
+        else:
+            _emit(signals.result, out)
+
+    (pool or QThreadPool.globalInstance()).start(job)
+    return signals

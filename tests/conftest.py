@@ -76,3 +76,18 @@ def error_dialogs(monkeypatch):
     shown = []
     monkeypatch.setattr(mw.QMessageBox, "critical", lambda *a, **k: shown.append(a[2]))
     return shown
+
+
+@pytest.fixture(autouse=True)
+def _drain_qt_workers():
+    """After each test, let background Qt workers finish so none outlives its test."""
+    yield
+    import sys
+    if "PySide6.QtCore" in sys.modules:
+        import gc
+        from PySide6.QtCore import QThreadPool
+        QThreadPool.globalInstance().waitForDone(10_000)
+        # Free the finished test's widgets here, on the GUI thread. Left to the
+        # cyclic GC they could be collected later on a worker thread, and Qt
+        # objects destroyed off their own thread crash the process.
+        gc.collect()

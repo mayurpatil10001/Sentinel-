@@ -16,17 +16,23 @@ def _fyers_state() -> dict:
 def collect_status() -> dict:
     from app.db.session import SessionLocal, engine
     from app.scheduler import scheduler_status
-    from app.services import scan_service
+    from app.services import alerts_service, scan_service
 
+    mode = os.environ.get("SENTINEL_MODE", "live").lower()
+    mode = mode if mode in ("live", "demo") else "live"
     db = SessionLocal()
     try:
         last_scan = scan_service.scan_status(db)
+        open_alerts = sum(
+            alerts_service.list_alerts(db, status=s, page_size=1, include_demo=(mode == "demo"))["total"]
+            for s in ("open", "investigating")
+        )
     finally:
         db.close()
 
-    mode = os.environ.get("SENTINEL_MODE", "live").lower()
     return {
-        "mode": mode if mode in ("live", "demo") else "live",
+        "mode": mode,
+        "open_alerts": open_alerts,
         "db_path": engine.url.database or str(engine.url),
         "scheduler": scheduler_status(),
         "last_scan": last_scan,

@@ -42,3 +42,5 @@ QTabBar::tab:selected { background: #22303f; }
 QTableView { alternate-background-color: #171b21; }
 QFrame#statTile QLabel { background: transparent; }
 QPushButton:disabled { color: #59616c; background: #1a1e24; border-color: #262d36; }
+QLineEdit#masterSearch { border: none; border-bottom: 1px solid #222831; background: #101317; padding: 8px 10px; }
+QLabel#clock { font-family: Consolas, "Courier New", monospace; color: #8a94a3; }

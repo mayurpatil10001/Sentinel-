@@ -103,8 +103,13 @@ class FilterProxy(QSortFilterProxyModel):
         self._predicate: Callable[[dict], bool] = lambda row: True
 
     def set_predicate(self, predicate: Callable[[dict], bool]) -> None:
-        self._predicate = predicate
-        self.invalidateFilter()
+        if hasattr(self, "beginFilterChange"):  # Qt >= 6.10; invalidateFilter() is deprecated there
+            self.beginFilterChange()
+            self._predicate = predicate
+            self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
+        else:
+            self._predicate = predicate
+            self.invalidateFilter()
 
     def filterAcceptsRow(self, source_row, source_parent):
         return self._predicate(self.sourceModel().row(source_row))

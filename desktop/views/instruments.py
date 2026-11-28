@@ -43,6 +43,7 @@ class InstrumentsView(BaseView):
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
+        self.pending_select = None
         title = QLabel("Instruments")
         title.setObjectName("viewTitle")
         self.search = QLineEdit()
@@ -95,6 +96,12 @@ class InstrumentsView(BaseView):
             rows.append(r)
         self.model.set_rows(rows)
         self.apply_filter()
+        if self.pending_select:
+            for r in range(self.proxy.rowCount()):
+                if self.proxy.source_row(r)["id"] == self.pending_select:
+                    self.table.selectRow(r)
+                    break
+            self.pending_select = None
 
     def apply_filter(self) -> None:
         q = self.search.text().strip().lower()

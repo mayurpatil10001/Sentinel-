@@ -15,6 +15,21 @@ def maybe_autostart(settings) -> bool:
     return True
 
 
+def load_env_files(app_dir: Path) -> None:
+    """
+    Secrets come from .env only. Running from source, that's the repo's .env
+    (loaded by the backend modules). A packaged .exe has no repo, so the app
+    also reads %APPDATA%/Nirikshak/.env. Existing environment variables win.
+    """
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    for env in (app_dir / ".env", Path(__file__).resolve().parents[1] / ".env"):
+        if env.is_file():
+            load_dotenv(env, override=False)
+
+
 def setup_logging(log_dir: Path) -> Path:
     """Log to %APPDATA%/Nirikshak/logs/desktop.log (never next to the exe)."""
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -67,6 +82,7 @@ def main(argv=None) -> int:
 
     settings = load_settings()
     setup_logging(APP_DIR / "logs")
+    load_env_files(APP_DIR)
     # Must happen before any app.* import: app.db.session reads DATABASE_URL at import.
     apply_to_environment(settings)
     Path(settings.db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -82,6 +98,10 @@ def main(argv=None) -> int:
 
     init_db()  # also migrates an imported older schema
     qt_app.setApplicationName("Nirikshak")
+    from PySide6.QtGui import QIcon
+    icon = RESOURCES / "nirikshak.ico"
+    if icon.exists():
+        qt_app.setWindowIcon(QIcon(str(icon)))
     qss = RESOURCES / "dark.qss"
     if qss.exists():
         qt_app.setStyleSheet(qss.read_text(encoding="utf-8"))

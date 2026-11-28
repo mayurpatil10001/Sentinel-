@@ -85,4 +85,4 @@ class FyersLoginDialog(QDialog):
             self.message.setText(f"Activation failed: {message}")
 
         from desktop.workers import run_async
-        run_async(lambda: live_service.exchange_token(text), on_result=done, on_error=failed)
+        run_async(lambda: live_service.exchange_token(text), on_result=done, on_error=failed, owner=self)

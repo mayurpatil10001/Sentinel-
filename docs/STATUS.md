@@ -1,10 +1,10 @@
 # NIRIKSHAK: AIML-Powered Financial Market Surveillance and Manipulation Detection System
 ## Project Status
 
-> **Generated:** 2026-11-28 05:14 IST (Phase 1 complete)  
+> **Generated:** 2026-11-28 12:44 IST (Phase 2a–2c complete; HTML dashboard not yet removed — awaiting parity sign-off)  
 > **Method:** Numbers copied from a real `pytest` run. No value typed by hand.  
-> **Suite command:** `python -m pytest tests/ -q --tb=short`  
-> **Result (last run):** `598 passed, 4 deselected, 4 warnings in 262.17s (0:04:22)`
+> **Suite command:** `.venv\Scripts\python -m pytest tests/ -q --tb=short` (Python 3.11.9 venv: requirements.txt + requirements-desktop.txt, no broker SDK)  
+> **Result (last run):** `746 passed, 1 skipped, 4 deselected, 5 warnings in 280.78s (0:04:40)`
 
 ---
 
@@ -19,7 +19,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | E1 | Old Fyers app secret in git history (commits 720b9ad, 6f68912, 93f727e) | ⚠️ **Partial** — Secret rotated by user. R3-A: scanner files (`tests/test_security_secrets.py`, `.github/hooks/pre-commit`) no longer contain literal credential values; structural patterns used instead; `scripts/install_hooks.sh` created; CI hook test added. History purge pending user action (see `docs/SECURITY_HISTORY_REWRITE.md` — Step 0 must be run AFTER this commit). GitHub may still cache old objects via PR refs; contact GitHub Support after force-push. | — |
 | E2 | Token stored as plain JSON at repo root `.fyers_token.json`; path wrong in docs | ✅ Fixed — default path `~/.sentinel/fyers_token.json` (outside repo), env override `SENTINEL_TOKEN_PATH`; gitignored under `**/.fyers_token.json` | `543c54e` |
 | E3 | `pip install -r requirements.txt` fails: `requests==2.32.3` vs broker SDK conflict | ✅ Fixed — requests pin loosened; broker SDKs moved to `requirements-brokers.txt` | `cdde3f0` |
-| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **598 passed** | `cdde3f0` |
+| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **746 passed, 1 skipped** (skip = optional broker SDK not installed) | `cdde3f0` |
 | E5 | `test_concurrent_same_window_detection_produces_one_alert` fails 5/6 runs | ✅ Fixed — passes 50/50 consecutive runs | `cdde3f0` |
 | E6 | UNIQUE constraint on `(instrument_id, pattern_type, event_date)` bypassed when `event_date=NULL` | ✅ Fixed — `event_date NOT NULL`, `create_or_update_alert()` enforced everywhere. Phase 0: same-day re-fire no longer crashes (`670a5fa`); old DBs backfilled with IST dates, collisions merged and audited, unique index ensured (`b84255e`) | `cdde3f0`, `670a5fa`, `b84255e` |
 | E7 | `pytest` modifies tracked files (`guard_audit.log`, `phase8_calibration.json`) | ✅ Fixed — audit log → `runtime/`; calibration JSON gitignored; cleanliness test added | `543c54e` |
@@ -72,10 +72,26 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 
 ---
 
-## Test Suite Breakdown (598 total)
+## Phase 2 (build prompt) — Status
 
-> Source: `python -m pytest tests/ -q --tb=short` — 2026-11-28 05:14 IST  
-> **598 passed, 4 deselected, 4 warnings in 262.17s**  
+| Item | Status |
+|---|---|
+| 2a Home, Alerts (table, detail, status change, draft SAR), Watchlist + Scan now, Fyers login dialog | ✅ |
+| 2a follow-ups: draft SAR has no side effects; separate "Mark escalated to SEBI" (confirm + notes); API `?mark_escalated=false` default; DRAFT / PFUTP-unverified notice in text, .txt and .pdf | ✅ |
+| Spoofing two-pointer sweep (equivalence-tested); 100k orders: detection 0.94 s, stress test 11.0 s (6.65 s is building the test's ORM objects) | ✅ |
+| 2b Instruments, Detectors, Backtest, Sources, Audit, System; CSV export of every table (File → Export) | ✅ |
+| 2c `tests/test_desktop_honesty.py` (phase6 + phase7 HTML rules ported to desktop strings) | ✅ |
+| 2c PyInstaller `packaging/nirikshak.spec` + `build_desktop.bat`; build launches (offscreen, 20 s, DB/logs in %APPDATA%\Nirikshak, all tables created); 199.6 MB one-folder | ✅ |
+| 2c parity checklist `docs/PARITY_CHECKLIST.md` | ✅ — awaiting sign-off |
+| Retire HTML dashboard (`dashboard/static/`, `console/`, `start_dashboard.bat`, static mounts; replace HTML honesty tests) | ⏸ after sign-off |
+| `python -m app.main` headless entry point | ⏸ with the retirement step |
+
+---
+
+## Test Suite Breakdown (747 collected)
+
+> Source: `.venv\Scripts\python -m pytest tests/ -q --tb=short` — 2026-11-28 12:44 IST  
+> **746 passed, 1 skipped, 4 deselected, 5 warnings in 280.78s**  
 > Per-file counts from `python -m pytest tests/ --collect-only -q`.
 
 | Test file | Tests |
@@ -88,6 +104,10 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `test_alert_rate_noise.py` | 6 |
 | `test_alerts_phase5.py` | 29 |
 | `test_api_auth.py` | 40 |
+| `test_desktop_honesty.py` | 39 |
+| `test_desktop_phase2a.py` | 18 |
+| `test_desktop_phase2b.py` | 11 |
+| `test_desktop_phase2c.py` | 9 |
 | `test_desktop_skeleton.py` | 12 |
 | `test_detection_phase2.py` | 19 |
 | `test_detection_phase3.py` | 27 |
@@ -95,6 +115,8 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `test_harm_estimation.py` | 29 |
 | `test_hook_ci.py` | 4 |
 | `test_ingest_phase1.py` | 30 |
+| `test_init_db_tables.py` | 1 |
+| `test_legacy_import.py` | 6 |
 | `test_ml_phase4.py` | 21 |
 | `test_no_pickle_models.py` | 3 |
 | `test_phase1_detection.py` | 19 |
@@ -109,14 +131,18 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `test_repo_cleanliness.py` | 1 |
 | `test_resilience.py` | 45 |
 | `test_review_fixes.py` | 8 |
-| `test_scheduler_lease.py` | 8 |
+| `test_sar_endpoint.py` | 1 |
+| `test_scheduler_lease.py` | 11 |
 | `test_security_pii.py` | 37 |
 | `test_security_secrets.py` | 3 |
+| `test_server_autostart.py` | 10 |
 | `test_spoofing_price_impact.py` | 20 |
+| `test_spoofing_sweep_equivalence.py` | 51 |
 | `test_spoofing_windows.py` | 4 |
 
 **4 deselected** = tests marked `live` (need network / Fyers credentials; excluded by `addopts = -m "not live"`)  
-**4 warnings** = third-party deprecations only: Starlette `import multipart`, Pydantic class-based `Config`, pytest-asyncio loop scope
+**1 skipped** = `fyers_apiv3` import check (broker SDK is optional, requirements-brokers.txt)  
+**5 warnings** = third-party deprecations only: Starlette `import multipart` / anyio alias, Pydantic class-based `Config`, pytest-asyncio loop scope
 
 ---
 
@@ -171,10 +197,15 @@ quantitative source for any numeric threshold.
 
 ---
 
-## Git History (Phases 0–1)
+## Git History (Phases 0–2)
 
 ```
-(phase-1 commit: see git log)
+(phase-2c commit: see git log / docs/PROGRESS.md)
+5c7bb69  phase-2b: Instruments, Detectors, Backtest, Sources, Audit, System + CSV export
+550a30c  fix(2a): SAR draft no longer escalates; spoofing two-pointer sweep
+cd874a3  phase-2a: Home, Alerts, Watchlist + Scan now, Fyers login (desktop)
+0517354  fix: manual scan lease, first-launch DB import, server autostart flag
+ab71b11  phase-1: service layer, threaded scheduler, desktop skeleton
 80517da  docs: add build specs
 b3aeee9  phase-0: align with build prompt; README rule-only ML section
 2a50e6c  phase-0: remove pickled pseudo-ML models

@@ -2,6 +2,7 @@
 Watchlist: live Fyers quotes, the scan watchlist with Scan now and the
 per-symbol results of the last scan, and the instruments table (filters).
 """
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
 
 from app.services import instruments_service, live_service, scan_service
@@ -39,6 +40,7 @@ INSTRUMENT_COLUMNS = [
     ("scanned", "In scan watchlist", "text"),
 ]
 SCANNED = {sym for sym, _ in scan_service.SCAN_WATCHLIST}
+QUOTE_REFRESH_MS = 15_000
 
 
 def short_name(fyers_symbol: str) -> str:
@@ -105,6 +107,11 @@ class WatchlistView(BaseView):
         self.instruments, self.inst_model, self.inst_proxy = make_table(INSTRUMENT_COLUMNS)
         self.tables = [("Live quotes", self.quotes), ("Scan results", self.results),
                        ("Instruments", self.instruments)]
+
+        # Like the HTML (15 s): refresh live quotes only while this screen is visible.
+        self._quote_timer = QTimer(self)
+        self._quote_timer.timeout.connect(lambda: self.isVisible() and self.refresh_quotes())
+        self._quote_timer.start(QUOTE_REFRESH_MS)
 
         layout = QVBoxLayout(self)
         layout.addWidget(title)

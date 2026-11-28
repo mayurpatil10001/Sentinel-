@@ -3,8 +3,10 @@ import logging
 from typing import Any, Callable, Optional
 
 from PySide6.QtCore import QThreadPool, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QHBoxLayout, QListWidget, QMainWindow, QMessageBox, QStackedWidget, QWidget,
+    QHBoxLayout, QLineEdit, QListWidget, QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout,
+    QWidget,
 )
 
 from desktop.settings import Settings, save_settings
@@ -15,6 +17,7 @@ from desktop.workers import run_async
 logger = logging.getLogger(__name__)
 
 STATUS_REFRESH_MS = 10_000
+DATA_REFRESH_MS = 30_000
 
 ABOUT_TEXT = (
     "NIRIKSHAK — market anomaly surveillance research prototype for Indian markets.\n\n"
@@ -40,6 +43,24 @@ def _default_start(interval: int):
 def _default_stop():
     from app.scheduler import stop_scheduler
     stop_scheduler()
+
+
+def search_target(db, query: str, include_demo: bool) -> dict:
+    """Instrument by symbol first, then an alert by symbol / ID / pattern; else 'none'."""
+    from app.services import alerts_service, instruments_service
+
+    q = query.lower()
+    insts = instruments_service.list_instruments(db)
+    inst = (next((i for i in insts if i.symbol.lower() == q), None)
+            or next((i for i in insts if q in i.symbol.lower()), None))
+    if inst:
+        return {"kind": "instrument", "id": inst.id, "query": query}
+    alerts = alerts_service.list_alerts(db, page_size=500, include_demo=include_demo)["items"]
+    hit = next((a for a in alerts if q in a["instrument_symbol"].lower() or q in a["id"].lower()
+                or q in a["pattern_type"].lower()), None)
+    if hit:
+        return {"kind": "alert", "id": hit["id"], "query": query}
+    return {"kind": "none", "id": None, "query": query}
 
 
 def _real_views() -> dict:
@@ -93,10 +114,22 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(view)
         self.nav.currentRowChanged.connect(self._switch_view)
 
+        self.search = QLineEdit()
+        self.search.setObjectName("masterSearch")
+        self.search.setPlaceholderText("Search symbol / alert  ( / )")
+        self.search.setFixedWidth(200)
+        self.search.returnPressed.connect(self.master_search)
+        QShortcut(QKeySequence("/"), self, activated=self.search.setFocus)
+        left = QVBoxLayout()
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(0)
+        left.addWidget(self.search)
+        left.addWidget(self.nav, 1)
+
         central = QWidget()
         layout = QHBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.nav)
+        layout.addLayout(left)
         layout.addWidget(self.stack, 1)
         self.setCentralWidget(central)
 
@@ -112,6 +145,16 @@ class MainWindow(QMainWindow):
         self._timer.timeout.connect(self.refresh_status)
         self._timer.start(STATUS_REFRESH_MS)
         self.refresh_status()
+
+        self._clock = QTimer(self)  # IST clock + session state (no I/O)
+        self._clock.timeout.connect(self.status.tick)
+        self._clock.start(1000)
+        self.status.tick()
+
+        # Like the HTML 30 s refresh: re-load the visible screen if it opts in.
+        self._data_timer = QTimer(self)
+        self._data_timer.timeout.connect(self._auto_refresh)
+        self._data_timer.start(DATA_REFRESH_MS)
 
     # ── menus ────────────────────────────────────────────────────────────────
     def _build_menus(self):
@@ -129,7 +172,7 @@ class MainWindow(QMainWindow):
     # ── background work ──────────────────────────────────────────────────────
     def run_task(self, fn: Callable[[], Any], on_result: Optional[Callable[[Any], None]] = None):
         """Run fn in a worker thread; errors show a dialog instead of crashing."""
-        return run_async(fn, on_result=on_result, on_error=self.show_error)
+        return run_async(fn, on_result=on_result, on_error=self.show_error, owner=self)
 
     def show_error(self, message: str, details: str = "") -> None:
         if details:
@@ -141,6 +184,9 @@ class MainWindow(QMainWindow):
 
     def _status_loaded(self, st: dict) -> None:
         self.status.update_status(st)
+        alerts_row = [k for k, _, _ in VIEWS].index("alerts")
+        n = st.get("open_alerts")
+        self.nav.item(alerts_row).setText("Alerts" if n is None else f"Alerts ({n})")
         home = self.views.get("home")
         if hasattr(home, "set_fyers"):
             home.set_fyers(st.get("fyers") or {})
@@ -183,6 +229,33 @@ class MainWindow(QMainWindow):
             n = export_csv(table, path)
             self.status.showMessage(f"Exported {n} rows to {path}", 10_000)
 
+    def _auto_refresh(self) -> None:
+        view = self.stack.currentWidget()
+        if getattr(view, "auto_refresh", False) and self.isVisible():
+            view.refresh()
+
+    # ── master search (the HTML search box; focus with /) ────────────────────
+    def master_search(self) -> None:
+        q = self.search.text().strip()
+        if not q:
+            return
+        from desktop.workers import with_session
+        self.run_task(with_session(search_target, q, self.settings.mode == "demo"), self._search_result)
+
+    def _search_result(self, hit: dict) -> None:
+        if hit["kind"] == "instrument":
+            inst = self.views["instruments"]
+            inst.pending_select = hit["id"]
+            if self.stack.currentWidget() is inst:
+                inst.refresh()
+            else:
+                self.go_to("instruments")
+        elif hit["kind"] == "alert":
+            self.show_alert(hit["id"])
+        else:
+            self.go_to("alerts")
+            self.views["alerts"].search.setText(hit["query"])
+
     def go_to(self, key: str) -> None:
         self.nav.setCurrentRow([k for k, _, _ in VIEWS].index(key))
 
@@ -217,7 +290,7 @@ class MainWindow(QMainWindow):
         run_async(
             with_session(scan_service.run_watchlist_scan,
                          scan_service.SCAN_WATCHLIST[: self.SCAN_LIMIT], mode="manual"),
-            on_result=self._scan_done, on_error=failed,
+            on_result=self._scan_done, on_error=failed, owner=self,
         )
 
     def _scan_done(self, result: dict) -> None:
@@ -260,6 +333,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self._timer.stop()
+        self._clock.stop()
+        self._data_timer.stop()
         QThreadPool.globalInstance().waitForDone(5000)  # let in-flight workers finish
         event.accept()
 

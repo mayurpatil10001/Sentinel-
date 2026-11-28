@@ -174,6 +174,7 @@ class AlertDetail(QWidget):
 
 class AlertsView(BaseView):
     key = "alerts"
+    auto_refresh = True
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)

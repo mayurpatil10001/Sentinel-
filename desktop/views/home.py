@@ -53,6 +53,7 @@ def _sample(row, key):
 
 class HomeView(BaseView):
     key = "home"
+    auto_refresh = True
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
