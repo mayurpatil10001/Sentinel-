@@ -60,16 +60,14 @@ class ParquetMarketStore(MarketStore):
         days = [d for d in self.dates(dataset) if (start is None or d >= start) and (end is None or d <= end)]
         if not days:
             return pd.DataFrame(columns=(columns or []) + ["date"])
-        frames = []
+        files = [str(self._file(dataset, d)) for d in days]
+        by_file = {f.replace("\\", "/"): d for f, d in zip(files, days)}
+        cols = ", ".join(f'"{c}"' for c in columns) if columns else "*"
         con = duckdb.connect()
-        try:
-            for d in days:
-                rel = con.read_parquet(str(self._file(dataset, d)))
-                if columns:
-                    rel = rel.select(", ".join(f'"{c}"' for c in columns))
-                df = rel.df()
-                df["date"] = d
-                frames.append(df)
+        try:  # one query over every file in range; union_by_name tolerates schema drift between days
+            df = con.execute(f"SELECT {cols}, filename AS _file FROM read_parquet(?, filename = true, "
+                             f"union_by_name = true)", [files]).df()
         finally:
             con.close()
-        return pd.concat(frames, ignore_index=True)
+        df["date"] = df.pop("_file").str.replace("\\", "/", regex=False).map(by_file)
+        return df.sort_values("date", kind="stable").reset_index(drop=True)

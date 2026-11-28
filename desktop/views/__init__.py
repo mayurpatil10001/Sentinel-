@@ -5,7 +5,7 @@ screen will show; Phase 2 replaces each with the real view.
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-# (key, sidebar label, what Phase 2 will show) — same 9 sections as the HTML dashboard
+# (key, sidebar label, what the screen shows) — the 9 HTML dashboard sections + Normality (Phase C)
 VIEWS = [
     ("home", "Home", "Open alerts by severity, last scan, active detectors, recent alerts."),
     ("watchlist", "Watchlist", "Instruments being scanned and the last result per symbol."),
@@ -16,6 +16,7 @@ VIEWS = [
     ("sources", "Sources", "Data-source health."),
     ("audit", "Audit", "Evidence-access audit log."),
     ("system", "System", "Engineering health, database stats and scheduler controls."),
+    ("normality", "Normality", "Per-instrument baselines, peer group and today's residuals (L1)."),
 ]
 
 

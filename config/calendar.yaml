@@ -1,0 +1,17 @@
+# Calendar features for the L1 seasonality adjustment (app/nirikshak_ai/normality/seasonality.py).
+# Trading holidays come from config/nse_sources.yaml (holidays:).
+#
+# Monthly F&O expiry = the last <weekday> of the month (moved to the previous
+# trading day if that is a holiday). weekday: 0=Mon .. 4=Fri.
+# UNVERIFIED: the switch from Thursday to Tuesday on 2025-09-01 is from memory
+# of SEBI/NSE's 2025 expiry-day change. Check the NSE circular and correct the
+# date here if needed; nothing else changes.
+expiry_weekday:
+  - {from: 2000-01-01, weekday: 3}
+  - {from: 2025-09-01, weekday: 1}
+
+# Quarterly results are mostly announced in these months (Q3 Jan–Feb, Q4 Apr–May, Q1 Jul–Aug, Q2 Oct–Nov).
+results_months: [1, 2, 4, 5, 7, 8, 10, 11]
+
+# Index rebalance effective days (YYYY-MM-DD). Empty until filled from NSE Indices notices.
+rebalance_days: []

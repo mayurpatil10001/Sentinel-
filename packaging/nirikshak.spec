@@ -24,6 +24,7 @@ datas = [
     (str(ROOT / "desktop" / "resources" / "nirikshak.ico"), "desktop/resources"),
     (str(ROOT / "desktop" / "resources" / "nirikshak.png"), "desktop/resources"),
     (str(ROOT / "config" / "nse_sources.yaml"), "config"),
+    (str(ROOT / "config" / "calendar.yaml"), "config"),
     (str(ROOT / "config" / "profiles" / "*.yaml"), "config/profiles"),
 ] + copy_metadata("APScheduler")
 

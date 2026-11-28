@@ -19,7 +19,8 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 | 2c follow-ups — status workflow, alert_status_events, synthetic detector alerts | `ae28855` | 773 passed, 1 skipped, 5 warnings | — |
 | HTML retirement + alert sound + `python -m app.main` | `4cd2f39` | 740 passed, 1 skipped, 5 warnings | 37 HTML-only tests removed (ported earlier to `test_desktop_honesty.py`), 4 added |
 | A — ports, adapters, profiles, bhavcopy fix | `ed2df9a` | 757 passed, 1 skipped, 5 warnings | ⚠ committed with "pickle" in 3 comments (Phase 0 rule; the run was before the files were tracked) — fixed in B |
-| B — public NSE ingestion, market store, L0 gate, backfill, Sources view | this commit | 775 passed, 1 skipped, 5 warnings | — |
+| B — public NSE ingestion, market store, L0 gate, backfill, Sources view | `f34aaf4` | 775 passed, 1 skipped, 5 warnings | — |
+| C — L1 normality layer + Normality Explorer | this commit | 790 passed, 1 skipped, 5 warnings | suite now 7.7 min |
 
 ## Assumptions and decisions taken (by phase)
 
@@ -92,6 +93,17 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Tests: an autouse fixture points `NIRIKSHAK_DATA_DIR` at a temp dir so no test writes into the repo.
 - Real run 2026-11-27 (all 9 sources, CLI, 10.3 s): CM 2783 rows, F&O 35425, delivery 3572, bulk 115, block 11, bands 6, GSM 76, announcements 395, ASM 160 — stored outside the repo (scratch dir), not committed.
 - Process fix: new files are now `git add`-ed before the suite runs, because the no-pickle test only sees tracked files.
+
+### Architecture Phase C
+- "NumPy only in the AI core" is read strictly: `app/nirikshak_ai/` imports NumPy + stdlib only (no pandas/yaml). DataFrame ↔ array conversion and config loading sit in `app/services/normality_service.py`. A test enforces the import list (torch allowed only under `deep/`).
+- Features: log return, log volume, delivery %, log turnover, intraday range (high−low)/close, OI change (ΔOI/OI of the near-month stock future), futures basis ((future − spot)/spot). OI/basis are NaN without F&O data. Turnover/intraday range not in the spec list are added because the spec lists them under baselines.
+- Baseline = EW location + EW MAD (α = 0.05, Huber clip at 3 scales, per-feature scale floors), z = NaN until 10 observations (shown as empty, never 0).
+- Quarantine weight uses the **peer** residual: a market-wide move is learned (it isn't an anomaly of that instrument), a move against peers is quarantined.
+- Seasonality: one calendar key per day (expiry_day > pre_holiday > rebalance > results_season > weekday), learning the typical cross-sectional median z for that key. Expiry weekday rule (Thursday, then Tuesday from 2025-09-01) is config and **unverified**; rebalance days empty.
+- Peer residual uses the group median including the instrument itself (with ≥ 5 members the difference is small); groups < 5 fall back to the whole market. Re-clustering every 5 days from the previous medoids.
+- Regime: online k-means, k = 4, 20-day warm-up; names derived from centroids (volatile = most dispersed, trending = largest |median return|, event = highest turnover, rest calm). In my first test on a noisy synthetic market the labels were unreliable (turnover noise dominated), so the test checks the model on clearly separated states instead. Real-data regime quality is untested.
+- `ParquetMarketStore.read` now reads all partitions in one DuckDB query (was one call per day, ~150 ms each).
+- Normality runs only when started ("Learn new days" in the explorer, or the Phase F daily loop); it isn't scheduled yet.
 
 ## Owner decisions (2026-11-28)
 Parity checklist approved. Sound: optional, off by default, only for new high/critical alerts from a scan; dossier chime removed. UTC clock: no. Workflow: as above. Removal: approved as scoped.

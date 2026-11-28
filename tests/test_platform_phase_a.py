@@ -142,13 +142,18 @@ def test_clocks():
 
 
 def test_ai_code_imports_no_infrastructure_directly():
-    """Rule from Part 1: app/nirikshak_ai/ talks to ports only."""
-    banned = {"duckdb", "pyarrow", "sqlite3", "sqlalchemy", "kafka", "fyers_apiv3", "requests"}
-    for f in (ROOT / "app" / "nirikshak_ai").rglob("*.py") if (ROOT / "app" / "nirikshak_ai").exists() else []:
+    """Part 1: app/nirikshak_ai/ talks to ports only. Global rule: NumPy is its only numeric library
+    (PyTorch only under deep/, architecture L3)."""
+    banned = {"duckdb", "pyarrow", "sqlite3", "sqlalchemy", "kafka", "fyers_apiv3", "requests",
+              "pandas", "scipy", "sklearn", "torch", "yaml", "pickle", "networkx"}
+    files = list((ROOT / "app" / "nirikshak_ai").rglob("*.py"))
+    assert files, "app/nirikshak_ai/ is expected to exist from Phase C"
+    for f in files:
+        allowed = {"torch"} if "deep" in f.relative_to(ROOT).parts else set()
         for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
             names = ([a.name for a in node.names] if isinstance(node, ast.Import)
                      else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
-            assert not {n.split(".")[0] for n in names} & banned, (f, names)
+            assert not ({n.split(".")[0] for n in names} & banned) - allowed, (f, names)
 
 
 # ── NSE bhavcopy: legacy + UDiFF → one schema ─────────────────────────────────

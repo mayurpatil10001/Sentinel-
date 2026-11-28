@@ -56,11 +56,11 @@ def make_window(qtbot):
 
 # ── window + navigation ───────────────────────────────────────────────────────
 
-def test_window_opens_with_nine_sections(make_window, qtbot):
+def test_window_opens_with_all_sections(make_window, qtbot):
     w = make_window()
     assert w.isVisible()
-    assert w.nav.count() == len(VIEWS) == 9
-    assert [w.nav.item(i).text() for i in range(9)] == [t for _, t, _ in VIEWS]
+    assert w.nav.count() == len(VIEWS) == 10
+    assert [w.nav.item(i).text() for i in range(len(VIEWS))] == [t for _, t, _ in VIEWS]
     qtbot.waitUntil(lambda: "Scheduler stopped" in w.status.scheduler_label.text())
     assert "C:/tmp/test.db" in w.status.db_label.text()
 

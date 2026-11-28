@@ -69,13 +69,14 @@ def _real_views() -> dict:
     from desktop.views.detectors import DetectorsView
     from desktop.views.home import HomeView
     from desktop.views.instruments import InstrumentsView
+    from desktop.views.normality import NormalityView
     from desktop.views.sources import AuditView, SourcesView
     from desktop.views.system import SystemView
     from desktop.views.watchlist import WatchlistView
     return {
         "home": HomeView, "alerts": AlertsView, "watchlist": WatchlistView,
         "instruments": InstrumentsView, "detectors": DetectorsView, "backtest": BacktestView,
-        "sources": SourcesView, "audit": AuditView, "system": SystemView,
+        "sources": SourcesView, "audit": AuditView, "system": SystemView, "normality": NormalityView,
     }
 
 
