@@ -15,6 +15,8 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS gate_results (
     day TEXT NOT NULL, source TEXT NOT NULL, passed INTEGER NOT NULL, rows INTEGER NOT NULL,
     checks_json TEXT NOT NULL, recorded_at TEXT NOT NULL, PRIMARY KEY (day, source));
+CREATE TABLE IF NOT EXISTS day_flags (
+    day TEXT PRIMARY KEY, flag TEXT NOT NULL, detail TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS source_status (
     source TEXT PRIMARY KEY, state TEXT NOT NULL, detail TEXT NOT NULL, updated_at TEXT NOT NULL);
 """
@@ -66,6 +68,21 @@ class IngestState:
         with self._conn() as c:
             return {date.fromisoformat(r[0]) for r in c.execute(
                 "SELECT day FROM gate_results WHERE source = ? AND passed = 1", (source,))}
+
+    # day flags (e.g. "possible_holiday_unconfirmed")
+    def flag_day(self, day: date, flag: str, detail: str = "") -> None:
+        with self._conn() as c:
+            c.execute("INSERT OR REPLACE INTO day_flags VALUES (?, ?, ?, ?)", (day.isoformat(), flag, detail, _now()))
+
+    def day_flag(self, day: date) -> Optional[str]:
+        with self._conn() as c:
+            r = c.execute("SELECT flag FROM day_flags WHERE day = ?", (day.isoformat(),)).fetchone()
+        return r[0] if r else None
+
+    def flagged_days(self, flag: str) -> list[date]:
+        with self._conn() as c:
+            return [date.fromisoformat(r[0]) for r in c.execute(
+                "SELECT day FROM day_flags WHERE flag = ? ORDER BY day", (flag,))]
 
     # source status
     def set_status(self, source: str, state: str, detail: str = "") -> None:

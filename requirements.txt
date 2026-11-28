@@ -25,6 +25,7 @@ responses==0.25.3         # HTTP mock library for unit tests (no real network in
 pytest==8.2.2             # test runner
 pytest-asyncio>=0.21.0    # async test support (@pytest.mark.asyncio)
 pytest-timeout>=2.1.0     # per-test timeout to catch hangs (R3-F)
+pytest-xdist==3.6.1       # parallel runs: pytest -n auto -m "not slow"
 
 # ── Test-only: reference implementations ──────────────────────────────────────
 # Nothing under app/ imports these. Tests use them to cross-check the

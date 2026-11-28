@@ -24,11 +24,12 @@ from app.ingest.state import IngestState
 from data.ingest.nse_bhavcopy import _sources
 
 MIN_HISTORY = 5
+POSSIBLE_HOLIDAY = "possible_holiday_unconfirmed"
 MAY_BE_EMPTY = {"bulk_deals", "block_deals", "price_bands", "asm", "gsm", "announcements"}
 
 
-def is_trading_day(day: date) -> bool:
-    holidays = {date.fromisoformat(str(h)) for h in (_sources().get("holidays") or [])}
+def is_trading_day(day: date, holidays=()) -> bool:
+    """Weekday and not in `holidays` (the downloaded NSE list, see app/ingest/holidays.py)."""
     return day.weekday() < 5 and day not in holidays
 
 
@@ -36,9 +37,10 @@ def _check(name: str, ok: bool, detail: str) -> dict:
     return {"check": name, "passed": bool(ok), "detail": detail}
 
 
-def run_gate(source: Source, day: date, df: pd.DataFrame, earlier_counts: Iterable[int]) -> tuple[bool, list]:
-    checks = [_check("calendar", is_trading_day(day), "weekday, not a listed holiday"
-                     if is_trading_day(day) else "not an NSE trading day")]
+def run_gate(source: Source, day: date, df: pd.DataFrame, earlier_counts: Iterable[int],
+             holidays=()) -> tuple[bool, list]:
+    trading = is_trading_day(day, holidays)
+    checks = [_check("calendar", trading, "weekday, not a listed holiday" if trading else "not an NSE trading day")]
     n = len(df)
     checks.append(_check("non_empty", n > 0 or source.name in MAY_BE_EMPTY, f"{n} rows"))
 
@@ -75,9 +77,13 @@ def learnable_days(state: IngestState, start: date, end: date, required=LEARNING
 
 
 def day_quality(state: IngestState, day: date, required=LEARNING_SOURCES) -> str:
-    """'ok' | 'degraded' (a required source failed or is missing) for the UI."""
+    """'ok' | 'possible holiday, unconfirmed' | 'degraded' (a required source failed or is missing)."""
     results = [state.gate(day, s) for s in required]
-    return "ok" if all(r and r["passed"] for r in results) else "degraded"
+    if all(r and r["passed"] for r in results):
+        return "ok"
+    if state.day_flag(day) == POSSIBLE_HOLIDAY:
+        return "possible holiday, unconfirmed"
+    return "degraded"
 
 
 __all__ = ["run_gate", "learnable_days", "day_quality", "is_trading_day", "SOURCES"]

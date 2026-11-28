@@ -90,7 +90,7 @@ def test_backfill_is_idempotent_and_resumable(platform, files):
     second = run_backfill(platform, WEEK[0], WEEK[-1], fetcher=fetcher)
     assert second["cm_bhavcopy"] == {"done": 5} and second["asm"] == {"done": 1}
     assert _parquet_hashes(platform) == h1       # identical Parquet files
-    dated_calls = [c for c in fetcher.calls[calls_before:] if SOURCES[c[0]].history == "dated"]
+    dated_calls = [c for c in fetcher.calls[calls_before:] if c[0] in SOURCES and SOURCES[c[0]].history == "dated"]
     assert dated_calls == []                     # resumable: nothing re-fetched
 
     third = run_backfill(platform, WEEK[0], WEEK[-1], fetcher=DirectoryFetcher(files / "missing"), force=True)

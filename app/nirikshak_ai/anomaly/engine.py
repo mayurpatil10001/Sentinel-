@@ -1,0 +1,104 @@
+"""
+L3 anomaly engine: one call per day on the L1 peer residuals.
+
+    result = engine.step(day, symbols, peer_z (N, F), peer_group (N,))
+
+Scores BEFORE learning (as L1 does). anomaly_score = mean of the available
+model z-scores: Half-Space Trees (anomaly standardised by its own running
+mean / std) and peer Mahalanobis (Wilson–Hilferty z). Attribution: share of
+each feature in the Mahalanobis D² (sums to 1 per row), the HST
+leave-one-feature-out drop where Mahalanobis is still warming up.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import Optional
+
+import numpy as np
+
+from app.nirikshak_ai.anomaly.half_space_trees import HalfSpaceTrees
+from app.nirikshak_ai.anomaly.mahalanobis import PeerMahalanobis
+from app.nirikshak_ai.normality.features import FEATURES
+
+STATE_VERSION = 1
+HST_MIN_POINTS = 100
+HST_MIN_SD = 0.01
+
+
+@dataclass
+class AnomalyResult:
+    day: date
+    symbols: list
+    hst: np.ndarray            # HST anomaly in [0, 1]
+    hst_z: np.ndarray
+    maha_z: np.ndarray
+    anomaly_score: np.ndarray  # NaN while warming up
+    attribution: np.ndarray    # (N, F), rows sum to 1 where scored
+
+
+class AnomalyEngine:
+    def __init__(self, seed: int = 7, quarantine_z: float = 3.0):
+        F = len(FEATURES)
+        self.hst = HalfSpaceTrees(F, seed=seed)
+        self.maha = PeerMahalanobis(F)
+        self.quarantine_z = quarantine_z
+        self.hst_mean, self.hst_m2, self.hst_n = 0.0, 0.0, 0
+        self.last_day: Optional[date] = None
+
+    def step(self, day: date, symbols: list, peer_z: np.ndarray, groups: np.ndarray) -> AnomalyResult:
+        if self.last_day is not None and day <= self.last_day:
+            raise ValueError(f"Days must be fed in order: got {day} after {self.last_day}.")
+        raw = np.asarray(peer_z, dtype=float)
+        ready = ~np.isnan(raw).all(axis=1)          # L1 still warming up → nothing to score or learn
+        X = np.nan_to_num(raw, nan=0.0)
+        groups = np.asarray(groups, dtype=np.int64)
+        h = self.hst.anomaly(X)
+        # No HST z until its anomaly spread is known (else z explodes, quarantine blocks all learning
+        # and the spread never grows); floor the spread for the same reason.
+        sd = max(np.sqrt(self.hst_m2 / max(self.hst_n - 1, 1)), HST_MIN_SD)
+        hz = (h - self.hst_mean) / sd if self.hst_n >= HST_MIN_POINTS else np.full(len(X), np.nan)
+        mz, mattr = self.maha.score(X, groups)
+        with np.errstate(all="ignore"):
+            stacked = np.vstack([hz, mz])
+            n_ok = np.sum(~np.isnan(stacked), axis=0)
+            score = np.where((n_ok > 0) & ready, np.nansum(stacked, axis=0) / np.maximum(n_ok, 1), np.nan)
+        h, hz, mz = (np.where(ready, v, np.nan) for v in (h, hz, mz))
+        attr = np.abs(mattr)
+        need = attr.sum(axis=1) <= 0
+        if need.any() and self.hst.windows:
+            attr[need] = np.maximum(self.hst.attribution(X[need]), 0.0)
+        tot = attr.sum(axis=1, keepdims=True)
+        attr = np.where(tot > 0, attr / np.where(tot > 0, tot, 1.0), 0.0)
+
+        # learn (quarantine: clear anomalies don't shape "normal")
+        w = np.where((np.nan_to_num(score, nan=0.0) > self.quarantine_z) | ~ready, 0.0, 1.0)
+        self.hst.update(X[w > 0])
+        if (w > 0).any():
+            self.maha.update(X[w > 0], groups[w > 0])
+        hv = h[~np.isnan(h) & (w > 0)]
+        if len(hv):                                            # running mean / M2 (batch-combined) of normal points
+            nb, mb = len(hv), float(hv.mean())
+            m2b = float(((hv - mb) ** 2).sum())
+            n = self.hst_n + nb
+            d = mb - self.hst_mean
+            self.hst_mean += d * nb / n
+            self.hst_m2 += m2b + d * d * self.hst_n * nb / n
+            self.hst_n = n
+        self.last_day = day
+        return AnomalyResult(day, list(symbols), h, hz, mz, score, attr)
+
+    def state_dict(self) -> dict:
+        return {"version": STATE_VERSION, "features": list(FEATURES), "quarantine_z": self.quarantine_z,
+                "hst": self.hst.state_dict(), "maha": self.maha.state_dict(),
+                "hst_stats": [self.hst_mean, self.hst_m2, self.hst_n],
+                "last_day": self.last_day.isoformat() if self.last_day else None}
+
+    def load_state_dict(self, st: dict) -> None:
+        if st.get("version") != STATE_VERSION or st.get("features") != list(FEATURES):
+            raise ValueError("Anomaly state was written by a different version / feature set.")
+        self.quarantine_z = st["quarantine_z"]
+        self.hst.load_state_dict(st["hst"])
+        self.maha.load_state_dict(st["maha"])
+        self.hst_mean, self.hst_m2, self.hst_n = st["hst_stats"]
+        self.last_day = date.fromisoformat(st["last_day"]) if st["last_day"] else None

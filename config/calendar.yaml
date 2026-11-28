@@ -3,9 +3,12 @@
 #
 # Monthly F&O expiry = the last <weekday> of the month (moved to the previous
 # trading day if that is a holiday). weekday: 0=Mon .. 4=Fri.
-# UNVERIFIED: the switch from Thursday to Tuesday on 2025-09-01 is from memory
-# of SEBI/NSE's 2025 expiry-day change. Check the NSE circular and correct the
-# date here if needed; nothing else changes.
+# Source (verified by the owner 2026-11-28): SEBI circular
+# SEBI/HO/MRD/TPD-1/P/CIR/2025/76 of 26 May 2025 and the NSE circular of
+# 17 June 2025 — contracts expiring on or after 2025-09-01 expire on Tuesday;
+# monthly contracts on the last Tuesday of the month. If that day is an NSE
+# trading holiday (list in <data_dir>/calendar/nse_holidays.json), expiry
+# moves to the previous trading day.
 expiry_weekday:
   - {from: 2000-01-01, weekday: 3}
   - {from: 2025-09-01, weekday: 1}

@@ -105,3 +105,16 @@ def _drain_qt_workers():
         # cyclic GC they could be collected later on a worker thread, and Qt
         # objects destroyed off their own thread crash the process.
         gc.collect()
+
+
+def pytest_collection_modifyitems(config, items):
+    """tests/stress/ is slow. Live (network) tests count as slow too: `-m "not slow"` replaces the
+    ini's `-m "not live"`, and the between-phase run must never call NSE."""
+    for item in items:
+        if "stress" in item.path.parts or item.get_closest_marker("live"):
+            item.add_marker(pytest.mark.slow)
+
+
+def pytest_xdist_auto_num_workers(config):
+    """-n auto: each worker imports SciPy/statsmodels/Qt (~400 MB); 12 workers ran this laptop out of memory."""
+    return min(3, os.cpu_count() or 1)

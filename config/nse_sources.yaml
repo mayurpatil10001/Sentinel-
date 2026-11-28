@@ -32,6 +32,9 @@ ingest:
   asm:           {history: current, url: "https://www.nseindia.com/api/reportASM"}
   gsm:           {history: current, url: "https://www.nseindia.com/api/reportGSM"}
   announcements: {history: dated,   url: "https://www.nseindia.com/api/corporate-announcements?index=equities&from_date={dd}-{mm}-{yyyy}&to_date={dd}-{mm}-{yyyy}"}
+  # Trading-holiday list (app/ingest/holidays.py), refreshed monthly. Verified 2026-11-28:
+  # HTTP 200, "CM" segment = 20 holidays, current year (2026) only.
+  holidays:      {history: current, url: "https://www.nseindia.com/api/holiday-master?type=trading"}
 
 # L0 gate: row count must be within this fraction of the source's 20-day median
 # (only for sources that list the whole market every day).
@@ -40,7 +43,4 @@ row_count_tolerance:
   delivery: 0.10
   fo_bhavcopy: 0.25     # contract count moves with the expiry cycle
 
-# NSE trading holidays (YYYY-MM-DD). Weekends are always closed. Add dates
-# from NSE's published holiday circular; days not listed are treated as
-# trading days (a 404 on such a day is recorded as "no file").
-holidays: []
+# NSE trading holidays are downloaded (app/ingest/holidays.py), never typed here.

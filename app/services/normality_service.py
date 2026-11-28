@@ -30,10 +30,12 @@ DATASET = "residuals"
 _CONFIG = Path(__file__).resolve().parents[2] / "config"
 
 
-def calendar_config() -> dict:
+def calendar_config(data_dir=None) -> dict:
+    """config/calendar.yaml + the downloaded NSE holiday list (if any) for the expiry/pre-holiday keys."""
+    from app.ingest import holidays as hol
     cal = yaml.safe_load((_CONFIG / "calendar.yaml").read_text(encoding="utf-8")) or {}
-    src = yaml.safe_load((_CONFIG / "nse_sources.yaml").read_text(encoding="utf-8")) or {}
-    return {**cal, "holidays": src.get("holidays") or []}
+    days = [d.isoformat() for d in hol.holidays(data_dir)] if data_dir is not None else []
+    return {**cal, "holidays": days}
 
 
 def build_day_data(market_store, day: date) -> Optional[DayData]:
@@ -71,8 +73,8 @@ def residual_frame(res, close) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
-def load_engine(model_store, quarantine: bool = True) -> NormalityEngine:
-    eng = NormalityEngine(quarantine_enabled=quarantine, calendar=calendar_config())
+def load_engine(model_store, quarantine: bool = True, data_dir=None) -> NormalityEngine:
+    eng = NormalityEngine(quarantine_enabled=quarantine, calendar=calendar_config(data_dir))
     st = model_store.load(MODEL_NAME)
     if st is not None:
         eng.load_state_dict(st)
@@ -82,7 +84,7 @@ def load_engine(model_store, quarantine: bool = True) -> NormalityEngine:
 def run_normality(platform, start: date, end: date) -> dict:
     """Learn every gate-passed day in [start, end] after the stored state's last day."""
     t0 = time.monotonic()
-    eng = load_engine(platform.model_store)
+    eng = load_engine(platform.model_store, data_dir=platform.data_dir)
     days = [d for d in learnable_days(IngestState(platform.data_dir), start, end)
             if eng.last_day is None or d > eng.last_day]
     done = 0
