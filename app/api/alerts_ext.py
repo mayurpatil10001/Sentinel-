@@ -87,9 +87,18 @@ def update_alert_status(alert_id: str, body: StatusUpdate, db: Session = Depends
 
 
 @router.post("/{alert_id}/escalate-to-sebi", response_model=DraftSAROut, dependencies=[Depends(require_api_key)])
-def escalate_to_sebi(alert_id: str, db: Session = Depends(get_db)):
+def escalate_to_sebi(
+    alert_id: str,
+    mark_escalated: bool = Query(
+        False,
+        description="Default false: only build the draft (no status change). "
+                    "true: also set status=escalated and record an escalation note.",
+    ),
+    db: Session = Depends(get_db),
+):
     """
     Generate a SEBI Suspicious Activity Report DRAFT for this alert.
-    This does NOT auto-file with SEBI — the analyst reviews and submits via SEBI SCORES.
+    Viewing a draft never changes the alert; pass ?mark_escalated=true to record
+    the escalation. Nothing is ever filed with SEBI by this system.
     """
-    return alerts_service.escalate_to_sebi(db, alert_id)
+    return alerts_service.escalate_to_sebi(db, alert_id, mark_escalated_flag=mark_escalated)

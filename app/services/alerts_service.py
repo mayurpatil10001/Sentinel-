@@ -6,6 +6,7 @@ app/api/routes.py; both the HTTP API and the desktop app call these.
 Every function returns Pydantic schemas or plain dicts — never ORM rows — so
 results are safe to hand to another thread after the session closes.
 """
+import logging
 from dataclasses import asdict
 from datetime import datetime
 from typing import Optional
@@ -19,6 +20,8 @@ from app.detection.evidence import build_evidence_log
 from app.detection.spoofing import run_spoofing_detection
 from app.schemas.schemas import AlertOut, DraftSAROut, EvidenceLogOut
 from app.services.errors import InvalidInput, NotFound, ServiceError
+
+logger = logging.getLogger(__name__)
 
 # Valid source values (Phase 4 provenance)
 VALID_SOURCES = {"live_fyers", "eod_history", "synthetic_demo", "backtest"}
@@ -150,34 +153,53 @@ def update_status(db: Session, alert_id: str, new_status: str, notes: str = "") 
     return alert_to_out(updated)
 
 
-def escalate_to_sebi(db: Session, alert_id: str) -> DraftSAROut:
+def generate_sar_draft(db: Session, alert_id: str) -> DraftSAROut:
     """
-    Generate a SEBI Suspicious Activity Report DRAFT and mark the alert
-    escalated. Never files anything — the analyst reviews and submits.
+    Build a SEBI Suspicious Activity Report DRAFT for review, copy or export.
+    Read-only: the alert's status is NOT changed and nothing is recorded.
     """
     alert = _get_alert_row(db, alert_id)
     instrument = db.query(Instrument).filter(Instrument.id == alert.instrument_id).first()
     if not instrument:
         raise ServiceError("Alert instrument record missing")
-
     try:
         sar = generate_draft_sar(alert, instrument)
         sar_dict = format_sar_as_dict(sar)
-        # DraftSAROut requires the full plain-text document; format_sar_as_dict
-        # never included it, so this endpoint always failed validation before.
         sar_dict["text_document"] = format_sar_as_text(sar)
     except Exception as exc:
         raise ServiceError(f"SAR generation failed: {exc}")
-
-    try:
-        escalate_alert(
-            db, alert, "escalated",
-            notes=f"SEBI SAR draft generated: case_reference={sar_dict['case_reference']}"
-        )
-    except ValueError:
-        pass  # Already escalated — idempotent
-
     return DraftSAROut(**sar_dict)
+
+
+def mark_escalated(
+    db: Session, alert_id: str, notes: str = "", actor: str = "analyst",
+    case_reference: Optional[str] = None,
+) -> AlertOut:
+    """
+    Record that the analyst escalated this alert to SEBI: status → escalated,
+    escalated_to_sebi=True, and an [ESCALATION NOTE] audit line on the alert
+    (who, case reference if any, notes). Nothing is sent anywhere.
+    """
+    alert = _get_alert_row(db, alert_id)
+    note = f"Marked escalated to SEBI by {actor}"
+    if case_reference:
+        note += f" (SAR draft {case_reference})"
+    if notes.strip():
+        note += f": {notes.strip()}"
+    updated = escalate_alert(db, alert, "escalated", notes=note)
+    logger.info("Alert %s marked escalated to SEBI by %s", alert_id, actor)
+    return alert_to_out(updated)
+
+
+def escalate_to_sebi(db: Session, alert_id: str, mark_escalated_flag: bool = False) -> DraftSAROut:
+    """
+    API helper: the SAR draft, and only if mark_escalated_flag is True also
+    the status change (see mark_escalated). Default: no side effects.
+    """
+    draft = generate_sar_draft(db, alert_id)
+    if mark_escalated_flag:
+        mark_escalated(db, alert_id, actor="api", case_reference=draft.case_reference)
+    return draft
 
 
 def get_evidence_log(db: Session, alert_id: str, accessed_by: str = "system") -> EvidenceLogOut:

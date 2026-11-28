@@ -280,6 +280,15 @@ def _build_recommended_action(
     )
 
 
+# Printed at the top of every SAR rendering (text, PDF, API text_document).
+DRAFT_NOTICE = (
+    "DRAFT — NOT A REGULATORY DETERMINATION. This is a statistical outlier flag "
+    "prepared for analyst review; it has not been filed with SEBI.",
+    "PFUTP MAPPING UNVERIFIED — regulation references below are informational only "
+    "and require legal counsel review.",
+)
+
+
 def format_sar_as_text(sar: SEBIDraftSAR) -> str:
     """
     Render the SAR as a plain-text document suitable for filing
@@ -289,6 +298,8 @@ def format_sar_as_text(sar: SEBIDraftSAR) -> str:
         "=" * 70,
         "NIRIKSHAK — DRAFT SUSPICIOUS ACTIVITY REPORT",
         "FOR ANALYST REVIEW ONLY — NOT YET FILED WITH SEBI",
+        "=" * 70,
+        *DRAFT_NOTICE,
         "=" * 70,
         "",
         f"Case Reference : {sar.case_reference}",

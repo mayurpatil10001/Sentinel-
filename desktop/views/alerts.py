@@ -11,7 +11,7 @@ import json
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
+    QComboBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
     QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -80,12 +80,16 @@ class AlertDetail(QWidget):
         self.notes.setPlaceholderText("Notes for the status change (optional, stored on the alert)")
         self.btn_investigate = QPushButton("Mark under investigation")
         self.btn_close_fp = QPushButton("Close (false positive)")
-        self.btn_sar = QPushButton("Draft SEBI SAR…")
+        self.btn_sar = QPushButton("Generate draft SAR")
+        self.btn_sar.setToolTip("View, copy or save a draft. Does not change the alert.")
+        self.btn_escalate = QPushButton("Mark escalated to SEBI…")
+        self.btn_escalate.setToolTip("Records the escalation on the alert (asks for confirmation and notes).")
         self.btn_investigate.clicked.connect(lambda: self.view.change_status("investigating"))
         self.btn_close_fp.clicked.connect(lambda: self.view.change_status("closed"))
         self.btn_sar.clicked.connect(self.view.draft_sar)
+        self.btn_escalate.clicked.connect(self.view.mark_escalated)
         actions = QHBoxLayout()
-        for b in (self.btn_investigate, self.btn_close_fp, self.btn_sar):
+        for b in (self.btn_investigate, self.btn_close_fp, self.btn_sar, self.btn_escalate):
             actions.addWidget(b)
 
         summary = QWidget()
@@ -126,7 +130,7 @@ class AlertDetail(QWidget):
     def set_alert(self, alert) -> None:
         self.alert = alert
         enabled = alert is not None
-        for b in (self.btn_investigate, self.btn_close_fp, self.btn_sar, self.btn_evidence):
+        for b in (self.btn_investigate, self.btn_close_fp, self.btn_sar, self.btn_escalate, self.btn_evidence):
             b.setEnabled(enabled)
         self.evidence.clear()
         if not alert:
@@ -296,20 +300,28 @@ class AlertsView(BaseView):
             self.load(alerts_service.get_evidence_log, self.detail.alert["id"], accessed_by="desktop",
                       on_result=lambda ev: self.detail.set_evidence(ev.model_dump()))
 
-    def confirm(self, question: str) -> bool:
-        return QMessageBox.question(self, "Draft SEBI SAR", question) == QMessageBox.Yes
-
     def draft_sar(self) -> None:
+        """Build the draft for viewing/export only — the alert is not changed."""
+        alert = self.detail.alert
+        if alert:
+            self.load(alerts_service.generate_sar_draft, alert["id"],
+                      on_result=lambda sar: self.show_sar(sar.model_dump()))
+
+    def ask_escalation(self, alert: dict):
+        """Confirmation + notes. Returns the notes (possibly "") or None if cancelled."""
+        from desktop.dialogs.escalate_dialog import EscalateDialog
+        dlg = EscalateDialog(alert, self)
+        return dlg.notes() if dlg.exec() else None
+
+    def mark_escalated(self) -> None:
         alert = self.detail.alert
         if not alert:
             return
-        if not self.confirm(
-            "Generating a draft SAR marks this alert as ESCALATED (recorded on the alert).\n"
-            "The draft is not filed anywhere. Continue?"
-        ):
+        notes = self.ask_escalation(alert)
+        if notes is None:
             return
-        self.load(alerts_service.escalate_to_sebi, alert["id"],
-                  on_result=lambda sar: (self.show_sar(sar.model_dump()), self.refresh()))
+        self.load(alerts_service.mark_escalated, alert["id"], notes=notes, actor="desktop analyst",
+                  on_result=self._status_changed)
 
     def show_sar(self, sar: dict) -> None:
         from desktop.dialogs.sar_dialog import SarDialog

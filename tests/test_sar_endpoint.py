@@ -2,8 +2,9 @@
 tests/test_sar_endpoint.py
 ==========================
 POST /api/alerts/{id}/escalate-to-sebi returns the full draft (including
-text_document) and marks the alert escalated. Before Phase 2a it always
-failed DraftSAROut validation (text_document was never filled in).
+text_document). By default it changes nothing; ?mark_escalated=true also
+records the escalation. Before Phase 2a it always failed DraftSAROut
+validation (text_document was never filled in).
 """
 import uuid
 from datetime import datetime, timedelta
@@ -37,14 +38,23 @@ def test_escalate_to_sebi_returns_draft_text(monkeypatch):
     db.commit()
 
     app.dependency_overrides[get_db] = lambda: db
+    client = TestClient(app)
+    url = f"/api/alerts/{alert.id}/escalate-to-sebi"
     try:
-        resp = TestClient(app).post(f"/api/alerts/{alert.id}/escalate-to-sebi", headers={"X-API-Key": KEY})
+        draft = client.post(url, headers={"X-API-Key": KEY})          # default: draft only
+        db.refresh(alert)
+        status_after_draft = (alert.status, alert.escalated_to_sebi)
+        marked = client.post(url + "?mark_escalated=true", headers={"X-API-Key": KEY})
     finally:
         app.dependency_overrides.pop(get_db, None)
 
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
+    assert draft.status_code == 200, draft.text
+    body = draft.json()
     assert body["is_draft"] is True
-    assert "DRAFT" in body["text_document"]
+    assert "NOT A REGULATORY DETERMINATION" in body["text_document"]
+    assert status_after_draft == ("open", False)                       # viewing changes nothing
+
+    assert marked.status_code == 200, marked.text
     db.refresh(alert)
     assert alert.status == "escalated" and alert.escalated_to_sebi is True
+    assert f"Marked escalated to SEBI by api (SAR draft {marked.json()['case_reference']})" in alert.explanation

@@ -11,21 +11,33 @@ from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QFileDialog, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout,
 )
 
+from app.alerts.sebi_report import DRAFT_NOTICE
 from desktop.widgets.common import Banner
 
 
+def with_draft_notice(text: str) -> str:
+    """The SAR text always carries DRAFT_NOTICE; add it if a caller's text lacks it."""
+    missing = [line for line in DRAFT_NOTICE if line not in text]
+    return "\n".join(missing + [text]) if missing else text
+
+
 def save_sar_txt(text: str, path: str) -> None:
-    Path(path).write_text(text, encoding="utf-8")
+    Path(path).write_text(with_draft_notice(text), encoding="utf-8")
+
+
+def pdf_document(text: str) -> QTextDocument:
+    """The document printed to PDF: same text (and notice) as the .txt export."""
+    doc = QTextDocument()
+    doc.setDefaultFont(QFont("Consolas", 8))
+    doc.setPlainText(with_draft_notice(text))
+    return doc
 
 
 def save_sar_pdf(text: str, path: str) -> None:
     writer = QPdfWriter(path)
     writer.setPageSize(QPageSize(QPageSize.A4))
-    writer.setTitle("NIRIKSHAK draft SAR")
-    doc = QTextDocument()
-    doc.setDefaultFont(QFont("Consolas", 8))
-    doc.setPlainText(text)
-    doc.print_(writer)
+    writer.setTitle("NIRIKSHAK DRAFT SAR - not a regulatory determination - PFUTP mapping unverified")
+    pdf_document(text).print_(writer)
 
 
 class SarDialog(QDialog):
@@ -37,9 +49,9 @@ class SarDialog(QDialog):
         self.resize(820, 720)
 
         banner = Banner(
-            "DRAFT — not filed. Review every fact before any submission; NIRIKSHAK never "
-            "files anything with SEBI. Regulation references in this draft are informational "
-            "and unverified.", kind="warn",
+            "DRAFT — not a regulatory determination, not filed. Viewing or saving this draft "
+            "does not change the alert; use \"Mark escalated to SEBI\" to record an escalation. "
+            "PFUTP mapping unverified: regulation references are informational.", kind="warn",
         )
         self.body = QPlainTextEdit(self.text)
         self.body.setReadOnly(True)

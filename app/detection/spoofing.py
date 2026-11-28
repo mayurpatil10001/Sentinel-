@@ -18,7 +18,9 @@ quantity in a liquid large-cap. We normalize against the instrument's
 own avg_order_size_30d baseline rather than a fixed absolute threshold.
 """
 
-from bisect import bisect_left, bisect_right
+import heapq
+from bisect import bisect_right
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Optional, Sequence
@@ -264,6 +266,55 @@ def detect_spoofing_for_account(
     )
 
 
+class _WindowState:
+    """
+    Running aggregates for one sliding window over ONE account's events.
+
+    Each event enters once (add) and leaves once (remove), in time order.
+    Per exchange_order_id the window keeps its events oldest→newest; the
+    newest one is that order's resolved state, exactly as
+    detect_spoofing_for_account resolves it. Totals cover resolved orders:
+    placed value, cancelled value, and the max quantity (heap with lazy
+    deletion).
+    """
+
+    def __init__(self):
+        self.by_order: dict = {}
+        self.placed = 0.0
+        self.cancelled = 0.0
+        self.qty_count: dict = {}
+        self.qty_heap: list = []
+
+    def _count(self, ev, sign: int) -> None:
+        _ts, _eoid, cancelled, value, qty = ev
+        self.placed += sign * value
+        if cancelled:
+            self.cancelled += sign * value
+        n = self.qty_count.get(qty, 0) + sign
+        self.qty_count[qty] = n
+        if sign > 0 and n == 1:
+            heapq.heappush(self.qty_heap, -qty)
+
+    def add(self, ev) -> None:
+        events = self.by_order.setdefault(ev[1], deque())
+        if events:
+            self._count(events[-1], -1)   # previous resolved state is replaced
+        events.append(ev)
+        self._count(ev, +1)
+
+    def remove(self, ev) -> None:
+        events = self.by_order[ev[1]]
+        events.popleft()                  # ev is the oldest event in the window
+        if not events:                    # it was also the resolved state
+            self._count(ev, -1)
+            del self.by_order[ev[1]]
+
+    def max_qty(self) -> int:
+        while self.qty_heap and self.qty_count.get(-self.qty_heap[0], 0) <= 0:
+            heapq.heappop(self.qty_heap)
+        return -self.qty_heap[0] if self.qty_heap else 0
+
+
 def run_spoofing_detection(
     all_orders: list[Order],
     instrument: Instrument,
@@ -277,48 +328,62 @@ def run_spoofing_detection(
     window boundary is still seen whole by a neighbouring window. Overlapping
     windows that fire for the same account are one episode: only the
     highest-scoring signal of each run of overlapping firing windows is kept.
+
+    Cost: one two-pointer sweep per account — every order event enters and
+    leaves the window once while _WindowState keeps the cancel/size totals.
+    The full detector (market impact, explanation) only runs on windows that
+    already meet the cancel-ratio and order-size thresholds.
     """
     if not all_orders:
         return []
 
     all_orders = sorted(all_orders, key=lambda o: o.timestamp)
-    by_account: dict[str, list[Order]] = {}
-    for o in all_orders:
-        by_account.setdefault(o.account_id, []).append(o)
-
     length = timedelta(minutes=window_minutes)
     step = length / WINDOW_STEP_FRACTION
+    baseline_size = instrument.avg_order_size_30d or 1.0
+    min_qty = MIN_SIZE_MULTIPLE * baseline_size
+
+    # Read each ORM attribute once; everything below works on plain tuples.
+    by_account: dict[str, list] = {}
+    full_tape = []
+    for o in all_orders:
+        ts, status, price, qty = o.timestamp, o.status, o.price, o.quantity
+        by_account.setdefault(o.account_id, ([], []))
+        events, rows = by_account[o.account_id]
+        events.append((ts, o.exchange_order_id, status == OrderStatus.CANCELLED, price * qty, qty))
+        rows.append(o)
+        if status == OrderStatus.EXECUTED and price and price > 0:
+            full_tape.append((ts, price, o.account_id))
 
     signals = []
-    baseline_size = instrument.avg_order_size_30d or 1.0
-    # all_orders is already time-sorted: build the full tape once, then each
-    # account's tape is a linear filter (no re-sort per account).
-    full_tape = [
-        (o.timestamp, o.price, o.account_id) for o in all_orders
-        if o.status == OrderStatus.EXECUTED and o.price and o.price > 0
-    ]
-    for account_id, orders in by_account.items():
-        # Only accounts that could pass the cancel + size checks need a tape;
-        # building one per account for every account is O(accounts x orders).
-        could_fire = any(o.status == OrderStatus.CANCELLED for o in orders) and (
-            max(o.quantity for o in orders) / baseline_size >= MIN_SIZE_MULTIPLE
-        )
-        if not could_fire:
-            continue
-        prices = MarketTape((t, p) for t, p, a in full_tape if a != account_id)
-        times = [o.timestamp for o in orders]
-        end = times[-1]
-        cursor = times[0]
+    for account_id, (events, rows) in by_account.items():
+        if not any(e[2] for e in events) or max(e[4] for e in events) < min_qty:
+            continue  # can never pass the cancel + size checks
+        prices = None  # this account's market tape, built on first candidate window
+        state = _WindowState()
+        lo = hi = 0
+        n = len(events)
+        cursor = events[0][0]
+        end = events[-1][0]
         episode: Optional[SpoofingSignal] = None
         while cursor <= end:
             window_end = cursor + length
-            window_orders = orders[bisect_left(times, cursor):bisect_left(times, window_end)]
-            signal = (
-                detect_spoofing_for_account(
-                    window_orders, instrument, cursor, window_end, market_prices=prices
+            while hi < n and events[hi][0] < window_end:
+                state.add(events[hi])
+                hi += 1
+            while lo < hi and events[lo][0] < cursor:
+                state.remove(events[lo])
+                lo += 1
+
+            signal = None
+            if (hi > lo and state.placed > 0
+                    and state.cancelled / state.placed >= MIN_CANCEL_RATIO - 1e-9
+                    and state.max_qty() >= min_qty):
+                if prices is None:
+                    prices = MarketTape((t, p) for t, p, a in full_tape if a != account_id)
+                signal = detect_spoofing_for_account(
+                    rows[lo:hi], instrument, cursor, window_end, market_prices=prices
                 )
-                if window_orders else None
-            )
             if signal is not None:
                 if episode is not None and signal.window_start < episode.window_end:
                     if signal.score > episode.score:

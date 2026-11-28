@@ -185,12 +185,12 @@ def test_spoofing_detection_100k_orders():
     print(f"Instrument: {LIQUID_INSTRUMENT.symbol} ({LIQUID_INSTRUMENT.exchange})")
     print(f"{'='*60}")
 
-    # Step 1: Generate orders
-    gen_orders, gen_elapsed, _ = _timed_run(
-        "Order generation",
-        _generate_orders,
-        TARGET_ORDER_COUNT, LIQUID_INSTRUMENT, trading_day
-    )
+    # Step 1: Generate orders (input setup — timed, but not memory-traced:
+    # tracemalloc made building 100k ORM objects ~8x slower and its memory
+    # number is not what this test is about)
+    start = time.perf_counter()
+    gen_orders = _generate_orders(TARGET_ORDER_COUNT, LIQUID_INSTRUMENT, trading_day)
+    print(f"\n  [Order generation] elapsed={time.perf_counter() - start:.2f}s (not memory-traced)")
     assert len(gen_orders) == TARGET_ORDER_COUNT
 
     # Step 2: Run spoofing detection

@@ -174,33 +174,71 @@ def test_status_change_with_notes(window, qtbot, seeded):
     assert "checked with exchange data" in a.explanation
 
 
-def test_draft_sar_needs_confirmation_then_escalates(window, qtbot, seeded, monkeypatch):
+def test_generate_draft_sar_does_not_change_alert(window, qtbot, seeded, monkeypatch):
+    factory, ids = seeded
+    w = window()
+    view = _alerts(w, qtbot)
+    view.table.selectRow(0)
+    before = factory().get(Alert, ids["live"])
+    before_state = (before.status, before.escalated_to_sebi, before.explanation)
+
+    shown = []
+    monkeypatch.setattr(view, "show_sar", shown.append)
+    view.detail.btn_sar.click()
+    qtbot.waitUntil(lambda: bool(shown))
+    assert "DRAFT" in shown[0]["text_document"]
+    after = factory().get(Alert, ids["live"])
+    assert (after.status, after.escalated_to_sebi, after.explanation) == before_state
+
+
+def test_mark_escalated_needs_confirmation_and_records_notes(window, qtbot, seeded, monkeypatch):
     factory, ids = seeded
     w = window()
     view = _alerts(w, qtbot)
     view.table.selectRow(0)
 
-    monkeypatch.setattr(view, "confirm", lambda q: False)
-    view.draft_sar()
+    monkeypatch.setattr(view, "ask_escalation", lambda alert: None)   # cancelled
+    view.detail.btn_escalate.click()
     assert factory().get(Alert, ids["live"]).status == "open"
 
-    shown = []
-    monkeypatch.setattr(view, "confirm", lambda q: "ESCALATED" in q)
-    monkeypatch.setattr(view, "show_sar", shown.append)
-    view.detail.btn_sar.click()
-    qtbot.waitUntil(lambda: bool(shown))
-    assert "DRAFT" in shown[0]["text_document"]
-    assert factory().get(Alert, ids["live"]).status == "escalated"
+    monkeypatch.setattr(view, "ask_escalation", lambda alert: "submitted via SCORES ref 123")
+    view.detail.btn_escalate.click()
+    qtbot.waitUntil(lambda: view.detail.alert and view.detail.alert["status"] == "escalated")
+    a = factory().get(Alert, ids["live"])
+    assert a.status == "escalated" and a.escalated_to_sebi is True
+    assert "[ESCALATION NOTE] Marked escalated to SEBI by desktop analyst: submitted via SCORES ref 123"         in a.explanation
 
 
-def test_sar_export_txt_and_pdf(tmp_path):
-    from desktop.dialogs.sar_dialog import save_sar_pdf, save_sar_txt
+def test_escalate_dialog_collects_notes(qtbot):
+    from desktop.dialogs.escalate_dialog import EscalateDialog
 
-    text = "NIRIKSHAK — DRAFT SUSPICIOUS ACTIVITY REPORT\nline two"
+    dlg = EscalateDialog({"instrument_symbol": "RELIANCE", "pattern_type": "volume_spike"})
+    qtbot.addWidget(dlg)
+    dlg.notes_edit.setPlainText("  reviewed by A  ")
+    assert dlg.notes() == "reviewed by A"
+
+
+def test_sar_export_txt_and_pdf_carry_draft_notice(tmp_path, seeded):
+    from app.alerts.sebi_report import DRAFT_NOTICE
+    from app.services import alerts_service
+    from desktop.dialogs.sar_dialog import pdf_document, save_sar_pdf, save_sar_txt
+
+    factory, ids = seeded
+    text = alerts_service.generate_sar_draft(factory(), ids["live"]).text_document
+    assert all(line in text for line in DRAFT_NOTICE)
+    assert "NOT A REGULATORY DETERMINATION" in text and "PFUTP MAPPING UNVERIFIED" in text
+
     save_sar_txt(text, str(tmp_path / "sar.txt"))
     save_sar_pdf(text, str(tmp_path / "sar.pdf"))
     assert (tmp_path / "sar.txt").read_text(encoding="utf-8") == text
     assert (tmp_path / "sar.pdf").read_bytes()[:4] == b"%PDF"
+    assert pdf_document(text).toPlainText() == text            # PDF prints exactly the .txt text
+
+    # Even a caller-supplied text without the notice gets it in both formats.
+    bare = "some SAR text"
+    save_sar_txt(bare, str(tmp_path / "bare.txt"))
+    assert all(line in (tmp_path / "bare.txt").read_text(encoding="utf-8") for line in DRAFT_NOTICE)
+    assert all(line in pdf_document(bare).toPlainText() for line in DRAFT_NOTICE)
 
 
 def test_evidence_log_is_loaded_on_request_and_audited(window, qtbot, seeded):
