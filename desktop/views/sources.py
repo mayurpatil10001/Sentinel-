@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
 
-from app.services import audit_service, system_service
+from app.services import audit_service, ingest_service, system_service
 from desktop.views.base import BaseView
 from desktop.widgets.common import Banner, StatTile, make_table
 
@@ -23,6 +23,18 @@ SOURCE_COLUMNS = [
     ("last_success", "Last successful fetch", "text"),
     ("description", "Description", "text"),
     ("note", "Note", "text"),
+]
+PUBLIC_COLUMNS = [
+    ("source", "Public file", "text"),
+    ("latest_day", "Latest day stored", "text"),
+    ("days_stored", "Days stored", "int"),
+    ("rows_latest", "Rows (latest good day)", "int"),
+    ("gate", "Quality gate (last day checked)", "text"),
+    ("last_checked_day", "Last day checked", "text"),
+    ("days_failed", "Days failed", "int"),
+    ("availability", "Availability", "text"),
+    ("history", "History", "text"),
+    ("description", "Description", "text"),
 ]
 AUDIT_COLUMNS = [
     ("accessed_at", "Accessed at (UTC)", "datetime"),
@@ -58,7 +70,7 @@ class SourcesView(BaseView):
         super().__init__(ctx, parent)
         title = QLabel("Sources")
         title.setObjectName("viewTitle")
-        refresh = QPushButton("↻ Check circuit states")
+        refresh = QPushButton("↻ Refresh")
         refresh.clicked.connect(self.refresh)
         head = QHBoxLayout()
         head.addWidget(title)
@@ -68,15 +80,30 @@ class SourcesView(BaseView):
         self.table, self.model, _ = make_table(SOURCE_COLUMNS)
         self.note = QLabel("")
         self.note.setWordWrap(True)
+        self.public_title = QLabel("Public NSE files (market store)")
+        self.public_table, self.public_model, _ = make_table(PUBLIC_COLUMNS)
+        self.public_note = QLabel(
+            "Filled by the backfill / daily ingest (python -m app.ingest.backfill). A day whose files fail "
+            "the quality gate is not stored and is not used for learning. 'Latest only' sources have no "
+            "history on NSE; their history builds up from the daily runs.")
+        self.public_note.setWordWrap(True)
         layout = QVBoxLayout(self)
         layout.addLayout(head)
         layout.addWidget(self.overall)
         layout.addWidget(self.table, 1)
         layout.addWidget(self.note)
-        self.tables = [("Data sources", self.table)]
+        layout.addWidget(self.public_title)
+        layout.addWidget(self.public_table, 1)
+        layout.addWidget(self.public_note)
+        self.tables = [("Data sources", self.table), ("Public NSE files", self.public_table)]
 
     def refresh(self) -> None:
         self.run(system_service.data_sources, self._loaded)
+        self.run(ingest_service.source_overview, self._public_loaded)
+
+    def _public_loaded(self, data: dict) -> None:
+        self.public_model.set_rows(data["sources"])
+        self.public_title.setText(f"Public NSE files (market store: {data['data_dir']})")
 
     def _loaded(self, data: dict) -> None:
         health = data.get("overall_health", "unknown")

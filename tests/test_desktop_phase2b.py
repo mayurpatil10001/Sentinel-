@@ -141,6 +141,10 @@ def test_sources_and_audit(window, qtbot, seeded):
     s = _go(w, qtbot, "sources", lambda v: v.model.rowCount() > 0)
     assert any(r["source"] == "Fyers API v3" for r in s.model.rows)
     assert {r["health"] for r in s.model.rows} <= {"ok", "degraded", "not integrated"}
+    from app.ingest.sources import SOURCES
+    qtbot.waitUntil(lambda: s.public_model.rowCount() == len(SOURCES))
+    assert {r["gate"] for r in s.public_model.rows} == {"no data yet"}   # empty temp store, honest
+    assert ("Public NSE files", s.public_table) in s.tables                # exportable to CSV
 
     a = _go(w, qtbot, "audit", lambda v: v.model.rowCount() == 2)
     assert {r["ids"] for r in a.model.rows} == {"raw", "hashed"}

@@ -1,10 +1,10 @@
 # NIRIKSHAK: AIML-Powered Financial Market Surveillance and Manipulation Detection System
 ## Project Status
 
-> **Generated:** 2026-11-28 14:19 IST (Architecture Phase A complete)  
+> **Generated:** 2026-11-28 16:11 IST (Architecture Phase B complete)  
 > **Method:** Numbers copied from a real `pytest` run. No value typed by hand.  
 > **Suite command:** `.venv\Scripts\python -m pytest tests/ -q --tb=short` (Python 3.11.9 venv: requirements.txt + requirements-desktop.txt, no broker SDK)  
-> **Result (last run):** `757 passed, 1 skipped, 4 deselected, 5 warnings in 292.63s (0:04:52)`
+> **Result (last run):** `775 passed, 1 skipped, 4 deselected, 5 warnings in 316.64s (0:05:16)`
 
 ---
 
@@ -19,7 +19,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | E1 | Old Fyers app secret in git history (commits 720b9ad, 6f68912, 93f727e) | ⚠️ **Partial** — Secret rotated by user. R3-A: scanner files (`tests/test_security_secrets.py`, `.github/hooks/pre-commit`) no longer contain literal credential values; structural patterns used instead; `scripts/install_hooks.sh` created; CI hook test added. History purge pending user action (see `docs/SECURITY_HISTORY_REWRITE.md` — Step 0 must be run AFTER this commit). GitHub may still cache old objects via PR refs; contact GitHub Support after force-push. | — |
 | E2 | Token stored as plain JSON at repo root `.fyers_token.json`; path wrong in docs | ✅ Fixed — default path `~/.sentinel/fyers_token.json` (outside repo), env override `SENTINEL_TOKEN_PATH`; gitignored under `**/.fyers_token.json` | `543c54e` |
 | E3 | `pip install -r requirements.txt` fails: `requests==2.32.3` vs broker SDK conflict | ✅ Fixed — requests pin loosened; broker SDKs moved to `requirements-brokers.txt` | `cdde3f0` |
-| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **757 passed, 1 skipped** (skip = optional broker SDK not installed) | `cdde3f0` |
+| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **775 passed, 1 skipped** (skip = optional broker SDK not installed) | `cdde3f0` |
 | E5 | `test_concurrent_same_window_detection_produces_one_alert` fails 5/6 runs | ✅ Fixed — passes 50/50 consecutive runs | `cdde3f0` |
 | E6 | UNIQUE constraint on `(instrument_id, pattern_type, event_date)` bypassed when `event_date=NULL` | ✅ Fixed — `event_date NOT NULL`, `create_or_update_alert()` enforced everywhere. Phase 0: same-day re-fire no longer crashes (`670a5fa`); old DBs backfilled with IST dates, collisions merged and audited, unique index ensured (`b84255e`) | `cdde3f0`, `670a5fa`, `b84255e` |
 | E7 | `pytest` modifies tracked files (`guard_audit.log`, `phase8_calibration.json`) | ✅ Fixed — audit log → `runtime/`; calibration JSON gitignored; cleanliness test added | `543c54e` |
@@ -104,10 +104,27 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 
 ---
 
-## Test Suite Breakdown (758 collected)
+## Architecture Phase B — Status
 
-> Source: `.venv\Scripts\python -m pytest tests/ -q --tb=short` — 2026-11-28 14:19 IST  
-> **757 passed, 1 skipped, 4 deselected, 5 warnings in 292.63s**  
+| Item | Status |
+|---|---|
+| Sources (URLs in `config/nse_sources.yaml`, each verified by a real request 2026-11-28): CM bhavcopy, F&O UDiFF bhavcopy, delivery % (`sec_bhavdata_full`), bulk deals, block deals, price-band changes, ASM list, GSM list, corporate announcements | ✅ |
+| Written through `MarketStore` to Parquet partitioned by date | ✅ |
+| Polite fetching: raw-file cache (never re-downloaded), ≥ 1.5 s between requests per host, retries via `resilience.py`, refusal → marked unavailable, never bypassed | ✅ |
+| `python -m app.ingest.backfill --from … --to today` — resumable, idempotent (byte-identical Parquet on re-run, tested) | ✅ |
+| L0 gate `app/ingest/quality.py` (calendar, non-empty, row count vs 20-day median, unique keys, prices > 0); results per date and source; failed day not stored, excluded from learning | ✅ |
+| Desktop Sources view: per-source freshness, gate status, row counts | ✅ |
+| Real one-day run (2026-11-27) through the CLI: all 9 sources stored and passed (after keying ASM by ISIN) | ✅ measured once |
+| Bulk/block deal history; ASM/GSM history | ❌ not available from NSE (historical API returned 503; lists are current-only) — builds up from daily runs |
+| F&O before 2024-07-08 (legacy F&O format) | ❌ not ingested |
+| NSE holiday list | ⏸ empty in config; weekends only until filled from NSE's circular |
+
+---
+
+## Test Suite Breakdown (776 collected)
+
+> Source: `.venv\Scripts\python -m pytest tests/ -q --tb=short` — 2026-11-28 16:11 IST  
+> **775 passed, 1 skipped, 4 deselected, 5 warnings in 316.64s**  
 > Per-file counts from `python -m pytest tests/ --collect-only -q`.
 
 | Test file | Tests |
@@ -131,6 +148,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `test_harm_estimation.py` | 29 |
 | `test_hook_ci.py` | 4 |
 | `test_ingest_phase1.py` | 30 |
+| `test_ingest_phase_b.py` | 18 |
 | `test_init_db_tables.py` | 1 |
 | `test_legacy_import.py` | 6 |
 | `test_ml_phase4.py` | 21 |

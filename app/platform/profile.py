@@ -63,6 +63,17 @@ def _resolve(spec: str):
     return getattr(importlib.import_module(module), cls)
 
 
+_shared: Optional[Platform] = None
+
+
+def get_platform() -> Platform:
+    """The process-wide platform for the configured profile (built on first use)."""
+    global _shared
+    if _shared is None:
+        _shared = build_platform()
+    return _shared
+
+
 def build_platform(name: Optional[str] = None, data_dir: Optional[str] = None) -> Platform:
     cfg = load_profile(name)
     root = Path(data_dir or os.environ.get("NIRIKSHAK_DATA_DIR") or cfg.get("data_dir", "var/nirikshak"))

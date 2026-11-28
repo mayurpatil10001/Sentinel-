@@ -59,6 +59,8 @@ def apply_to_environment(settings: Settings) -> None:
     app.* module is imported. An explicit DATABASE_URL env var still wins.
     """
     os.environ.setdefault("DATABASE_URL", f"sqlite:///{Path(settings.db_path)}")
+    # Market store, ingest state and AI stores live beside the DB, not in the install folder.
+    os.environ.setdefault("NIRIKSHAK_DATA_DIR", str(Path(settings.db_path).parent / "ai"))
     os.environ["SENTINEL_MODE"] = settings.mode
     if settings.fyers_app_id:
         os.environ["FYERS_APP_ID"] = settings.fyers_app_id

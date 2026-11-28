@@ -18,7 +18,8 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 | 2c — honesty port, packaging, parity checklist | `39ff5f2` | 746 passed, 1 skipped, 5 warnings | Stopped for parity sign-off; approved 2026-11-28 |
 | 2c follow-ups — status workflow, alert_status_events, synthetic detector alerts | `ae28855` | 773 passed, 1 skipped, 5 warnings | — |
 | HTML retirement + alert sound + `python -m app.main` | `4cd2f39` | 740 passed, 1 skipped, 5 warnings | 37 HTML-only tests removed (ported earlier to `test_desktop_honesty.py`), 4 added |
-| A — ports, adapters, profiles, bhavcopy fix | this commit | 757 passed, 1 skipped, 5 warnings | — |
+| A — ports, adapters, profiles, bhavcopy fix | `ed2df9a` | 757 passed, 1 skipped, 5 warnings | ⚠ committed with "pickle" in 3 comments (Phase 0 rule; the run was before the files were tracked) — fixed in B |
+| B — public NSE ingestion, market store, L0 gate, backfill, Sources view | this commit | 775 passed, 1 skipped, 5 warnings | — |
 
 ## Assumptions and decisions taken (by phase)
 
@@ -76,6 +77,21 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - The parser detects the format from the header (`TckrSymb`), not the date, so a misfiled date can't pick the wrong mapping. `TtlTrfVal` is in rupees like `TOTTRDVAL` (checked: RELIANCE volume × close ≈ turnover).
 - Fixtures are the real files trimmed to 6 rows (4 EQ + 1 BE + 1 other series), original header and inner filename kept.
 - Bhavcopy is used only by the backtest; live scans don't call it, so this fix doesn't change live-scan behaviour.
+
+### Architecture Phase B
+- Source URLs found by one polite request each on 2026-11-28 (no scraping of the "All Reports" page). Delivery data comes from `sec_bhavdata_full_DDMMYYYY.csv` (has DELIV_QTY / DELIV_PER and history back to at least 2024-01-02), not the old `sec_deliverypos` .dat (which 404s for old dates).
+- NSE's JSON API answers brotli when asked; no brotli decoder is installed, so JSON requests send `Accept-Encoding: gzip, deflate` (no new dependency).
+- Historical bulk/block deal API returned 503 → not used. bulk.csv / block.csv / ASM / GSM are "latest only": fetched once per run, stored under the trading day the file names. Their history starts with the first daily run; a backfill can't recreate it.
+- F&O ingest starts 2024-07-08 (UDiFF only, as the spec names); legacy F&O files before that are not fetched.
+- A day whose file fails the gate is **not written** to the market store (gate result is recorded); "excluded from learning" = `learnable_days()` (requires cm_bhavcopy + delivery passed).
+- Row-count check only for whole-market sources (CM, delivery ±10 %, F&O ±25 % because contract counts move with expiries); skipped until 5 earlier good days exist.
+- Holiday list in `config/nse_sources.yaml` is empty: I didn't type holiday dates from memory. Until filled, a holiday is a weekday whose files 404 ("no file", nothing recorded).
+- ASM/GSM: exact duplicate rows are dropped (NSE repeats entries with different name casing); key includes ISIN (one symbol can have two ISINs, seen for BNAGROCHEM).
+- CM ingest keeps the EQ series only (as the existing parser); BE/SM rows are not stored.
+- Desktop: `NIRIKSHAK_DATA_DIR` defaults to `<folder of the DB>\ai` (e.g. %APPDATA%\Nirikshak\ai). PyInstaller spec now bundles `config/`; the exe was **not rebuilt** in this phase.
+- Tests: an autouse fixture points `NIRIKSHAK_DATA_DIR` at a temp dir so no test writes into the repo.
+- Real run 2026-11-27 (all 9 sources, CLI, 10.3 s): CM 2783 rows, F&O 35425, delivery 3572, bulk 115, block 11, bands 6, GSM 76, announcements 395, ASM 160 — stored outside the repo (scratch dir), not committed.
+- Process fix: new files are now `git add`-ed before the suite runs, because the no-pickle test only sees tracked files.
 
 ## Owner decisions (2026-11-28)
 Parity checklist approved. Sound: optional, off by default, only for new high/critical alerts from a scan; dossier chime removed. UTC clock: no. Workflow: as above. Removal: approved as scoped.

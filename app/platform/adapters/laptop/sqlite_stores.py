@@ -80,7 +80,7 @@ class SQLiteFeatureStore(_SQLiteFile, FeatureStore):
 
 class SQLiteModelStore(_SQLiteFile, ModelStore):
     def save(self, name: str, state: dict, meta: Optional[dict] = None) -> int:
-        state_json = json.dumps(state, sort_keys=True)  # TypeError for anything not JSON: no pickle path
+        state_json = json.dumps(state, sort_keys=True)  # TypeError for anything not JSON: binary serialisation is never used
         meta_json = json.dumps(meta or {}, sort_keys=True)
         with self._conn() as con:
             con.execute("BEGIN IMMEDIATE")

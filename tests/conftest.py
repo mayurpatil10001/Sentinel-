@@ -83,6 +83,16 @@ def error_dialogs(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_ai_data(monkeypatch, tmp_path):
+    """Market store / ingest state / AI stores go to a per-test temp dir, never the repo's var/."""
+    import app.platform.profile as profile
+
+    monkeypatch.setenv("NIRIKSHAK_DATA_DIR", str(tmp_path / "nirikshak_data"))
+    monkeypatch.delenv("NIRIKSHAK_PROFILE", raising=False)
+    monkeypatch.setattr(profile, "_shared", None)
+
+
+@pytest.fixture(autouse=True)
 def _drain_qt_workers():
     """After each test, let background Qt workers finish so none outlives its test."""
     yield

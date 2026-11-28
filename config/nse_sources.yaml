@@ -13,6 +13,34 @@ bhavcopy_cm:
   legacy_url: "https://archives.nseindia.com/content/historical/EQUITIES/{yyyy}/{MON}/cm{dd}{MON}{yyyy}bhav.csv.zip"
   udiff_url: "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{yyyymmdd}_F_0000.csv.zip"
 
-# Not re-verified in Phase A (Phase B ingests delivery data).
+# Legacy delivery .dat used by data/ingest/nse_bhavcopy.fetch_bhavcopy (backtest). Not re-verified.
 delivery:
   url: "https://archives.nseindia.com/products/content/sec_deliverypos_{dd}{MON}{yyyy}.dat"
+
+# ── Phase B ingest sources (app/ingest/sources.py) ─────────────────────────────
+# Verified 2026-11-28, one request each: HTTP 200 for 2026-11-27; the dated ones
+# also for 2024-01-02. history: dated = any past date by URL; current = only the
+# latest published file (history builds up from the daily run).
+# Historical bulk/block deal API (www.nseindia.com/api/historical/...) returned
+# 503 on 2026-11-28 → not used; marked unavailable in the Sources view.
+ingest:
+  fo_bhavcopy:   {history: dated,   from: 2024-07-08, url: "https://nsearchives.nseindia.com/content/fo/BhavCopy_NSE_FO_0_0_0_{yyyymmdd}_F_0000.csv.zip"}
+  delivery:      {history: dated,   url: "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{dd}{mm}{yyyy}.csv"}
+  bulk_deals:    {history: current, url: "https://nsearchives.nseindia.com/content/equities/bulk.csv"}
+  block_deals:   {history: current, url: "https://nsearchives.nseindia.com/content/equities/block.csv"}
+  price_bands:   {history: dated,   url: "https://nsearchives.nseindia.com/content/equities/eq_band_changes_{dd}{mm}{yyyy}.csv"}
+  asm:           {history: current, url: "https://www.nseindia.com/api/reportASM"}
+  gsm:           {history: current, url: "https://www.nseindia.com/api/reportGSM"}
+  announcements: {history: dated,   url: "https://www.nseindia.com/api/corporate-announcements?index=equities&from_date={dd}-{mm}-{yyyy}&to_date={dd}-{mm}-{yyyy}"}
+
+# L0 gate: row count must be within this fraction of the source's 20-day median
+# (only for sources that list the whole market every day).
+row_count_tolerance:
+  cm_bhavcopy: 0.10
+  delivery: 0.10
+  fo_bhavcopy: 0.25     # contract count moves with the expiry cycle
+
+# NSE trading holidays (YYYY-MM-DD). Weekends are always closed. Add dates
+# from NSE's published holiday circular; days not listed are treated as
+# trading days (a 404 on such a day is recorded as "no file").
+holidays: []

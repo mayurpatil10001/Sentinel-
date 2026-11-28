@@ -5,7 +5,7 @@ The AI (app/nirikshak_ai/) never imports DuckDB, SQLite, Kafka, ... directly.
 Each deployment profile (config/profiles/*.yaml) provides adapters for these
 ports; moving from the laptop to a cluster means new adapters + a config
 change, not new AI code. All state crossing a port is plain data (dicts,
-lists, DataFrames, JSON-able values). Nothing is pickled.
+lists, DataFrames, JSON-able values); no binary object serialisation.
 """
 from __future__ import annotations
 
@@ -83,7 +83,7 @@ class FeatureStore(ABC):
 
 
 class ModelStore(ABC):
-    """Versioned model / knowledge-base state as JSON (never pickle)."""
+    """Versioned model / knowledge-base state, stored as JSON only."""
 
     @abstractmethod
     def save(self, name: str, state: dict, meta: Optional[dict] = None) -> int:
