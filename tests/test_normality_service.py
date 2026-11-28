@@ -108,8 +108,8 @@ def test_normality_explorer_view(qtbot, platform, monkeypatch):
 
     v = NormalityView(Ctx())
     qtbot.addWidget(v)
-    v.learn()                                          # learn button → run_normality
-    assert "Learned 44 new day(s)" in v.info.text()
+    assert not hasattr(v, "learn_btn")                 # learning only happens in the governed daily cycle
+    ns.run_normality(platform, DAYS[0], DAYS[-1])
     v.symbol.setText("G2S10")
     v.refresh()
     assert v.model.rowCount() == len(ns.FEATURES)

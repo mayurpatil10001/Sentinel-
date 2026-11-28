@@ -11,7 +11,7 @@ No QtWebEngine (PySide6-Essentials does not ship it).
 """
 from pathlib import Path
 
-from PyInstaller.utils.hooks import copy_metadata
+from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).resolve().parent
 
@@ -25,6 +25,7 @@ datas = [
     (str(ROOT / "desktop" / "resources" / "nirikshak.png"), "desktop/resources"),
     (str(ROOT / "config" / "nse_sources.yaml"), "config"),
     (str(ROOT / "config" / "calendar.yaml"), "config"),
+    (str(ROOT / "config" / "daily_loop.yaml"), "config"),
     (str(ROOT / "config" / "profiles" / "*.yaml"), "config/profiles"),
 ] + copy_metadata("APScheduler")
 
@@ -34,6 +35,9 @@ a = Analysis(
     datas=datas,
     hiddenimports=[
         "apscheduler.schedulers.background",
+        "duckdb", "pyarrow", "pyarrow.parquet",
+        # config/profiles/*.yaml name adapters as "module:Class", loaded with importlib — invisible to PyInstaller
+        *collect_submodules("app.platform"),
         "apscheduler.triggers.interval",
         "apscheduler.executors.pool",
         "apscheduler.jobstores.memory",
@@ -41,10 +45,8 @@ a = Analysis(
     ],
     excludes=[
         "tkinter", "matplotlib", "IPython", "pytest", "pytestqt", "sklearn",
-        # scipy (~68 MB) is only imported by app/harm_estimation, which the
-        # desktop app does not load; pandas merely references it optionally.
-        # Remove this exclusion if a desktop screen starts using harm estimation.
-        "scipy",
+        # scipy/statsmodels are now needed: the daily cycle's pre-announcement
+        # detector reuses app/harm_estimation/event_study.py (Phase D/F).
         "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
     ],
     noarchive=False,

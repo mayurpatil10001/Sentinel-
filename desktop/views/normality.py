@@ -30,15 +30,6 @@ def _explore(symbol: str) -> dict:
     return explorer_data(get_platform(), symbol)
 
 
-def _learn() -> dict:
-    from datetime import date
-
-    from app.platform.profile import get_platform
-    from app.services.normality_service import run_normality
-    p = get_platform()
-    return run_normality(p, date(2000, 1, 1), p.clock.today_ist())
-
-
 def bands(values, mu, scale, transform=lambda v: v, k: float = 2.0):
     """(line, lower, upper) in display units; None where the baseline isn't ready."""
     def t(v):
@@ -63,16 +54,13 @@ class NormalityView(BaseView):
         self.symbol.returnPressed.connect(self.refresh)
         show = QPushButton("Show")
         show.clicked.connect(self.refresh)
-        self.learn_btn = QPushButton("Learn new days")
-        self.learn_btn.setToolTip("Runs the L1 normality models on stored days that passed the quality gate.")
-        self.learn_btn.clicked.connect(self.learn)
         head = QHBoxLayout()
         for w in (title, self.symbol, show):
             head.addWidget(w)
         head.addStretch(1)
-        head.addWidget(self.learn_btn)
 
-        self.info = QLabel("Pick an instrument. Bands are the learned baseline ± 2 scales.")
+        self.info = QLabel("Pick an instrument. Bands are the learned baseline ± 2 scales. The models learn "
+                           "only in the daily cycle (Daily Briefing → Run daily cycle).")
         self.info.setWordWrap(True)
         self.plots = {}
         layout = QVBoxLayout(self)
@@ -96,16 +84,6 @@ class NormalityView(BaseView):
         sym = self.symbol.text().strip()
         if sym:
             self.run(lambda: _explore(sym), self._loaded)
-
-    def learn(self) -> None:
-        self.learn_btn.setEnabled(False)
-        self.run(_learn, self._learned)
-
-    def _learned(self, out: dict) -> None:
-        self.learn_btn.setEnabled(True)
-        self.info.setText(f"Learned {out['days_learned']} new day(s); models now up to "
-                          f"{out['last_day'] or 'no day yet'} ({out['seconds']} s).")
-        self.refresh()
 
     def _loaded(self, d: dict) -> None:
         import pyqtgraph as pg

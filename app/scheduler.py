@@ -303,6 +303,15 @@ _scheduler: Optional[BackgroundScheduler] = None
 _lifecycle_lock = threading.Lock()
 
 
+def _daily_cycle_job() -> None:
+    """Runs scheduled_daily_cycle (it decides itself whether it's time; once per day). Never raises."""
+    try:
+        from app.services.daily_service import scheduled_daily_cycle
+        scheduled_daily_cycle(now_ist=_now_ist().replace(tzinfo=None))
+    except Exception as e:
+        logger.error("[scheduler] Daily cycle failed: %s", e)
+
+
 def start_scheduler(interval_minutes: Optional[int] = None) -> BackgroundScheduler:
     """
     Start the background scheduler (thread-based; safe in uvicorn and in the
@@ -324,6 +333,16 @@ def start_scheduler(interval_minutes: Optional[int] = None) -> BackgroundSchedul
             max_instances=1,          # never run two scans concurrently
             coalesce=True,
             misfire_grace_time=60,    # if a scan fires late, skip it rather than pile up
+        )
+        # Daily self-adaptation loop (architecture Part 3): evenings, polls until NSE's EOD files exist.
+        _scheduler.add_job(
+            _daily_cycle_job,
+            IntervalTrigger(minutes=15, timezone=str(IST)),
+            id="nirikshak_daily_cycle",
+            name="Nirikshak daily cycle",
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=300,
         )
         _scheduler.start()
 

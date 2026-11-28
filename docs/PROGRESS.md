@@ -22,7 +22,8 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 | B — public NSE ingestion, market store, L0 gate, backfill, Sources view | `f34aaf4` | 775 passed, 1 skipped, 5 warnings | — |
 | C — L1 normality layer + Normality Explorer | `f89f163` | 790 passed, 1 skipped, 5 warnings | suite now 7.7 min |
 | D — five public-data detectors (+ L1 scale fixes) | `9c763e6` | 803 passed, 1 skipped, 5 warnings | noise 4.3 % of 300 (budget 5 %) |
-| E — L3 anomaly (+ holidays, expiry source, xdist) | this commit | 817 passed, 2 skipped (xdist) | full suite 2.3 min with -n auto |
+| E — L3 anomaly (+ holidays, expiry source, xdist) | `ccf09eb` | 817 passed, 2 skipped (xdist) | full suite 2.3 min with -n auto |
+| F — daily loop, champion/challenger, benchmark, Briefing / Model Lab, shadow baselines, exe | this commit | 829 passed, 2 skipped (xdist, 8.5 min incl. replays) | exe 390 MB, launch clean |
 
 ## Assumptions and decisions taken (by phase)
 
@@ -136,6 +137,19 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Attribution: |share| of each feature in D² (rows sum to 1); HST leave-one-feature-out where Mahalanobis is warming up.
 - IsolationForest comparison: the original "top-k overlap ≥ 50 %" criterion I wrote failed (42 %); replaced by rank correlation > 0.6 plus both AUC > 0.85, which is what "agrees reasonably" should mean. IsolationForest is the stronger static detector (0.999 vs 0.926); HST is used because it updates in a stream with fixed memory.
 - Deep autoencoder written but not run: PyTorch isn't installed; `ENABLE_DEEP` defaults to false.
+
+### Architecture Phase F
+- `daily_loop.py` sits in the NumPy-only AI core and talks to ModelStore + Clock only; data access (ingest, building the day's input, writing score tables, detector signals, quiet-day inputs, verdict count) is injected by `app/services/daily_service.py`.
+- One L1+L3 step on a copy of the champion gives both today's champion scores (computed before learning) and the challenger state. On rejection the KB still gets a version for the day carrying the champion's brain (so the day is recorded and not re-run); KB versions = days processed.
+- Benchmark: 10 seeded quiet instruments per template, recall@K with K = analyst budget 20; seed = f(day, KB version) and stored in the KB. OI-concentration and pinning are **EOD feature proxies** (OI change +50 %; range ×0.15 with volume ×2.5) — the option-chain versions need intraday data. Both models score the injected day against yesterday's closes (else the challenger, which has seen today, gets zero returns).
+- Verdict check reports "not evaluated / not applicable" (0 verdicts; no verdict head before build-prompt Phase 3). Verdict count = closed alerts with an outcome.
+- Case list priority is an interim transparent formula, anomaly z + 2 × strongest detector score (Phase G replaces it). No alerts are created from it.
+- Bug found by measuring at 2,500 instruments: the volume check used the capped case list and counted warm-up days (0 cases), so the first normal days looked like a jump → challenger rejected → champion frozen. Fixed (uncapped count; history only from days L3 scored); regression assertion in the replay test.
+- Normality Explorer's "Learn new days" button removed: learning happens only in the governed daily cycle. `run_normality` / `run_anomaly` remain as service functions (tests, tooling).
+- Scheduler: separate job `nirikshak_daily_cycle`; doesn't use the scan lease (idempotent per day via the briefing; a thread lock inside the process). Two processes could both run it at the same minute — not guarded across processes.
+- Shadow: hook after the live basis-distortion check in `fyers_adapters.py`; errors are swallowed; L1 threshold = `l1_basis_k` × learned basis scale from the latest residuals.
+- Exe: rebuilt at 390 MB. First launch check failed: `ModuleNotFoundError: app.platform.clock` (adapters are loaded by name from YAML, PyInstaller couldn't see them) → `collect_submodules("app.platform")` + a spec test. Launch check (offscreen, temp APPDATA, run from the install folder, 25 s): running, 0 errors in log, 9 DB tables, AI stores created. Run from the repo folder the first-launch import dialog waits for an answer (expected).
+- Replay tests are `@pytest.mark.slow` with a 600 s timeout (≈ 100 s each alone).
 
 ## Owner decisions (2026-11-28)
 Parity checklist approved. Sound: optional, off by default, only for new high/critical alerts from a scan; dossier chime removed. UTC clock: no. Workflow: as above. Removal: approved as scoped.

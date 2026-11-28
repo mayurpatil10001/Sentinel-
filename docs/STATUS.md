@@ -1,10 +1,10 @@
 # NIRIKSHAK: AIML-Powered Financial Market Surveillance and Manipulation Detection System
 ## Project Status
 
-> **Generated:** 2026-11-28 19:12 IST (Architecture Phase E complete)  
+> **Generated:** 2026-11-28 22:34 IST (Architecture Phase F complete)  
 > **Method:** Numbers copied from a real `pytest` run. No value typed by hand.  
-> **Suite command:** `.venvScriptspython -m pytest tests/ -q --tb=short -n auto` (xdist, 3 workers; Python 3.11.9 venv: requirements.txt + requirements-desktop.txt, no broker SDK, no PyTorch). Warning counts are summed per worker under xdist.  
-> **Result (last run):** `817 passed, 2 skipped, 17 warnings in 140.68s (0:02:20)`
+> **Suite command:** `.venv\Scripts\python -m pytest tests/ -q --tb=short -n auto` (xdist, 3 workers; Python 3.11.9 venv: requirements.txt + requirements-desktop.txt, no broker SDK, no PyTorch). Warning counts are summed per worker under xdist.  
+> **Result (last run):** `829 passed, 2 skipped, 18 warnings in 508.89s (0:08:28)`
 
 ---
 
@@ -19,7 +19,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | E1 | Old Fyers app secret in git history (commits 720b9ad, 6f68912, 93f727e) | ⚠️ **Partial** — Secret rotated by user. R3-A: scanner files (`tests/test_security_secrets.py`, `.github/hooks/pre-commit`) no longer contain literal credential values; structural patterns used instead; `scripts/install_hooks.sh` created; CI hook test added. History purge pending user action (see `docs/SECURITY_HISTORY_REWRITE.md` — Step 0 must be run AFTER this commit). GitHub may still cache old objects via PR refs; contact GitHub Support after force-push. | — |
 | E2 | Token stored as plain JSON at repo root `.fyers_token.json`; path wrong in docs | ✅ Fixed — default path `~/.sentinel/fyers_token.json` (outside repo), env override `SENTINEL_TOKEN_PATH`; gitignored under `**/.fyers_token.json` | `543c54e` |
 | E3 | `pip install -r requirements.txt` fails: `requests==2.32.3` vs broker SDK conflict | ✅ Fixed — requests pin loosened; broker SDKs moved to `requirements-brokers.txt` | `cdde3f0` |
-| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **817 passed, 2 skipped** (skip = optional broker SDK not installed) | `cdde3f0` |
+| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **829 passed, 2 skipped** (skip = optional broker SDK not installed) | `cdde3f0` |
 | E5 | `test_concurrent_same_window_detection_produces_one_alert` fails 5/6 runs | ✅ Fixed — passes 50/50 consecutive runs | `cdde3f0` |
 | E6 | UNIQUE constraint on `(instrument_id, pattern_type, event_date)` bypassed when `event_date=NULL` | ✅ Fixed — `event_date NOT NULL`, `create_or_update_alert()` enforced everywhere. Phase 0: same-day re-fire no longer crashes (`670a5fa`); old DBs backfilled with IST dates, collisions merged and audited, unique index ensured (`b84255e`) | `cdde3f0`, `670a5fa`, `b84255e` |
 | E7 | `pytest` modifies tracked files (`guard_audit.log`, `phase8_calibration.json`) | ✅ Fixed — audit log → `runtime/`; calibration JSON gitignored; cleanliness test added | `543c54e` |
@@ -169,10 +169,28 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 
 ---
 
-## Test Suite Breakdown (819 collected)
+## Architecture Phase F — Status
 
-> Source: `.venv\Scripts\python -m pytest tests/ -q --tb=short` — 2026-11-28 19:12 IST  
-> **817 passed, 2 skipped, 17 warnings in 140.68s**  
+| Item | Status |
+|---|---|
+| `app/nirikshak_ai/daily_loop.py`: Part 3 — ingest/L0 gate → score with champion (before learning) → challenger → evaluate → promote/keep → report | ✅ |
+| Evaluate: a) synthetic injection benchmark recall@K (`benchmark.py`, 5 templates as EOD-feature proxies, seeded), b) verdict metrics (not applicable: < 30 verdicts, no verdict head yet), c) case volume ≤ 3× 20-day median, d) quiet-day false-alert rate (10 days), + challenger state must be finite | ✅ |
+| KB events `daily_cycle_started`, `challenger_promoted`, `challenger_rejected`, `data_gate_failed` (ModelStore `kb_events`) | ✅ |
+| Scheduler job (every 15 min, 18:30–23:00 IST Mon–Fri, once per day, waits for the CM file, runs at give-up) | ✅ (not run against a live evening) |
+| Desktop: **Daily Briefing** (first screen on open, "Run daily cycle"), **Model Lab** (champion vs challenger over time) | ✅ |
+| Learned baselines in live scans: shadow only, logged to `<data_dir>/shadow/basis_l1.jsonl`, summarised in Model Lab; default unchanged | ✅ (no live scan run in this phase) |
+| Acceptance (synthetic, 60 instruments): 60-day replay with injected Clock completes; timing log per step | ✅ |
+| Acceptance: corrupted challenger (∞ weights) rejected; scrambled-but-finite weights rejected by the checks; good challenger promoted | ✅ |
+| Acceptance: same 60 days replayed twice → identical KB versions (and Model Lab metrics) | ✅ |
+| Measured timing: 2,500 synthetic instruments, 25 cycles: 6–7 s per cycle (ingest excluded: no network) | ✅ well under the 15-min budget |
+| Desktop exe rebuilt: 390 MB (was 199.6 MB; SciPy/statsmodels back in for the pre-announcement detector); launch check clean | ✅ |
+
+---
+
+## Test Suite Breakdown (831 collected)
+
+> Source: `.venv\Scripts\python -m pytest tests/ -q --tb=short` — 2026-11-28 22:34 IST  
+> **829 passed, 2 skipped, 18 warnings in 508.89s**  
 > Per-file counts from `python -m pytest tests/ --collect-only -q`.
 
 | Test file | Tests |
@@ -186,6 +204,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `test_alerts_phase5.py` | 29 |
 | `test_anomaly_phase_e.py` | 10 |
 | `test_api_auth.py` | 40 |
+| `test_daily_loop_phase_f.py` | 12 |
 | `test_desktop_honesty.py` | 39 |
 | `test_desktop_phase2a.py` | 19 |
 | `test_desktop_phase2b.py` | 11 |

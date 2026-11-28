@@ -49,6 +49,16 @@ class AnomalyEngine:
     def step(self, day: date, symbols: list, peer_z: np.ndarray, groups: np.ndarray) -> AnomalyResult:
         if self.last_day is not None and day <= self.last_day:
             raise ValueError(f"Days must be fed in order: got {day} after {self.last_day}.")
+        h, hz, mz, score, attr, X, groups, ready = self._score(peer_z, groups)
+        self._learn(X, groups, h, score, ready)
+        self.last_day = day
+        return AnomalyResult(day, list(symbols), h, hz, mz, score, attr)
+
+    def score_only(self, peer_z: np.ndarray, groups: np.ndarray) -> np.ndarray:
+        """anomaly_score with the current state, learning nothing (evaluation of stored days)."""
+        return self._score(peer_z, groups)[3]
+
+    def _score(self, peer_z, groups):
         raw = np.asarray(peer_z, dtype=float)
         ready = ~np.isnan(raw).all(axis=1)          # L1 still warming up → nothing to score or learn
         X = np.nan_to_num(raw, nan=0.0)
@@ -70,8 +80,10 @@ class AnomalyEngine:
             attr[need] = np.maximum(self.hst.attribution(X[need]), 0.0)
         tot = attr.sum(axis=1, keepdims=True)
         attr = np.where(tot > 0, attr / np.where(tot > 0, tot, 1.0), 0.0)
+        return h, hz, mz, score, attr, X, groups, ready
 
-        # learn (quarantine: clear anomalies don't shape "normal")
+    def _learn(self, X, groups, h, score, ready) -> None:
+        # quarantine: clear anomalies don't shape "normal"
         w = np.where((np.nan_to_num(score, nan=0.0) > self.quarantine_z) | ~ready, 0.0, 1.0)
         self.hst.update(X[w > 0])
         if (w > 0).any():
@@ -85,8 +97,6 @@ class AnomalyEngine:
             self.hst_mean += d * nb / n
             self.hst_m2 += m2b + d * d * self.hst_n * nb / n
             self.hst_n = n
-        self.last_day = day
-        return AnomalyResult(day, list(symbols), h, hz, mz, score, attr)
 
     def state_dict(self) -> dict:
         return {"version": STATE_VERSION, "features": list(FEATURES), "quarantine_z": self.quarantine_z,

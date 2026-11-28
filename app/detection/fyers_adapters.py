@@ -424,6 +424,9 @@ def run_derivative_detectors(
                                 )
                                 if bd_signal:
                                     all_detections.append(_basis_distortion_to_dict(bd_signal, today))
+                                # Shadow mode: learned (L1) threshold logged beside the fixed one, never acted on.
+                                from app.services.shadow_service import record_basis_shadow
+                                record_basis_shadow(sym, spot_price, fut_ltp, nearest_exp, now_utc, bd_signal)
                             else:
                                 logger.info("[phase3] Futures LTP=0 for %s — basis check skipped", sym)
                         else:

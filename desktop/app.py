@@ -107,6 +107,7 @@ def main(argv=None) -> int:
         qt_app.setStyleSheet(qss.read_text(encoding="utf-8"))
 
     window = MainWindow(settings)
+    window.go_to("briefing")   # the Daily Briefing is the first screen
     window.show()
     maybe_autostart(settings)
     code = qt_app.exec()
