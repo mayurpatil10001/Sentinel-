@@ -24,6 +24,8 @@ class Settings:
     fyers_redirect_uri: str = ""
     # Off by default: opening the app must never start real scans on its own.
     auto_start_scheduler: bool = False
+    # Off by default: a sound when a scan creates a new high/critical alert.
+    alert_sound: bool = False
     # Set once the first-launch "import ./sentinel_dev.db?" question was asked.
     legacy_import_offered: bool = False
 

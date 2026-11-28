@@ -2,8 +2,8 @@
 tests/test_desktop_honesty.py
 =============================
 Honesty rules for the native desktop app — the same rules
-test_phase6_frontend_honesty.py and test_phase7_frontend_e13_e14.py apply to
-the HTML dashboard, applied to every user-visible string in desktop/:
+test_phase6_frontend_honesty.py and test_phase7_frontend_e13_e14.py applied to
+the retired HTML dashboard, applied to every user-visible string in desktop/:
 all string literals in desktop/**/*.py except docstrings (f-string text included), plus the
 .qss stylesheet. Static checks: no Qt needed, so they run everywhere.
 

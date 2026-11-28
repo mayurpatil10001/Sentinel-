@@ -5,7 +5,7 @@ from typing import Any, Callable, Optional
 from PySide6.QtCore import QThreadPool, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLineEdit, QListWidget, QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout,
+    QApplication, QHBoxLayout, QLineEdit, QListWidget, QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout,
     QWidget,
 )
 
@@ -184,12 +184,20 @@ class MainWindow(QMainWindow):
 
     def _status_loaded(self, st: dict) -> None:
         self.status.update_status(st)
+        newest = st.get("newest_serious_alert")
+        # The first poll only sets the baseline: alerts that existed before the app opened stay quiet.
+        if getattr(self, "_seen_serious", "unset") not in ("unset", newest) and newest and self.settings.alert_sound:
+            self.play_alert_sound()
+        self._seen_serious = newest
         alerts_row = [k for k, _, _ in VIEWS].index("alerts")
         n = st.get("open_alerts")
         self.nav.item(alerts_row).setText("Alerts" if n is None else f"Alerts ({n})")
         home = self.views.get("home")
         if hasattr(home, "set_fyers"):
             home.set_fyers(st.get("fyers") or {})
+
+    def play_alert_sound(self) -> None:
+        QApplication.beep()  # system alert sound; no QtMultimedia in PySide6-Essentials
 
     # ── navigation ───────────────────────────────────────────────────────────
     def _switch_view(self, index: int) -> None:

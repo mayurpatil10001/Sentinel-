@@ -2,7 +2,7 @@
 
 Every feature of `dashboard/static/index.html` and `console/index.html` (a second front end over the same API; its extra views are listed in their own section) mapped to its PySide6 equivalent. Items marked **dropped** were fabricated or misleading in the HTML and are deliberately not ported. Items marked **decision** need your call.
 
-The HTML dashboard has **not** been deleted. It goes only after you confirm this list.
+**Approved by the owner on 2026-11-28; the HTML dashboard and console were removed afterwards** (they remain in git history). Decisions: optional alert sound (off by default, new high/critical scan alerts only; dossier chime dropped); no UTC clock; console status workflow enforced in the service layer, plus reopen and a closing outcome; removal scope as listed in decision 4.
 
 Legend: ✅ ported · ➕ ported with a change · ❌ dropped (dishonest) · ❓ decision for you
 

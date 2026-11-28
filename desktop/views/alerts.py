@@ -261,8 +261,11 @@ class AlertsView(BaseView):
 
     # ── data ─────────────────────────────────────────────────────────────────
     def refresh(self) -> None:
+        # Workers can finish out of order; only the newest refresh may update the screen,
+        # or a list read before a status change would put the old status back.
+        self._refresh_seq = seq = getattr(self, "_refresh_seq", 0) + 1
         self.load(alerts_service.list_alerts, page_size=500, include_demo=self.demo,
-                  on_result=self._loaded)
+                  on_result=lambda r: seq == self._refresh_seq and self._loaded(r))
 
     def _loaded(self, result: dict) -> None:
         selected = self.detail.alert["id"] if self.detail.alert else None

@@ -16,8 +16,8 @@ Routers:
     /api/live           (Fyers live market data — quotes, depth, option chain)
     /api/live/scan*     (detection endpoints, scan_runs, heatmap)
 
-Static:
-    /dashboard/*  → dashboard/static/
+No web UI: the user interface is the desktop app (python -m desktop).
+Headless server: python -m app.main  (binds 127.0.0.1:8000; PORT overrides the port).
 
 Scheduler:
     Background APScheduler fires every SCAN_INTERVAL_MINUTES (default 5).
@@ -41,7 +41,6 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from app.db.session import init_db
 from app.services.errors import ServiceError
@@ -104,7 +103,7 @@ app = FastAPI(
     description=(
         "Order-level surveillance for Indian markets (equities, penny stocks, "
         "indices, futures, options) with evidence-first alerting for SEBI/exchange "
-        "verification. Operational dashboard at /dashboard/."
+        "verification. User interface: the NIRIKSHAK desktop app."
     ),
     version="0.3.0",
     lifespan=lifespan,
@@ -144,21 +143,8 @@ app.include_router(live_detect_router)   # Real-time detection scan + scan_runs
 app.include_router(reports_router)       # Phase 5: EOD watch reports
 
 
-# ── Dashboard static files ─────────────────────────────────────────────────────
-_DASHBOARD_STATIC = pathlib.Path(__file__).parent.parent / "dashboard" / "static"
-if _DASHBOARD_STATIC.exists():
-    app.mount(
-        "/dashboard",
-        StaticFiles(directory=str(_DASHBOARD_STATIC), html=True),
-        name="dashboard",
-    )
+if __name__ == "__main__":
+    import uvicorn
 
-# ── Operational Console ────────────────────────────────────────────────────────
-# Serves the consolidated regulatory surveillance console at /console/.
-_CONSOLE_DIR = pathlib.Path(__file__).parent.parent / "console"
-if _CONSOLE_DIR.exists():
-    app.mount(
-        "/console",
-        StaticFiles(directory=str(_CONSOLE_DIR), html=True),
-        name="console",
-    )
+    # Local only: the API has no TLS, so it is never bound to a public interface here.
+    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", "8000")))

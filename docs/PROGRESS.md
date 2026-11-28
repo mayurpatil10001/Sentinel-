@@ -16,7 +16,8 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 | 2a follow-ups | `550a30c` | 686 passed, 1 skipped | SAR draft without side effects, two-pointer spoofing sweep |
 | 2b — six remaining screens + CSV export | `5c7bb69` | 698 passed, 1 skipped | — |
 | 2c — honesty port, packaging, parity checklist | `39ff5f2` | 746 passed, 1 skipped, 5 warnings | Stopped for parity sign-off; approved 2026-11-28 |
-| 2c follow-ups — status workflow, alert_status_events, synthetic detector alerts | this commit | 773 passed, 1 skipped, 5 warnings | — |
+| 2c follow-ups — status workflow, alert_status_events, synthetic detector alerts | `ae28855` | 773 passed, 1 skipped, 5 warnings | — |
+| HTML retirement + alert sound + `python -m app.main` | this commit | 740 passed, 1 skipped, 5 warnings | 37 HTML-only tests removed (ported earlier to `test_desktop_honesty.py`), 4 added |
 
 ## Assumptions and decisions taken (by phase)
 
@@ -54,6 +55,15 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Alerts from the on-demand detector run (`run_spoofing`) are `source="synthetic_demo"`: order-level data on this profile is always synthetic.
 - System screen Refresh button already existed since 2b (`desktop/views/system.py`).
 - Fixed on the way: an auto-refresh of the Alerts screen wiped the loaded evidence log / status history of the selected alert.
+
+### HTML retirement
+- Alert sound uses `QApplication.beep()` (the Windows alert sound): QtMultimedia isn't in PySide6-Essentials, and the build must stay without extra Qt modules. "New" = the newest high/critical alert whose source is a scan (`live_fyers` / `eod_history`) changed since the previous 10 s status poll; the first poll after launch only sets the baseline. Dedup updates to an existing alert don't count.
+- `python -m app.main` binds 127.0.0.1 only; `PORT` overrides 8000. `uvicorn app.main:app` still works.
+- `test_no_default_green_badge` now checks desktop sources (the HTML is gone); `test_mode_never_hardcoded_in_html` removed.
+- `fyers_autoauth.py`, `inspect_dashboard.py`, `inspect_wl.py`, `upgrade_dashboard_ui.py` still mention the HTML dashboard but are untracked local files; not touched.
+- Test DB fixture `memory_db` now uses a WAL SQLite file instead of a shared in-memory connection: with one connection shared by all worker threads, one session's close rolled back another's write (made two desktop tests flaky; can't happen in the app, which opens one connection per session).
+- Alerts screen: results of an older list refresh are ignored if a newer one was started (a slow refresh could otherwise show a stale status after a change).
+- `tools/regen_status.py` rewrites the STATUS.md numbers from a saved pytest run, so no count is typed by hand.
 
 ## Owner decisions (2026-11-28)
 Parity checklist approved. Sound: optional, off by default, only for new high/critical alerts from a scan; dossier chime removed. UTC clock: no. Workflow: as above. Removal: approved as scoped.

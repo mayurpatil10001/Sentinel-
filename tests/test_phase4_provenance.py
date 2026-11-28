@@ -239,10 +239,3 @@ class TestSystemMode:
         d = r.json()
         assert "description" in d
         assert "note" in d
-
-    def test_mode_never_hardcoded_in_html(self, client):
-        import pathlib
-        html = pathlib.Path("dashboard/static/index.html")
-        if html.exists():
-            assert '"LIVE MODE"' not in html.read_text(encoding="utf-8", errors="ignore") or \
-                   "fetch" in html.read_text(encoding="utf-8", errors="ignore")

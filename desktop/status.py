@@ -27,12 +27,14 @@ def collect_status() -> dict:
             alerts_service.list_alerts(db, status=s, page_size=1, include_demo=(mode == "demo"))["total"]
             for s in ("open", "investigating")
         )
+        newest_serious = alerts_service.newest_serious_scan_alert(db)
     finally:
         db.close()
 
     return {
         "mode": mode,
         "open_alerts": open_alerts,
+        "newest_serious_alert": newest_serious,
         "db_path": engine.url.database or str(engine.url),
         "scheduler": scheduler_status(),
         "last_scan": last_scan,

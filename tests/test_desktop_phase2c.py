@@ -158,3 +158,76 @@ def test_auto_refresh_only_for_opted_in_screens(window, monkeypatch):
     w.stack.setCurrentWidget(w.views["backtest"])
     w._auto_refresh()
     assert calls == ["home"]
+
+
+# ── alert sound (optional, off by default) ────────────────────────────────────
+
+@pytestmark_qt
+@pytest.mark.parametrize("enabled", [False, True])
+def test_alert_sound_only_for_a_new_serious_scan_alert(window, monkeypatch, enabled):
+    w, _ = window
+    w.settings.alert_sound = enabled
+    beeps = []
+    monkeypatch.setattr(w, "play_alert_sound", lambda: beeps.append(1))
+    base = {"mode": "live", "open_alerts": 1, "scheduler": {}, "last_scan": None, "fyers": {}}
+    w._seen_serious = "unset"
+    w._status_loaded({**base, "newest_serious_alert": "old"})   # first poll: baseline, silent
+    w._status_loaded({**base, "newest_serious_alert": "old"})   # unchanged: silent
+    w._status_loaded({**base, "newest_serious_alert": "new"})   # a scan made a new one
+    assert beeps == ([1] if enabled else [])
+
+
+def test_alert_sound_default_off_and_service_picks_scan_alerts_only(memory_db):
+    from app.db.models import Alert, Instrument, InstrumentType
+    from app.services.alerts_service import newest_serious_scan_alert
+    from desktop.settings import Settings
+
+    assert Settings().alert_sound is False
+    db = memory_db()
+    inst = Instrument(id=str(uuid.uuid4()), symbol="X", exchange="NSE", instrument_type=InstrumentType.EQUITY)
+    db.add(inst)
+    db.flush()
+    t = datetime(2026, 11, 20, 5)
+
+    def add(sev, source, minutes):
+        a = Alert(instrument_id=inst.id, pattern_type=f"p{minutes}", severity=sev, score=0.8, accounts_involved=[],
+                  window_start=t, window_end=t, event_date=t.date(), explanation="x", status="open",
+                  escalated_to_sebi=False, source=source, detected_at=t + timedelta(minutes=minutes))
+        db.add(a)
+        db.commit()
+        return a.id
+
+    assert newest_serious_scan_alert(db) is None
+    high = add("high", "live_fyers", 1)
+    add("medium", "live_fyers", 2)          # not serious
+    add("critical", "synthetic_demo", 3)    # not from a scan
+    assert newest_serious_scan_alert(db) == high
+    crit = add("critical", "eod_history", 4)
+    assert newest_serious_scan_alert(db) == crit
+
+
+# ── HTML dashboard retired ────────────────────────────────────────────────────
+
+def test_html_frontends_removed_and_not_served():
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    for gone in ("dashboard/static", "console", "start_dashboard.bat"):
+        assert not (ROOT / gone).exists(), gone
+    assert (ROOT / "dashboard" / "data").is_dir()  # still read by the System screen
+    paths = {getattr(r, "path", "") for r in app.routes}
+    assert not any(p.startswith(("/dashboard", "/console")) for p in paths)
+    assert TestClient(app).get("/dashboard/").status_code == 404
+
+
+def test_headless_entry_point_binds_localhost(monkeypatch):
+    import runpy
+
+    import uvicorn
+
+    seen = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(kw))
+    monkeypatch.setenv("PORT", "8123")
+    runpy.run_path(str(ROOT / "app" / "main.py"), run_name="__main__")
+    assert seen == {"host": "127.0.0.1", "port": 8123}

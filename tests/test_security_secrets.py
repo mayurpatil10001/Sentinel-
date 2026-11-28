@@ -84,7 +84,6 @@ ALLOWLIST: dict[str, list[str]] = {
         "tests/test_security_secrets.py",     # this file defines the pattern
         ".github/hooks/pre-commit",           # scanner
         "tests/test_phase5_reports.py",       # contains negative assertion (checks ABSENCE)
-        "tests/test_phase6_frontend_honesty.py",  # negative assertion (checks ABSENCE)
     ],
 }
 
@@ -159,27 +158,13 @@ def test_no_hardcoded_credentials():
 
 def test_no_default_green_badge():
     """
-    The dashboard HTML must not contain a hardcoded 'CONNECTED' status.
-    The Fyers badge must be populated dynamically from /api/live/status.
+    The UI must not contain a hardcoded 'CONNECTED' Fyers status (the old
+    HTML dashboard did). The desktop status bar fills it from the live
+    connection check.
     """
-    dashboard = REPO_ROOT / "dashboard" / "static" / "index.html"
-    if not dashboard.exists():
-        return  # dashboard not built yet
-
-    content = dashboard.read_text(encoding="utf-8", errors="replace")
-
-    # The literal string "CONNECTED (FAA" is the hardcoded badge text we removed.
-    # After Phase 0, it must not appear anywhere in the HTML.
-    assert "CONNECTED (FAA" not in content, (
-        "dashboard/static/index.html contains a hardcoded 'CONNECTED (FAA...)' badge. "
-        "The Fyers connection status must be populated dynamically from /api/live/status."
-    )
-
-    # The badge element must exist so JS can populate it
-    assert 'id="fyersBadge"' in content, (
-        "dashboard/static/index.html is missing the fyersBadge element. "
-        "The JS function fyersPollStatus() needs it to display connection state."
-    )
+    for f in (REPO_ROOT / "desktop").rglob("*.py"):
+        assert "CONNECTED (FAA" not in f.read_text(encoding="utf-8", errors="replace"), f
+    assert not (REPO_ROOT / "dashboard" / "static").exists(), "the retired HTML dashboard is back"
 
 
 def test_hook_patterns_compile():

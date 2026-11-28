@@ -32,7 +32,7 @@ Detects manipulation before it reaches retail investors. Backed by real SEBI cas
 8. [Security, PII & Regulatory Compliance](#8-security-pii--regulatory-compliance)
 9. [Harm Quantification Engine](#9-harm-quantification-engine)
 10. [Backtest Against Real SEBI Cases](#10-backtest-against-real-sebi-cases)
-11. [Operational Console & Dashboard](#11-operational-console--dashboard)
+11. [Desktop App (the user interface)](#11-desktop-app-the-user-interface)
 12. [Demo System](#12-demo-system)
 13. [Data Ingestion Layer](#13-data-ingestion-layer)
 14. [API Reference](#14-api-reference)
@@ -326,8 +326,8 @@ A group of connected clients, trading through various BSE members, generated tra
          └────────────────────┘           └───────────────────────┘
                    │                                    │
          ╔═════════▼════════════════════════════════════▼══════════╗
-         ║         OPERATIONAL CONSOLE & DASHBOARD                 ║
-         ║   console/index.html   |   dashboard/ (analytics)      ║
+         ║               DESKTOP APP (PySide6)                     ║
+         ║        desktop/   — python -m desktop                   ║
          ╚══════════════════════════════════════════════════════════╝
 ```
 
@@ -812,30 +812,25 @@ The 0% false positive rate on clean large-cap data means the detector does not f
 
 ---
 
-## 11. Operational Console & Dashboard
+## 11. Desktop App (the user interface)
 
-### Real-Time Console (`console/index.html`)
+The user interface is a native Windows app built with PySide6 (`desktop/`). The old HTML
+dashboard (`dashboard/static/`) and console (`console/`) were retired after a feature-by-feature
+parity check ([`docs/PARITY_CHECKLIST.md`](docs/PARITY_CHECKLIST.md)).
 
-A full-screen operational surveillance console serving live data from the FastAPI backend:
+- **Home**: open alerts, last scan (time, mode, duration), Fyers connection, scheduler state
+- **Alerts**: filterable table; detail with explanation, scores, status history and evidence log
+  (opening it is written to the evidence-access audit log); status changes follow
+  open → investigating → escalated → closed (plus open → closed and closed → open), each with a
+  reason of at least 20 characters; closing records an outcome
+  (confirmed manipulation / false positive / inconclusive); draft SAR view and .txt/.pdf export
+- **Watchlist** with live quotes and "Scan now"; **Instruments**, **Detectors**, **Backtest**,
+  **Sources**, **Audit**, **System**
+- Every table exports to CSV (File → Export, Ctrl+E); master search with "/"
+- Optional sound when a scan creates a new high or critical alert (Settings, off by default)
 
-- **Live alert queue**: Active alerts sorted by severity with timestamp and instrument
-- **Watchlist view**: Per-instrument monitoring status with detector arm/disarm controls
-- **Alert drill-down**: Full detail view with evidence log, explanation, PFUTP references
-- **SAR preview pane**: Live draft SAR rendering for escalated alerts
-- **Detection engine health**: Per-detector status, last run timestamp, data freshness
-- **Engineering metrics**: Ingestion latency, DB row counts, API error rates
-
-Served at `/console/` by the FastAPI application. Built as a single HTML file — deployable without any frontend build pipeline.
-
-### Analytics Dashboard (`dashboard/`)
-
-Secondary reporting interface:
-
-- Historical alert trend charts (7-day, 30-day, 90-day)
-- Detector co-occurrence heatmap (which detectors fire together)
-- Instrument risk score over time
-- Data source connectivity status
-- Export to CSV for offline analysis
+Run it with `python -m desktop` (requirements-desktop.txt), or build `Nirikshak.exe` with
+`build_desktop.bat`.
 
 ---
 
@@ -957,7 +952,7 @@ Sentinel/
 │   │   ├── access_log.py            # Evidence access audit logging
 │   │   ├── pii.py                   # Salted SHA-256 account ID hashing
 │   │   └── retention.py             # 7-year regulatory retention enforcement
-│   └── main.py                      # FastAPI entrypoint (console + dashboard mounts)
+│   └── main.py                      # FastAPI entrypoint (python -m app.main)
 │
 ├── backtest/                        # Real SEBI case backtesting
 │   ├── sebi_case_catalog.py         # Case definitions with verifiable SEBI order refs
@@ -973,13 +968,11 @@ Sentinel/
 │       ├── PUMP-DUMP-2017-2020_diagnostic_v2.log
 │       └── negative_controls.json
 │
-├── console/
-│   └── index.html                   # Real-time operational surveillance console
-│
 ├── dashboard/
-│   ├── data/                        # Dashboard data files
-│   ├── scripts/                     # Dashboard JS
-│   └── static/                      # CSS and static assets
+│   ├── data/                        # engineering_health.json (read by the System screen)
+│   └── scripts/                     # run_and_save_health.py
+│
+├── desktop/                         # PySide6 desktop app (python -m desktop)
 │
 ├── data/
 │   └── ingest/
@@ -1104,11 +1097,10 @@ open demo/sentinel_stakeholder_demo.html
 ### Running the API Server
 
 ```bash
-uvicorn app.main:app --reload
+python -m app.main          # headless API on 127.0.0.1:8000 (PORT to change)
 
 # OpenAPI docs: http://127.0.0.1:8000/docs
-# Console:      http://127.0.0.1:8000/console/
-# Dashboard:    http://127.0.0.1:8000/dashboard/
+# The user interface is the desktop app: python -m desktop
 ```
 
 ### Running the Backtest (Real NSE Data)
@@ -1132,7 +1124,7 @@ pytest tests/ -q --tb=short
 
 # Specific suites
 pytest tests/test_alert_rate_noise.py -v
-pytest tests/test_phase7_frontend_e13_e14.py -v
+pytest tests/test_desktop_honesty.py -v
 pytest tests/test_harm_estimation.py -v
 pytest tests/test_detection_phase2.py -v
 
@@ -1146,8 +1138,7 @@ pytest --cov=app --cov-report=html
 | Test File | What It Tests |
 |---|---|
 | `test_alert_rate_noise.py` | False-alert rate on 300 heavy-tailed noise series ($\le 5\%$ budget, verified at 4.3%), pump sensitivity |
-| `test_phase7_frontend_e13_e14.py` | UI honesty regression guards (PFUTP clause accuracy, title overclaim absence, Anomaly vs Rule score) |
-| `test_phase6_frontend_honesty.py` | Static dashboard honesty checks (no fabricated latencies, no fake 0.0% FP claims) |
+| `test_desktop_honesty.py` | UI honesty guards for every desktop string (ported from the retired HTML dashboard tests) |
 | `test_phase7_requirements.py` | Package dependency resolution, split broker SDK requirements, version constraint safety |
 | `test_phase8_backtest.py` | Backtest runner execution with synthetic OHLCV baseline (>0 symbol-days verified) |
 | `test_repo_cleanliness.py` | Git working tree cleanliness regression assertion after test suite execution |

@@ -27,6 +27,17 @@ logger = logging.getLogger(__name__)
 VALID_SOURCES = {"live_fyers", "eod_history", "synthetic_demo", "backtest"}
 
 
+SCAN_SOURCES = ("live_fyers", "eod_history")  # what scan_service writes
+
+
+def newest_serious_scan_alert(db: Session) -> Optional[str]:
+    """Id of the most recently created high/critical alert from a scan (None if none)."""
+    row = (db.query(Alert.id)
+           .filter(Alert.source.in_(SCAN_SOURCES), Alert.severity.in_(("high", "critical")))
+           .order_by(Alert.detected_at.desc(), Alert.id.desc()).first())
+    return row[0] if row else None
+
+
 def alert_to_out(a: Alert) -> AlertOut:
     source = getattr(a, "source", "live_fyers") or "live_fyers"
     event_date_str = None

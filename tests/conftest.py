@@ -50,17 +50,21 @@ def git_status_baseline() -> set[str]:
 # Imports are inside the fixtures, so this file needs neither Qt nor PySide6.
 from sqlalchemy import create_engine as _create_engine  # noqa: E402
 from sqlalchemy.orm import sessionmaker as _sessionmaker  # noqa: E402
-from sqlalchemy.pool import StaticPool as _StaticPool  # noqa: E402
 
 
 @pytest.fixture
-def memory_db(monkeypatch):
+def memory_db(monkeypatch, tmp_path):
+    """
+    Throwaway DB set up like production: a SQLite file in WAL mode, one
+    connection per session. (A shared in-memory StaticPool connection let one
+    worker's session close roll back another worker's write mid-transaction.)
+    """
     import app.db.session as session_mod
     import app.scheduler as sched
     from app.db.models import Base
 
-    engine = _create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False},
-                           poolclass=_StaticPool)
+    engine = _create_engine(f"sqlite:///{tmp_path / 'test.db'}", connect_args={"check_same_thread": False})
+    session_mod.enable_sqlite_pragmas(engine)
     Base.metadata.create_all(engine)
     factory = _sessionmaker(bind=engine)
     monkeypatch.setattr(session_mod, "SessionLocal", factory)
