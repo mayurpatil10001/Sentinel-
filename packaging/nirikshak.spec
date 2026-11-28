@@ -45,8 +45,9 @@ a = Analysis(
     ],
     excludes=[
         "tkinter", "matplotlib", "IPython", "pytest", "pytestqt", "sklearn",
-        # scipy/statsmodels are now needed: the daily cycle's pre-announcement
-        # detector reuses app/harm_estimation/event_study.py (Phase D/F).
+        # app/ uses neither: the event study's OLS and t-distribution are NumPy
+        # (app/harm_estimation/_stats.py); pandas only references scipy optionally.
+        "scipy", "statsmodels",
         "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
     ],
     noarchive=False,

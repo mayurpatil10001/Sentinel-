@@ -26,7 +26,7 @@ def test_pyinstaller_spec_is_valid_and_excludes_webengine():
     assert 'name="Nirikshak"' in spec and "console=False" in spec
     assert "nirikshak.ico" in spec
     # adapters are loaded by name from config/profiles → must be bundled explicitly (missed once in Phase F)
-    assert 'collect_submodules("app.platform")' in spec and "daily_loop.yaml" in spec and '"scipy",' not in spec
+    assert 'collect_submodules("app.platform")' in spec and "daily_loop.yaml" in spec and '"scipy", "statsmodels",' in spec
     for rel in ("backtest/REPORT.md", "desktop/resources/dark.qss", "desktop/resources/nirikshak.ico",
                 "desktop/resources/nirikshak.png", "desktop/__main__.py"):
         assert (ROOT / rel).exists(), rel

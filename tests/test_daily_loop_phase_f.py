@@ -23,6 +23,33 @@ from app.services import daily_service
 from tests.test_normality_phase_c import Market, trading_days
 
 DAYS = trading_days(date(2025, 3, 3), 60)
+
+
+def file_db(path):
+    """A throw-away alerts DB (holds daily_cycle_runs + scheduler_lock), patched in like conftest.memory_db."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    import app.db.session as session_mod
+    from app.db.models import Base
+    engine = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False})
+    session_mod.enable_sqlite_pragmas(engine)
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine)
+
+
+@pytest.fixture(autouse=True)
+def _own_db(memory_db):
+    return memory_db
+
+
+def clear_claims():
+    import app.db.session as session_mod
+    from app.db.models import DailyCycleRun
+    db = session_mod.SessionLocal()
+    db.query(DailyCycleRun).delete()
+    db.commit()
+    db.close()
 STEPS = {"ingest", "score", "adapt", "evaluate", "promote", "report"}
 
 
@@ -94,6 +121,8 @@ def test_replaying_the_same_60_days_twice_gives_identical_kb_versions(tmp_path):
     b, ib = make(tmp_path, "b")
     for d in DAYS:
         cycle(a, ia, d)
+    clear_claims()                       # b replays the same dates: a fresh "process history"
+    for d in DAYS:
         cycle(b, ib, d)
     assert kb_dump(a) == kb_dump(b)
     lab = lambda p: [json.dumps(p.model_store.load(LAB, v), sort_keys=True) for v in p.model_store.versions(LAB)]
@@ -107,10 +136,17 @@ def test_replaying_the_same_60_days_twice_gives_identical_kb_versions(tmp_path):
 @pytest.fixture(scope="module")
 def _warm_dir(tmp_path_factory):
     """35 daily cycles, run once per module; each test gets a copy of the data directory."""
+    import app.db.session as session_mod
+    import app.scheduler as sched
+
     root = tmp_path_factory.mktemp("warm")
     p, ingest = make(root)
-    for d in DAYS[:35]:
-        cycle(p, ingest, d)
+    factory = file_db(root / "alerts.db")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(session_mod, "SessionLocal", factory)
+        mp.setattr(sched, "SessionLocal", factory)
+        for d in DAYS[:35]:
+            cycle(p, ingest, d)
     p.job_runner.shutdown()
     return p.data_dir
 

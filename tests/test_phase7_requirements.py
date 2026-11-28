@@ -4,7 +4,7 @@ tests/test_phase7_requirements.py
 Phase 7 — Requirements verification and comprehensive scheduler/detection tests.
 
 Coverage:
-  1. Package imports (APScheduler, python-dotenv, statsmodels, scipy, pytz)
+  1. Package imports (APScheduler, python-dotenv, scipy (tests only), pytz)
   2. requirements.txt completeness — every critical package is pinned or bounded
   3. Scheduler time-window logic (injected clock — no real time.sleep)
   4. Scheduler writes correct ScanRun.status when token missing
@@ -63,13 +63,8 @@ class TestPackageImports:
         from dotenv import load_dotenv
         assert load_dotenv is not None
 
-    def test_statsmodels_importable(self):
-        """statsmodels must be installed (used in backtest calibration)."""
-        import statsmodels
-        assert statsmodels.__version__ is not None
-
     def test_scipy_importable(self):
-        """scipy must be installed (statistical utilities)."""
+        """scipy must be installed for the tests (reference for the NumPy statistics; not used by app/)."""
         import scipy
         assert scipy.__version__ is not None
 

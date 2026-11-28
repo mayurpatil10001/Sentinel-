@@ -23,7 +23,7 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 | C — L1 normality layer + Normality Explorer | `f89f163` | 790 passed, 1 skipped, 5 warnings | suite now 7.7 min |
 | D — five public-data detectors (+ L1 scale fixes) | `9c763e6` | 803 passed, 1 skipped, 5 warnings | noise 4.3 % of 300 (budget 5 %) |
 | E — L3 anomaly (+ holidays, expiry source, xdist) | `ccf09eb` | 817 passed, 2 skipped (xdist) | full suite 2.3 min with -n auto |
-| F — daily loop, champion/challenger, benchmark, Briefing / Model Lab, shadow baselines, exe | this commit | 829 passed, 2 skipped (xdist, 8.5 min incl. replays) | exe 390 MB, launch clean |
+| F — daily loop, champion/challenger, benchmark, Briefing / Model Lab, shadow baselines, exe | `5a0cbaf` | 829 passed, 2 skipped (xdist, 8.5 min incl. replays) | exe 390 MB, launch clean |
 
 ## Assumptions and decisions taken (by phase)
 
@@ -150,6 +150,10 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Shadow: hook after the live basis-distortion check in `fyers_adapters.py`; errors are swallowed; L1 threshold = `l1_basis_k` × learned basis scale from the latest residuals.
 - Exe: rebuilt at 390 MB. First launch check failed: `ModuleNotFoundError: app.platform.clock` (adapters are loaded by name from YAML, PyInstaller couldn't see them) → `collect_submodules("app.platform")` + a spec test. Launch check (offscreen, temp APPDATA, run from the install folder, 25 s): running, 0 errors in log, 9 DB tables, AI stores created. Run from the repo folder the first-launch import dialog waits for an answer (expected).
 - Replay tests are `@pytest.mark.slow` with a 600 s timeout (≈ 100 s each alone).
+
+### F follow-ups (owner, 2026-11-28)
+- `daily_cycle_runs` (main DB): unique `trade_date`, owner, status running/done/failed, started/heartbeat/finished. Order: claim the date (INSERT), then take the `scheduler_lock` lease (as a manual scan does; released afterwards unless this process's scheduler already held it). Refusal message: "Daily cycle for <date> already run by <owner>" (same text whether the other process is still running or finished, as asked). Heartbeat every 30 s from a thread; a running claim older than 5 min = crashed → reclaimable; failed claims (incl. "lease held elsewhere") are retryable. Tested with two real processes on one SQLite file.
+- Event study in NumPy (`app/harm_estimation/_stats.py`): OLS by least squares, Student-t tail via the regularised incomplete beta (continued fraction), quantile by bisection. Matches the statsmodels/SciPy results recorded before the switch (`tests/fixtures/event_study_reference.json`, 6 cases) to rel 1e-7, and SciPy's t.sf/t.ppf on a grid. statsmodels removed from requirements (nothing used it any more); SciPy kept as a **test-only** dependency (scikit-learn needs it; reference for the t-distribution). Both excluded from the build: exe 390 → **305 MB** (PySide6 85 MB, pyarrow 73 MB, NumPy libs 37 MB, DuckDB 30 MB). Launch check clean (25 s, 0 errors, 10 tables incl. daily_cycle_runs).
 
 ## Owner decisions (2026-11-28)
 Parity checklist approved. Sound: optional, off by default, only for new high/critical alerts from a scan; dossier chime removed. UTC clock: no. Workflow: as above. Removal: approved as scoped.

@@ -99,9 +99,15 @@ class BriefingView(BaseView):
 
     def _ran(self, brief):
         self.run_btn.setEnabled(True)
+        if brief.get("skipped"):                # claimed by / finished in another process, or lease held
+            self.refresh()
+            self.reasons.setText(brief["reasons"][0])
+            return
         self._loaded(brief)
 
     def _loaded(self, b) -> None:
+        if b and b.get("skipped"):
+            return
         if not b:
             for t in (self.t_day, self.t_quality, self.t_regime, self.t_model):
                 t.set("—", "no daily cycle has run yet")

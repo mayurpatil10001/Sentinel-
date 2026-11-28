@@ -26,7 +26,7 @@ Estimation window (clean period):
 
 Market model:
   R_stock(t) = alpha + beta * R_market(t) + epsilon(t)
-  Estimated by OLS (statsmodels) over the estimation window.
+  Estimated by OLS (NumPy least squares) over the estimation window.
 
 Abnormal return:
   AR(t) = R_stock(t) — (alpha_hat + beta_hat * R_market(t))
@@ -83,8 +83,7 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
-import statsmodels.api as sm
-from scipy import stats
+from app.harm_estimation._stats import ols, t_ppf, t_sf
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +115,7 @@ OUTPUT_DISCLAIMER = (
 class MarketModelResult:
     """
     Result of fitting R_stock = alpha + beta * R_market over the estimation window.
-    All fields are from statsmodels OLS.
+    All fields are from the OLS fit (app/harm_estimation/_stats.py).
     """
     alpha: float            # intercept
     beta: float             # market sensitivity
@@ -190,7 +189,7 @@ def fit_market_model(
 ) -> MarketModelResult:
     """
     Fit the market model: R_stock = alpha + beta * R_market + epsilon
-    over the estimation window using OLS (statsmodels).
+    over the estimation window using OLS (NumPy).
 
     Parameters
     ----------
@@ -228,17 +227,14 @@ def fit_market_model(
         actual_days, estimation_window_days,
     )
 
-    X = sm.add_constant(window["market"].values)
-    y = window["stock"].values
+    fit = ols(window["stock"].values, window["market"].values)
 
-    model = sm.OLS(y, X).fit()
-
-    alpha_hat = float(model.params[0])
-    beta_hat = float(model.params[1])
-    r_sq = float(model.rsquared)
-    # Residual standard deviation: sigma_hat from Brown & Warner (1985)
-    # statsmodels uses df-corrected MSE: mse_resid = SS_resid / (n-k)
-    sigma_hat = float(np.sqrt(model.mse_resid))
+    alpha_hat = fit["alpha"]
+    beta_hat = fit["beta"]
+    r_sq = fit["r_squared"]
+    # Residual standard deviation: sigma_hat from Brown & Warner (1985),
+    # df-corrected MSE = SS_resid / (n - 2)
+    sigma_hat = float(np.sqrt(fit["mse_resid"]))
 
     mkt_mean = float(window["market"].mean())
     mkt_ss = float(((window["market"] - mkt_mean) ** 2).sum())
@@ -353,9 +349,9 @@ def compute_car(
     # t-distribution with T_est - 2 degrees of freedom (OLS with 2 params: alpha, beta)
     df = t_est - 2
     t_stat = car / se_car if se_car > 0 else 0.0
-    p_value = float(2 * stats.t.sf(abs(t_stat), df=df))  # two-tailed
+    p_value = float(2 * t_sf(abs(t_stat), df))  # two-tailed
 
-    t_crit = float(stats.t.ppf(1 - CI_ALPHA / 2, df=df))
+    t_crit = float(t_ppf(1 - CI_ALPHA / 2, df))
     ci_lower = car - t_crit * se_car
     ci_upper = car + t_crit * se_car
     significant = p_value < CI_ALPHA

@@ -294,6 +294,26 @@ class AlertStatusEvent(Base):
 # SchedulerLock — cross-process lease so only one process runs scheduled scans
 # ---------------------------------------------------------------------------
 
+class DailyCycleRun(Base):
+    """
+    One row per trading date: the daily self-adaptation cycle runs at most
+    once per date across all processes. A process claims the date (INSERT,
+    unique trade_date) before running; status running → done | failed.
+    A running claim whose heartbeat is older than the TTL (crashed process)
+    or a failed one can be reclaimed.
+    """
+
+    __tablename__ = "daily_cycle_runs"
+
+    trade_date = Column(Date, primary_key=True)
+    owner = Column(String(128), nullable=False)        # host:pid:random (app.scheduler.OWNER)
+    status = Column(String(16), nullable=False)        # running | done | failed
+    started_at = Column(DateTime, nullable=False)      # UTC
+    heartbeat_at = Column(DateTime, nullable=False)    # UTC
+    finished_at = Column(DateTime, nullable=True)
+    detail = Column(String(1024), nullable=False, default="")
+
+
 class SchedulerLock(Base):
     """
     One row per named lease (today only "scan"). The process whose `owner`

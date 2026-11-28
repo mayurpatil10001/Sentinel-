@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import date, datetime, time as dtime
+from datetime import date, datetime, time as dtime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -79,15 +79,135 @@ def build_steps(platform, ingest: Optional[Callable[[date], None]] = None, verdi
                  write_scores=write_scores, signals=signals, quiet_inputs=quiet_inputs, verdict_count=verdicts)
 
 
+CLAIM_TTL = timedelta(minutes=5)       # a running claim without a heartbeat this long = crashed
+HEARTBEAT_S = 30
+
+
+def claim_cycle(db, trade_date: date, owner: str, now: Optional[datetime] = None) -> tuple[bool, dict]:
+    """
+    Claim `trade_date` for this process. (True, row) if we hold it now; (False, row) if another process
+    is running it (fresh heartbeat) or finished it. Stale-running and failed claims are taken over.
+    Atomic across processes: the INSERT is guarded by the unique trade_date, the takeover UPDATE only
+    matches a stale or failed row.
+    """
+    from sqlalchemy import or_, update
+    from sqlalchemy.exc import IntegrityError
+
+    from app.db.models import DailyCycleRun
+
+    now = now or datetime.utcnow()
+    try:
+        db.add(DailyCycleRun(trade_date=trade_date, owner=owner, status="running", started_at=now,
+                             heartbeat_at=now, detail=""))
+        db.commit()
+        return True, _row(db, trade_date)
+    except IntegrityError:
+        db.rollback()
+    res = db.execute(
+        update(DailyCycleRun).where(DailyCycleRun.trade_date == trade_date)
+        .where(or_(DailyCycleRun.status == "failed",
+                   (DailyCycleRun.status == "running") & (DailyCycleRun.heartbeat_at < now - CLAIM_TTL)))
+        .values(owner=owner, status="running", started_at=now, heartbeat_at=now, finished_at=None,
+                detail="reclaimed (previous claim failed or went stale)"))
+    db.commit()
+    return res.rowcount == 1, _row(db, trade_date)
+
+
+def _row(db, trade_date) -> dict:
+    from app.db.models import DailyCycleRun
+    db.expire_all()
+    r = db.get(DailyCycleRun, trade_date)
+    return {"trade_date": r.trade_date.isoformat(), "owner": r.owner, "status": r.status,
+            "heartbeat_at": r.heartbeat_at.isoformat(), "detail": r.detail} if r else {}
+
+
+def _finish(trade_date, owner, status, detail="") -> None:
+    from sqlalchemy import update
+
+    from app.db.models import DailyCycleRun
+    from app.db.session import SessionLocal
+    db = SessionLocal()
+    try:
+        db.execute(update(DailyCycleRun).where(DailyCycleRun.trade_date == trade_date, DailyCycleRun.owner == owner)
+                   .values(status=status, finished_at=datetime.utcnow(), heartbeat_at=datetime.utcnow(),
+                           detail=detail[:1024]))
+        db.commit()
+    finally:
+        db.close()
+
+
+def _heartbeat(trade_date, owner, stop: threading.Event) -> None:
+    from sqlalchemy import update
+
+    from app.db.models import DailyCycleRun
+    from app.db.session import SessionLocal
+    while not stop.wait(HEARTBEAT_S):
+        db = SessionLocal()
+        try:
+            db.execute(update(DailyCycleRun).where(DailyCycleRun.trade_date == trade_date,
+                                                   DailyCycleRun.owner == owner)
+                       .values(heartbeat_at=datetime.utcnow()))
+            db.commit()
+        except Exception as e:
+            logger.warning("Daily cycle heartbeat failed: %s", e)
+        finally:
+            db.close()
+
+
+def _skipped(day, msg, **extra) -> dict:
+    logger.info(msg)
+    return {"day": day.isoformat(), "decision": "skipped", "reasons": [msg], "skipped": True, **extra}
+
+
 def run_daily_cycle(platform, day: Optional[date] = None, ingest=None, challenger_hook=None, verdicts=None) -> dict:
+    """
+    Once per trading date across processes: claim the date in daily_cycle_runs, take the scheduler_lock
+    lease (as a manual scan does), run, then mark the claim done / failed.
+    """
+    from app import scheduler as sched
+    from app.db.session import SessionLocal
+
     day = day or platform.clock.today_ist()
-    cfg = config()
-    loop = DailyLoop(platform.model_store, platform.clock,
-                     build_steps(platform, ingest, verdicts or _verdict_count),
-                     config={k: v for k, v in cfg.items() if k != "schedule"},
-                     calendar=normality_service.calendar_config(platform.data_dir), challenger_hook=challenger_hook)
-    with _run_lock:
-        out = loop.run(day)
+    owner = sched.OWNER
+    db = SessionLocal()
+    try:
+        ok, row = claim_cycle(db, day, owner)
+        if not ok:
+            return _skipped(day, f"Daily cycle for {day.isoformat()} already run by {row['owner']}",
+                            claim=row)
+        info = sched.lease_info(db)
+        held_before = info["ours"] and info["fresh"]
+        if not sched.acquire_lease(db):
+            holder = sched.lease_info(db)["owner"]
+            _finish(day, owner, "failed", f"scheduler lease held by {holder}")
+            return _skipped(day, f"Daily cycle for {day.isoformat()} not started: scheduler running in {holder}")
+    finally:
+        db.close()
+
+    stop = threading.Event()
+    beat = threading.Thread(target=_heartbeat, args=(day, owner, stop), daemon=True)
+    beat.start()
+    try:
+        cfg = config()
+        loop = DailyLoop(platform.model_store, platform.clock,
+                         build_steps(platform, ingest, verdicts or _verdict_count),
+                         config={k: v for k, v in cfg.items() if k != "schedule"},
+                         calendar=normality_service.calendar_config(platform.data_dir),
+                         challenger_hook=challenger_hook)
+        with _run_lock:
+            out = loop.run(day)
+        _finish(day, owner, "done", out["decision"])
+    except BaseException as e:
+        _finish(day, owner, "failed", f"{type(e).__name__}: {e}")
+        raise
+    finally:
+        stop.set()
+        if not held_before:
+            db = SessionLocal()
+            try:
+                sched.release_lease(db, owner)
+            finally:
+                db.close()
     logger.info("Daily cycle %s: %s (%s); timing %s", day, out["decision"], "; ".join(out["reasons"]),
                 out.get("timing_s"))
     return out
