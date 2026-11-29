@@ -94,6 +94,7 @@ class Steps:
     verdict_count: Callable[[], int]
     recent_inputs: Callable[[date, int], list] = lambda day, n: []   # DayData of the n learnable days before day
     case_signals: Optional[Callable] = None          # (DayData, L1 result) → L2 signals computable on EOD data
+    fusion_weights: Optional[Callable[[], dict]] = None   # current L5 fusion weights (learned from verdicts) or fixed
 
 
 def _state_ok(brain: Brain) -> bool:
@@ -110,6 +111,13 @@ class DailyLoop:
         self.cfg = {**DEFAULTS, **(config or {})}
         self.calendar = calendar
         self.challenger_hook = challenger_hook      # tests: e.g. corrupt the challenger's weights
+
+    def _fusion_weights(self) -> dict:
+        from app.nirikshak_ai.fusion import FIXED
+        try:
+            return (self.steps.fusion_weights or (lambda: FIXED))() or FIXED
+        except Exception:          # the AI DB may be unreachable: the fixed formula still ranks
+            return FIXED
 
     # ── KB ───────────────────────────────────────────────────────────────────
     def champion(self) -> tuple[Brain, Optional[dict]]:
@@ -209,8 +217,11 @@ class DailyLoop:
     def _cases(self, res, signals: list) -> list:
         """
         A case = coverage-weighted anomaly z above case_threshold, or a public-data detector hit.
-        Interim transparent priority (Phase G replaces it): fused daily percentile (0..1) + strongest detector score.
+        case_priority = fusion.py over detector, anomaly and CUSUM components (no verdict/weak head for an
+        instrument-day), with the breakdown of which layer contributed how much.
         """
+        from app.nirikshak_ai import fusion as fu
+        weights = self._fusion_weights()
         by_sym: dict = {}
         for s in signals:
             by_sym.setdefault(s["symbol"], []).append(s)
@@ -224,7 +235,11 @@ class DailyLoop:
                 continue
             a, z = (float(a), float(z)) if scored else (None, None)
             top = np.argsort(-res.l3.attribution[i])[:3]
-            out.append({"symbol": sym, "case_priority": round((a or 0.0) + det, 4),
+            comp = fu.components(detector=det, anomaly=a,
+                                 cusum={c: float(res.l1.cusum[i, k]) for k, c in enumerate(fu.CUSUM_NAMES)}
+                                 if res.l1.cusum is not None else None)
+            prio, breakdown = fu.priority(comp, weights)
+            out.append({"symbol": sym, "case_priority": round(prio, 4), "priority_breakdown": breakdown,
                         "anomaly_score": None if a is None else round(a, 4),
                         "anomaly_z": None if z is None else round(z, 3),
                         "detectors": [s["detector"] for s in sig],
@@ -245,7 +260,8 @@ class DailyLoop:
             return {"decision": "rejected", "reasons": ["challenger state is corrupted (non-finite values)"],
                     "metrics": {"state_ok": False}, "benchmark": {"seed": seed}}
         prev = champion.l1.last_close    # both score the same injected day against yesterday's closes
-        kw = {"case_signals": self.steps.case_signals, "case_threshold": cfg["case_threshold"], "last_close": prev}
+        kw = {"case_signals": self.steps.case_signals, "case_threshold": cfg["case_threshold"], "last_close": prev,
+              "fusion_weights": self._fusion_weights()}
         b_champ = run_benchmark(champion, dd, quiet_rows, seed, strengths=("medium",), **kw)
         b_chal = run_benchmark(challenger, dd, quiet_rows, seed, **kw)                 # weak/medium/strong
         rc, rh = medium_recall(b_champ), medium_recall(b_chal)
@@ -267,7 +283,7 @@ class DailyLoop:
             if len(past) == 12:
                 metrics["benchmark_multiday"] = _table(run_multiday(
                     start, past + [dd], seed, case_signals=self.steps.case_signals,
-                    case_threshold=cfg["case_threshold"])["templates"])
+                    case_threshold=cfg["case_threshold"], fusion_weights=self._fusion_weights())["templates"])
                 metrics["benchmark_multiday_note"] = (f"reported, not used for promotion; trajectory injected into the "
                                                       f"real days after {start_day} with the champion lineage")
         nv = self.steps.verdict_count()

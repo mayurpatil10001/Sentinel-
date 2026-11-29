@@ -12,6 +12,7 @@ from desktop.widgets.common import StatTile, make_table
 CASE_COLUMNS = [
     ("symbol", "Instrument", "text"),
     ("case_priority", "Case priority", "float"),
+    ("priority_from", "Priority from", "text"),
     ("anomaly_score", "Anomaly rank score (0–1)", "float"),
     ("anomaly_z", "Anomaly z (L3)", "float"),
     ("detectors", "Public-data detectors", "text"),
@@ -128,7 +129,9 @@ class BriefingView(BaseView):
                          "champion / challenger", "#3fb950" if d == "promoted" else "#e3b341")
         self.reasons.setText("Why: " + ("; ".join(b["reasons"]) if b["reasons"] else "the challenger was not worse "
                                         "than the champion on any check."))
-        self.model.set_rows(_join(_join(b["cases"], "detectors"), "top_features"))
+        from app.services.ai_service import breakdown_text
+        cases = [{**c, "priority_from": breakdown_text(c.get("priority_breakdown") or {})} for c in b["cases"]]
+        self.model.set_rows(_join(_join(cases, "detectors"), "top_features"))
 
 
 class ModelLabView(BaseView):

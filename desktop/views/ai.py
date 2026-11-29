@@ -103,6 +103,7 @@ class _AiView(BaseView):
 QUEUE_COLUMNS = [
     ("symbol", "Scrip", "text"), ("pattern_type", "Pattern", "text"), ("severity", "Severity", "severity"),
     ("score", "Rule Score", "float3"), ("ai", "AI (est. probability analyst/SEBI would confirm)", "text"),
+    ("case_priority", "Case priority", "float3"), ("breakdown", "Priority from", "text"),
     ("event_date", "Event date", "text"), ("source", "Source", "text"),
 ]
 
@@ -116,7 +117,8 @@ class ReviewQueueView(_AiView):
         self.reviewed = 0
         self.banner = self._demo_banner()
         self.info = _note("Open alerts without a verdict, most uncertain first (AI probability closest to 50 %; "
-                          "patterns the AI isn't trained for count as fully uncertain), then by severity. "
+                          "patterns the AI isn't trained for count as fully uncertain), then by case "
+                          "priority (detector, anomaly, AI and weak-label heads, persistence — breakdown shown). "
                           + AI_MEANING + " Keys 1 / 2 / 3 write a verdict.")
         self.counts = QLabel("")
         self.table, self.model, self.proxy = make_table(QUEUE_COLUMNS)
@@ -150,8 +152,11 @@ class ReviewQueueView(_AiView):
         self.model.set_rows(q["rows"])
         self._show_demo(self.banner, q["learned"], q["learned_demo"])
         frozen = " Knowledge base FROZEN: verdicts are recorded but not learned." if q["frozen"] else ""
+        fw = q["fusion"]
+        how = "learned from verdicts" if fw["learned"] else "fixed formula"
+        weights = ", ".join(f"{k} {v:.2f}" for k, v in fw["weights"].items() if v > 0)
         self.counts.setText(f"{q['total']} alerts to review · AI learned from {q['learned']} verdicts · "
-                            f"KB v{q['kb_version']}.{frozen}")
+                            f"KB v{q['kb_version']} · case-priority weights ({how}): {weights}.{frozen}")
         if q["rows"]:
             self.table.selectRow(0)
         else:
@@ -170,7 +175,11 @@ class ReviewQueueView(_AiView):
         if d["alert_id"] != self.selected:
             return
         a = d["assessment"]
-        lines = [f"Rule Score: {d['score']:.3f} ({d['severity']}) — not a manipulation probability.", "",
+        br = a.get("priority_breakdown") or {}
+        tot = sum(br.values()) or 1.0
+        lines = [f"Rule Score: {d['score']:.3f} ({d['severity']}) — not a manipulation probability.",
+                 f"Case priority {a['case_priority']:.3f}: " + ", ".join(
+                     f"{k} {v / tot:.0%}" for k, v in sorted(br.items(), key=lambda kv: -kv[1])), "",
                  "Detector explanation:", d["explanation"], "", "AI assessment:", a["explanation"], ""]
         if a["top_features"]:
             lines.append("Top features (contribution to the AI estimate):")
@@ -501,6 +510,7 @@ class AiHealthView(_AiView):
         self.plot.setXRange(0, 1)
         self.plot.setYRange(0, 1)
         self.curve_note = QLabel("")
+        self.fusion_note = _note("")
         self._status = None
         lay = QVBoxLayout(self)
         lay.addWidget(_title("AI Health"))
@@ -510,6 +520,7 @@ class AiHealthView(_AiView):
         lay.addWidget(_note("Prequential metrics: each verdict is predicted before the model learns from it. "
                             "Metrics are over the last N verdicts of each pattern (N shown). " + AI_MEANING))
         lay.addWidget(self.table, 1)
+        lay.addWidget(self.fusion_note)
         lay.addWidget(self.curve_note)
         lay.addWidget(self.plot, 1)
 
@@ -533,6 +544,12 @@ class AiHealthView(_AiView):
             alarms.append("Drift detected recently for: " + ", ".join(drifting) + " (models re-adapting).")
         self.alarm.setText(" ".join(alarms))
         self.alarm.setVisible(bool(alarms))
+        fw = st["fusion"]
+        self.fusion_note.setText(
+            "Case-priority weights (" + ("learned from verdicts to maximise precision@%d over %d reviewed cases"
+                                         % (fw["k"], fw["cases"]) if fw["learned"] else
+                                         "fixed formula until 30 reviewed cases with 8 of each outcome") + "): "
+            + ", ".join(f"{k} {v:.2f}" for k, v in fw["weights"].items()))
         cs = st["cold_start"]
         rows = []
         for p, d in sorted(st["patterns"].items()):

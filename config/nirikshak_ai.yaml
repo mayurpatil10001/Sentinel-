@@ -20,3 +20,6 @@ safety:
   window: 50                # auto rollback if the global rolling log-loss over the last 50 verdicts ...
   worsen_pct: 25            # ... is > 25 % worse than 50 updates earlier
 snapshot_every: 50          # full engine-state snapshot every N KB versions
+fusion:                     # L5 case_priority (architecture Phase G)
+  k: 20                     # precision@K, K = daily analyst review budget
+  step: 0.05                # weight moved per accepted change (weights stay in [0, 1], sum 1)

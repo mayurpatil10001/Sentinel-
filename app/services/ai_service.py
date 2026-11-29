@@ -535,7 +535,7 @@ def ai_label(probability, status, trained_n, kb_version, needed: int = 30) -> st
 def review_queue(db: Session, limit: int = 200) -> dict:
     """
     Open alerts without an effective verdict, most uncertain first (AI probability closest to 0.5; a pattern
-    the AI isn't trained for counts as fully uncertain), then by severity.
+    the AI isn't trained for counts as fully uncertain), then by case_priority (L5 fusion), then severity.
     """
     eng = get_engine(db)
     rescore_open(db)
@@ -547,16 +547,23 @@ def review_queue(db: Session, limit: int = 200) -> dict:
         p = a.ai_probability if a.ai_status == "active" else None
         unc = 0.0 if p is None else abs(p - 0.5)
         inst = db.get(Instrument, a.instrument_id)
-        rows.append({"id": a.id, "symbol": inst.symbol if inst else "?", "pattern_type": a.pattern_type,
+        pr = eng.priority(_features(db, a), a.pattern_type)
+        rows.append({"case_priority": pr["case_priority"], "breakdown": breakdown_text(pr["breakdown"]), "id": a.id, "symbol": inst.symbol if inst else "?", "pattern_type": a.pattern_type,
                      "severity": a.severity, "score": a.score, "event_date": a.event_date.isoformat() if a.event_date else "",
                      "ai_probability": p, "ai_status": a.ai_status, "ai_trained_n": a.ai_trained_n,
                      "ai": ai_label(p, a.ai_status, a.ai_trained_n, a.ai_kb_version, eng.models.min_verdicts),
                      "source": a.source, "uncertainty": round(unc, 4),
-                     "_rank": (unc, SEVERITY_RANK.get(a.severity, 9), -(a.score or 0), a.id)})
+                     "_rank": (unc, -pr["case_priority"], SEVERITY_RANK.get(a.severity, 9), a.id)})
     rows.sort(key=lambda r: r.pop("_rank"))
     st = eng.status()
     return {"rows": rows[:limit], "total": len(rows), "learned": st["learned"], "learned_demo": st["learned_demo"],
-            "kb_version": eng.kb_version, "frozen": bool(eng.frozen)}
+            "kb_version": eng.kb_version, "frozen": bool(eng.frozen), "fusion": st["fusion"]}
+
+
+def breakdown_text(br: dict) -> str:
+    """'detector 52% · anomaly 48%' — the share of case_priority each layer contributed."""
+    tot = sum(br.values())
+    return " · ".join(f"{k} {v / tot:.0%}" for k, v in sorted(br.items(), key=lambda kv: -kv[1]) if v > 0) if tot else "—"
 
 
 def review_detail(db: Session, alert_id: str) -> dict:

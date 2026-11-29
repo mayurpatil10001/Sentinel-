@@ -134,11 +134,12 @@ def _score_copy(brain, dd: DayData, last_close=None) -> np.ndarray:
     return _step_copy(brain, dd, last_close).anomaly_score
 
 
-def case_ranking(res, dd, case_signals=None, case_threshold: float = 3.0) -> np.ndarray:
+def case_ranking(res, dd, case_signals=None, case_threshold: float = 3.0, fusion_weights=None) -> np.ndarray:
     """
     What an analyst sees: members = instruments with anomaly z above the case threshold OR an L2 detector
-    signal; ordered by the interim priority (anomaly score + strongest detector score). Non-members get
-    −inf, so they never count as found.
+    signal; ordered by case_priority (fusion.py: detector, anomaly and CUSUM components with the current
+    fusion weights; the verdict/weak heads are absent for injected rows). Non-members get −inf, so they never
+    count as found. With the fixed weights this orders exactly like anomaly + detector.
     """
     a = np.nan_to_num(res.l3.anomaly_score, nan=0.0)
     z = np.nan_to_num(res.l3.anomaly_z, nan=-np.inf)
@@ -150,7 +151,16 @@ def case_ranking(res, dd, case_signals=None, case_threshold: float = 3.0) -> np.
             if i is not None:
                 det[i] = max(det[i], float(sig["score"]))
     member = (z > case_threshold) | (det > 0)
-    return np.where(member, a + det, -np.inf)
+    from app.nirikshak_ai import fusion as fu
+    w = fusion_weights or fu.FIXED
+    cus = getattr(res.l1, "cusum", None)
+    num = w["detector"] * np.clip(det, 0, 1) + w["anomaly"] * np.clip(a, 0, 1)
+    den = w["detector"] + w["anomaly"]
+    for k, c in enumerate(fu.CUSUM_NAMES):
+        if cus is not None and w[c] > 0:
+            num = num + w[c] * np.clip(np.nan_to_num(cus[:, k], nan=0.0) / fu.H_DECISION, 0, 1)
+        den += w[c] if cus is not None else 0.0
+    return np.where(member, num / den if den > 0 else 0.0, -np.inf)
 
 
 def _ranked(s: np.ndarray, rows: np.ndarray) -> dict:
@@ -171,7 +181,7 @@ def _pool(dd, quiet, template):
 
 def run_benchmark(brain, dd: DayData, quiet: np.ndarray, seed: int, strengths=tuple(STRENGTHS),
                   n_per_template: int = 10, last_close=None, templates=tuple(SINGLE), case_signals=None,
-                  case_threshold: float = 3.0) -> dict:
+                  case_threshold: float = 3.0, fusion_weights=None) -> dict:
     """Single-day templates on today's real data. quiet: rows eligible for injection."""
     rng = np.random.default_rng(seed)
     out = {}
@@ -186,14 +196,15 @@ def run_benchmark(brain, dd: DayData, quiet: np.ndarray, seed: int, strengths=tu
             inj, sig = sized(brain, dd, rows, SINGLE[t], STRENGTHS[name], last_close)
             res = _step_copy(brain, inj, last_close)
             out[t][name] = {**_ranked(res.anomaly_score, rows), "spread": sig,
-                            "case": _ranked(case_ranking(res, inj, case_signals, case_threshold), rows)}
+                            "case": _ranked(case_ranking(res, inj, case_signals, case_threshold, fusion_weights), rows)}
         if t in NOT_FOR_PROMOTION:
             out[t]["note"] = NOT_FOR_PROMOTION[t]
     return {"seed": seed, "templates": out, "synthetic": True}
 
 
 def run_multiday(start_brain, days: list, seed: int, strengths=tuple(STRENGTHS), n_per_template: int = 10,
-                 templates=tuple(MULTI), case_signals=None, case_threshold: float = 3.0) -> dict:
+                 templates=tuple(MULTI), case_signals=None, case_threshold: float = 3.0,
+                 fusion_weights=None) -> dict:
     """
     Multi-day templates. start_brain = the model as it was before days[0]; days = the real DayData of the
     following days, oldest first. The trajectory is injected into copies of the template's last days, a copy
@@ -227,7 +238,8 @@ def run_multiday(start_brain, days: list, seed: int, strengths=tuple(STRENGTHS),
                 res = clone.step(inj)
                 if i == n - 1:
                     out[t][name] = {**_ranked(res.anomaly_score, use),
-                                    "case": _ranked(case_ranking(res, inj, case_signals, case_threshold), use)}
+                                    "case": _ranked(case_ranking(res, inj, case_signals, case_threshold,
+                                                                 fusion_weights), use)}
     return {"seed": seed, "templates": out, "synthetic": True}
 
 

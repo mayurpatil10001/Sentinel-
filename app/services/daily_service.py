@@ -30,6 +30,17 @@ def config() -> dict:
     return yaml.safe_load(_CONFIG.read_text(encoding="utf-8")) or {}
 
 
+def _fusion_weights() -> dict:
+    """The AI engine's current L5 fusion weights (fixed formula until learned from verdicts)."""
+    from app.db.session import SessionLocal
+    from app.services import ai_service
+    db = SessionLocal()
+    try:
+        return dict(ai_service.get_engine(db).fusion.weights)
+    finally:
+        db.close()
+
+
 def _verdict_count() -> int:
     """Recorded verdicts (analyst / SEBI). 0 if the alerts DB isn't reachable."""
     try:
@@ -87,7 +98,8 @@ def build_steps(platform, ingest: Optional[Callable[[date], None]] = None, verdi
     return Steps(ingest=do_ingest, day_input=lambda d: normality_service.build_day_data(ms, d),
                  write_scores=write_scores, signals=signals, quiet_inputs=quiet_inputs, verdict_count=verdicts,
                  recent_inputs=recent_inputs,
-                 case_signals=make_case_signals(normality_service.calendar_config(platform.data_dir)))
+                 case_signals=make_case_signals(normality_service.calendar_config(platform.data_dir)),
+                 fusion_weights=_fusion_weights)
 
 
 CLAIM_TTL = timedelta(minutes=5)       # a running claim without a heartbeat this long = crashed

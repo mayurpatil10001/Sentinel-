@@ -21,6 +21,7 @@ import numpy as np
 from app.nirikshak_ai.case_memory import CaseMemory
 from app.nirikshak_ai.drift import Adwin, PageHinkley
 from app.nirikshak_ai.explain import explain
+from app.nirikshak_ai import fusion as fu
 from app.nirikshak_ai.learners.base import log_loss
 from app.nirikshak_ai.models import GLOBAL, PatternModels
 from app.nirikshak_ai.schema import FEATURE_NAMES_V1
@@ -72,6 +73,10 @@ class NirikshakEngine:
         self.models = PatternModels(d, cs["min_verdicts"], cs["min_per_class"])
         self.weak = PatternModels(d, cs["min_verdicts"], cs["min_per_class"])
         self.memory = CaseMemory(d)
+        fc = cfg.get("fusion", {})
+        self.fusion = fu.FusionLearner(k=int(fc.get("k", 20)), min_verdicts=cs["min_verdicts"],
+                                       min_per_class=cs["min_per_class"], step=float(fc.get("step", 0.05)))
+        self._ix = {n: i for i, n in enumerate(self.names)}
         self.cap = ReviewerCap(cfg["reviewer_cap"])
         self.drift: dict = {}
         self.n_demo, self.n_learned, self.n_weak = 0, 0, 0
@@ -85,6 +90,24 @@ class NirikshakEngine:
     def _std(self, x) -> np.ndarray:
         x = np.asarray(x, dtype=float)
         return np.clip((x - self.memory.mean) / self.memory._std(), -Z_CAP, Z_CAP)
+
+    def _components(self, x: np.ndarray, xs: np.ndarray, pattern: str) -> dict:
+        """Fusion inputs for one alert, from its frozen features and the heads' current estimates."""
+        g = lambda n: None if np.isnan(x[self._ix[n]]) else float(x[self._ix[n]])
+        from app.nirikshak_ai.normality.cusum import NAMES as CUSUM
+        return fu.components(detector=g("rule_score"), anomaly=g("l3_anomaly_score"),
+                             verdict_head=self.models.predict(xs, pattern)["probability"],
+                             weak_head=self.weak.predict(xs, pattern)["probability"],
+                             cusum={c: g(f"l1_{c}") for c in CUSUM})
+
+    def priority(self, features, pattern: str) -> dict:
+        """case_priority with its per-component breakdown (cheap: no similar-case search)."""
+        with self.lock:
+            x = np.array([np.nan if v is None else float(v) for v in features], dtype=float)
+            comp = self._components(x, self._std(x), pattern)
+            p, br = fu.priority(comp, self.fusion.weights)
+            return {"case_priority": round(p, 4), "breakdown": br, "components": comp,
+                    "fusion_learned": self.fusion.active()}
 
     def _drift(self, pattern: str) -> dict:
         if pattern not in self.drift:
@@ -101,6 +124,7 @@ class NirikshakEngine:
             before = self.models.bundles.get(pattern)
             metrics_before = before.metrics.rolling() if before else None
             if y is not None:
+                comp = self._components(x, self._std(x), pattern)      # prequential: before learning this verdict
                 w = self.cap.weight(pattern, rec["reviewer"], float(rec["weight"]))
                 p = self.models.update(self._std(x), y, w, pattern)["pattern"]
                 self.ll_hist.append([int(version), self.models.bundles[GLOBAL].metrics.rolling_log_loss(50)])
@@ -117,6 +141,9 @@ class NirikshakEngine:
                     d["last"] = {"verdict_id": rec["verdict_id"], "detectors": kinds}
                     self.models.set_lr_scale(pattern, 2.0)
                     events.append({"event_type": "drift_detected", "pattern_type": pattern, "detectors": kinds})
+                fev = self.fusion.update(comp, y)
+                if fev:
+                    events.append(fev)
             self.memory.add(x, rec["label"], rec["alert_id"], pattern)
             after = self.models.bundles.get(pattern)
             return {"events": events, "metrics_before": metrics_before,
@@ -161,6 +188,9 @@ class NirikshakEngine:
                  "weak_probability": weak["probability"], "trained_on_demo": self.n_demo,
                  "drift": bool(d and d["boost_left"] > 0)}
             a.setdefault("needed", self.models.min_verdicts)
+            pr = self.priority(features, pattern)
+            a.update(case_priority=pr["case_priority"], priority_breakdown=pr["breakdown"],
+                     fusion_learned=pr["fusion_learned"])
             a["explanation"] = explain(a)
             return a
 
@@ -181,7 +211,9 @@ class NirikshakEngine:
                     "learned_demo": self.n_demo, "cases": len(self.memory.X), "weak_labels": self.n_weak,
                     "global": {"verdicts": sum(g.counts), "ensemble_weights": dict(g.ens.weights),
                                "rolling": g.metrics.rolling()},
-                    "cold_start": {"min_verdicts": self.models.min_verdicts, "min_per_class": self.models.min_per_class}}
+                    "cold_start": {"min_verdicts": self.models.min_verdicts, "min_per_class": self.models.min_per_class},
+                    "fusion": {"weights": dict(self.fusion.weights), "learned": self.fusion.active(),
+                               "fixed": dict(fu.FIXED), "k": self.fusion.k, "cases": len(self.fusion.records)}}
 
     # -- state --------------------------------------------------------------------------------------------
     def state_dict(self) -> dict:
@@ -192,7 +224,8 @@ class NirikshakEngine:
                                   "boost_left": v["boost_left"], "events": v["events"], "last": v["last"]}
                               for k, v in self.drift.items()},
                     "n_demo": self.n_demo, "n_learned": self.n_learned, "n_weak": self.n_weak,
-                    "kb_version": self.kb_version, "ll_hist": [list(r) for r in self.ll_hist]}
+                    "kb_version": self.kb_version, "ll_hist": [list(r) for r in self.ll_hist],
+                    "fusion": self.fusion.state_dict()}
 
     def load_state_dict(self, st: dict) -> None:
         with self.lock:
@@ -206,3 +239,5 @@ class NirikshakEngine:
             self.n_demo, self.n_learned, self.n_weak = st["n_demo"], st["n_learned"], st["n_weak"]
             self.kb_version = st["kb_version"]
             self.ll_hist = [list(r) for r in st.get("ll_hist", [])]
+            if "fusion" in st:
+                self.fusion.load_state_dict(st["fusion"])
