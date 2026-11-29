@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import argparse
 import logging
+import re
+import statistics
 import time
 from collections import Counter, defaultdict
 from datetime import date, timedelta
@@ -20,7 +22,7 @@ from typing import Iterable, Optional
 
 from app.ingest.fetch import NSEFetcher, RawCache, SourceRefused
 from app.ingest import holidays as hol
-from app.ingest.quality import POSSIBLE_HOLIDAY, is_trading_day, run_gate
+from app.ingest.quality import POSSIBLE_HOLIDAY, STRUCTURAL_DAYS, drop_zero_price_rows, is_trading_day, run_gate
 from app.ingest.sources import SOURCES, Source
 from app.ingest.state import IngestState
 
@@ -41,11 +43,66 @@ def _store(platform, state, source: Source, raw: bytes, request_day: date, start
         return "outside_range"
     if not force and state.gate(day, source.name) is not None:
         return "done"
-    passed, checks = run_gate(source, day, df, state.passed_row_counts(source.name, day), holidays)
+    downloaded = len(df)
+    df, drop_checks = drop_zero_price_rows(source, df)
+    counts = state.downloaded_row_counts(source.name, day, since=state.baseline_start(source.name))
+    passed, checks = run_gate(source, day, df, counts, holidays, downloaded)
+    checks = drop_checks + checks
+    if not passed and _structural_change(platform, state, source, day, checks, holidays, cache_for=raw_cache_of(platform)):
+        counts = state.downloaded_row_counts(source.name, day, since=state.baseline_start(source.name))
+        passed, checks = run_gate(source, day, df, counts, holidays)
+        checks = drop_checks + checks
     if passed:
         platform.market_store.write(source.name, day, df)
-    state.record_gate(day, source.name, passed, len(df), checks)
+    state.record_gate(day, source.name, passed, len(df), checks, downloaded=downloaded)
     return "stored" if passed else "gate_failed"
+
+
+def raw_cache_of(platform) -> RawCache:
+    return RawCache(platform.data_dir)
+
+
+def _only_row_count_failed(checks: list):
+    bad = [c for c in checks if not c["passed"]]
+    return bad[0].get("direction") if len(bad) == 1 and bad[0]["check"] == "row_count" else None
+
+
+def _structural_change(platform, state, source: Source, day: date, checks: list, holidays, cache_for) -> bool:
+    """
+    The row count broke the same way on STRUCTURAL_DAYS consecutive downloaded days (only the row-count
+    check failing): the market's size changed (e.g. contracts delisted), not the file. Re-baseline the
+    median from the first of those days, re-check and store the earlier ones, log a KB event.
+    """
+    direction = _only_row_count_failed(checks)
+    if direction is None:
+        return False
+    prev = state.previous_results(source.name, day, STRUCTURAL_DAYS - 1)
+    if len(prev) < STRUCTURAL_DAYS - 1 or any(_only_row_count_failed(r["checks"]) != direction for r in prev):
+        return False
+    start = prev[-1]["day"]
+    old = state.downloaded_row_counts(source.name, start, since=state.baseline_start(source.name))
+    state.set_baseline(source.name, start, f"{STRUCTURAL_DAYS} consecutive days {direction} vs the 20-day median")
+    for r in reversed(prev):                        # re-check the earlier days against the new baseline
+        raw = cache_for.get(source, r["day"])
+        if raw is None:
+            continue
+        d_df, _ = source.parse(raw, r["day"])
+        n_downloaded = len(d_df)
+        d_df, d_drop = drop_zero_price_rows(source, d_df)
+        ok, d_checks = run_gate(source, r["day"], d_df,
+                                state.downloaded_row_counts(source.name, r["day"], since=start), holidays, n_downloaded)
+        if ok:
+            platform.market_store.write(source.name, r["day"], d_df)
+        state.record_gate(r["day"], source.name, ok, len(d_df), d_drop + d_checks, downloaded=n_downloaded)
+    from app.nirikshak_ai.daily_loop import EVENTS
+    platform.model_store.save(EVENTS, {
+        "type": "structural_change", "source": source.name, "day": day.isoformat(), "baseline_from": start.isoformat(),
+        "direction": direction, "median_before": float(statistics.median(old)) if old else None,
+        "rows_now": next((int(re.search(r"(\d+) rows", c["detail"]).group(1)) for c in checks
+                          if c["check"] == "row_count"), None)})
+    logger.warning("%s: structural change on %s (row count %s for %d days) — re-baselined from %s",
+                   source.name, day, direction, STRUCTURAL_DAYS, start)
+    return True
 
 
 def _raw(cache: RawCache, fetcher, source: Source, day: date) -> Optional[bytes]:

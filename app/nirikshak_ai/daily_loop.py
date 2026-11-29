@@ -173,6 +173,9 @@ class DailyLoop:
         lap("promote")
         self.ms.save(LAB, {"day": day.isoformat(), **verdict["metrics"], "decision": verdict["decision"],
                            "reasons": verdict["reasons"]})
+        self._signal_counts = {}
+        for s_ in signals:
+            self._signal_counts[s_["detector"]] = self._signal_counts.get(s_["detector"], 0) + 1
         out = self._brief(day, gate, res, cases, verdict, timing, kb)
         lap("report")
         out["timing_s"] = timing
@@ -194,6 +197,7 @@ class DailyLoop:
             top = np.argsort(-res.l3.attribution[i])[:3]
             out.append({"symbol": sym, "case_priority": round(a + 2.0 * det, 4), "anomaly_score": round(a, 4),
                         "detectors": [s["detector"] for s in sig],
+                        "explanations": [s["explanation"] for s in sig],
                         "top_features": [FEATURES[j] for j in top if res.l3.attribution[i][j] > 0],
                         "regime": res.l1.regime})
         out.sort(key=lambda c: (-c["case_priority"], c["symbol"]))
@@ -249,6 +253,7 @@ class DailyLoop:
                  "data_quality": gate.get("quality", "unknown"), "gate": gate, "cases": cases,
                  "decision": verdict["decision"], "reasons": verdict["reasons"],
                  "metrics": verdict.get("metrics", {}), "drift": drift, "timing_s": dict(timing),
+                 "signals_by_detector": dict(sorted(getattr(self, "_signal_counts", {}).items())),
                  "benchmark_note": "Synthetic injection benchmark: a regression test, not real-world accuracy."}
         self.ms.save(BRIEFING, json.loads(json.dumps(brief, default=float)))
         return brief

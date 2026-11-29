@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from datetime import date
 from pathlib import Path
 from typing import Optional
@@ -32,9 +33,17 @@ def _check_name(dataset: str) -> str:
 
 
 class ParquetMarketStore(MarketStore):
-    def __init__(self, root: str):
+    """
+    Memory: one DuckDB database per store (1 thread, capped memory), a fresh cursor per read, and
+    reads one date (file) at a time. Opening a DuckDB instance per call, or reading many days in one
+    query, let the process grow by ~1 MB per daily cycle (measured: native memory, not Python objects).
+    """
+
+    def __init__(self, root: str, memory_limit: str = "256MB"):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        self._db = duckdb.connect(config={"threads": 1, "memory_limit": memory_limit})
+        self._lock = threading.Lock()
 
     def _file(self, dataset: str, day: date) -> Path:
         return self.root / _check_name(dataset) / f"date={day.isoformat()}" / "part-0.parquet"
@@ -55,19 +64,29 @@ class ParquetMarketStore(MarketStore):
         return sorted(date.fromisoformat(p.name[5:]) for p in base.iterdir()
                       if p.name.startswith("date=") and (p / "part-0.parquet").exists())
 
+    def _read_day(self, dataset: str, day: date, columns: Optional[list[str]]) -> pd.DataFrame:
+        with self._lock:
+            cur = self._db.cursor()
+        try:
+            rel = cur.read_parquet(str(self._file(dataset, day)))
+            if columns:
+                have = set(rel.columns)
+                rel = rel.select(", ".join(f'"{c}"' for c in columns if c in have))
+            df = rel.df()
+        finally:
+            cur.close()
+        for c in columns or ():
+            if c not in df:
+                df[c] = None                 # a column a day doesn't have (schema drift) → missing, like union_by_name
+        df["date"] = day
+        return df
+
     def read(self, dataset: str, start: Optional[date] = None, end: Optional[date] = None,
              columns: Optional[list[str]] = None) -> pd.DataFrame:
         days = [d for d in self.dates(dataset) if (start is None or d >= start) and (end is None or d <= end)]
         if not days:
             return pd.DataFrame(columns=(columns or []) + ["date"])
-        files = [str(self._file(dataset, d)) for d in days]
-        by_file = {f.replace("\\", "/"): d for f, d in zip(files, days)}
-        cols = ", ".join(f'"{c}"' for c in columns) if columns else "*"
-        con = duckdb.connect()
-        try:  # one query over every file in range; union_by_name tolerates schema drift between days
-            df = con.execute(f"SELECT {cols}, filename AS _file FROM read_parquet(?, filename = true, "
-                             f"union_by_name = true)", [files]).df()
-        finally:
-            con.close()
-        df["date"] = df.pop("_file").str.replace("\\", "/", regex=False).map(by_file)
-        return df.sort_values("date", kind="stable").reset_index(drop=True)
+        return pd.concat([self._read_day(dataset, d, columns) for d in days], ignore_index=True)
+
+    def close(self) -> None:
+        self._db.close()

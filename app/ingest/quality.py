@@ -38,7 +38,8 @@ def _check(name: str, ok: bool, detail: str) -> dict:
 
 
 def run_gate(source: Source, day: date, df: pd.DataFrame, earlier_counts: Iterable[int],
-             holidays=()) -> tuple[bool, list]:
+             holidays=(), downloaded_rows=None) -> tuple[bool, list]:
+    """downloaded_rows: rows before zero-price rows were dropped (the row-count check compares like with like)."""
     trading = is_trading_day(day, holidays)
     checks = [_check("calendar", trading, "weekday, not a listed holiday" if trading else "not an NSE trading day")]
     n = len(df)
@@ -51,8 +52,12 @@ def run_gate(source: Source, day: date, df: pd.DataFrame, earlier_counts: Iterab
             checks.append(_check("row_count", True, f"skipped: {len(counts)} earlier good days (< {MIN_HISTORY})"))
         else:
             med = statistics.median(counts)
-            ok = abs(n - med) <= tol * med
-            checks.append(_check("row_count", ok, f"{n} rows vs 20-day median {med:g} (±{tol:.0%})"))
+            m = n if downloaded_rows is None else downloaded_rows
+            ok = abs(m - med) <= tol * med
+            c = _check("row_count", ok, f"{m} rows vs 20-day median {med:g} (±{tol:.0%})")
+            if not ok:
+                c["direction"] = "down" if m < med else "up"
+            checks.append(c)
 
     if source.key and n:
         dup = int(df.duplicated(subset=list(source.key)).sum())
@@ -65,6 +70,22 @@ def run_gate(source: Source, day: date, df: pd.DataFrame, earlier_counts: Iterab
             checks.append(_check(f"prices:{col}", bad == 0, f"{bad} rows with {col} <= 0"))
 
     return all(c["passed"] for c in checks), checks
+
+
+# Rows whose price is exactly 0 mean nothing traded (e.g. F&O contracts with no settlement price):
+# dropped and counted, not a reason to fail the day. Negative prices still fail.
+ZERO_PRICE_DROP = {"fo_bhavcopy": ("settle",)}
+STRUCTURAL_DAYS = 5      # consecutive same-direction row-count breaks = a structural change → re-baseline
+
+
+def drop_zero_price_rows(source: Source, df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
+    cols = [c for c in ZERO_PRICE_DROP.get(source.name, ()) if c in df]
+    if not cols or df.empty:
+        return df, []
+    zero = pd.concat([pd.to_numeric(df[c], errors="coerce") == 0 for c in cols], axis=1).any(axis=1)
+    n = int(zero.sum())
+    return (df[~zero].reset_index(drop=True),
+            [_check("zero_price_rows", True, f"{n} rows with {'/'.join(cols)} = 0 dropped (nothing traded)")])
 
 
 def learnable_days(state: IngestState, start: date, end: date, required=LEARNING_SOURCES) -> list[date]:

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import contextmanager
 import threading
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -35,11 +36,17 @@ class _SQLiteFile:
         with self._init_lock, self._conn() as con:
             con.executescript(_SCHEMA)
 
-    def _conn(self) -> sqlite3.Connection:
+    @contextmanager
+    def _conn(self):
+        """Commit (or roll back) AND close: `with sqlite3.connect()` alone only commits."""
         con = sqlite3.connect(self.path, timeout=5.0)
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute("PRAGMA busy_timeout=5000")
-        return con
+        try:
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("PRAGMA busy_timeout=5000")
+            with con:
+                yield con
+        finally:
+            con.close()
 
 
 class SQLiteGraphStore(_SQLiteFile, GraphStore):

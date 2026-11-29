@@ -48,12 +48,17 @@ def _history(ms, day: date, days_back: int) -> pd.DataFrame:
 
 def run_public_detectors(platform, day: date) -> dict:
     ms, kb = platform.market_store, platform.model_store
-    hist = _history(ms, day, max(reg.get("preann_estimation_days") + reg.get("preann_window_days") + 1, 25))
+    # Memory: read only what each check needs (the full long history only on announcement days);
+    # results are the same as reading the whole long window at once.
+    long_n = max(reg.get("preann_estimation_days") + reg.get("preann_window_days") + 1, 25)
+    hist = _history(ms, day, reg.get("circuit_streak_window") + 1)
     signals = []
     if hist.empty:
         return {"day": day.isoformat(), "signals": [], "note": "no CM bhavcopy stored for this day"}
     today = hist[hist["date"] == day]
-    turnover_cr = hist.groupby("symbol")["turnover"].median() / CRORE
+    long_days = [d for d in ms.dates("cm_bhavcopy") if d <= day][-long_n:]
+    turnover_cr = (ms.read("cm_bhavcopy", long_days[0], day, columns=["symbol", "turnover"])
+                   .groupby("symbol")["turnover"].median() / CRORE)
 
     # 1. volume–delivery divergence (needs L1 residuals)
     if "log_volume_pz" in today:
@@ -105,6 +110,7 @@ def run_public_detectors(platform, day: date) -> dict:
     # 5. pre-announcement abnormal returns for today's price-sensitive announcements
     ann = ms.read("announcements", day, day)
     if not ann.empty:
+        hist = _history(ms, day, long_n)
         rets = hist.pivot_table(index="date", columns="symbol", values="ret_pct") / 100.0
         market = rets.median(axis=1)            # equal-weight proxy: no index file is ingested
         vz = hist.pivot_table(index="date", columns="symbol", values="log_volume_pz") \
