@@ -1,0 +1,9 @@
+# Nirikshak AI — verdict learning (build-prompt Phases 3–7). Changing these is a human decision.
+verdict_weights:
+  analyst: 1.0
+  sebi_final: 3.0
+  sebi_interim: 2.0
+reviewer_cap: 0.60          # no reviewer may hold more than this share of a pattern_type's training weight
+cold_start:
+  min_verdicts: 30          # a pattern's model is active only with ≥ 30 effective trainable verdicts ...
+  min_per_class: 8          # ... and ≥ 8 of each class

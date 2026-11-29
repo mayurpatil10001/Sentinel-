@@ -393,3 +393,79 @@ class OptionChainSnapshot(Base):
     volume = Column(Integer, nullable=True)
     ltp = Column(Float, nullable=True)
     iv = Column(Float, nullable=True)  # implied volatility, if returned by broker
+
+
+# ---------------------------------------------------------------------------
+# Nirikshak AI (build prompt Phase 3): frozen feature snapshots, the append-only
+# verdict log, and the case table rebuilt from effective verdicts.
+# ---------------------------------------------------------------------------
+
+class AlertFeatures(Base):
+    """Feature snapshot frozen when the alert was created (learning never recomputes features)."""
+
+    __tablename__ = "alert_features"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    alert_id = Column(String(36), ForeignKey("alerts.id"), nullable=False, unique=True)
+    schema_version = Column(Integer, nullable=False)
+    features = Column(JSON, nullable=False)        # list of floats (NaN stored as null)
+    feature_names = Column(JSON, nullable=False)
+    context = Column(JSON, nullable=False)         # instrument_type, liquidity_bucket, dte, session, source, l3 winner
+    history = Column(JSON, nullable=False, default=list)   # later snapshots on dedup updates (first one kept)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class Verdict(Base):
+    """
+    Append-only: the ORM refuses UPDATE and DELETE (see the event listeners below). Corrections are new
+    rows with supersedes_verdict_id. Labels come only from analysts or SEBI orders — never from the engine.
+    """
+
+    __tablename__ = "verdicts"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    alert_id = Column(String(36), ForeignKey("alerts.id"), nullable=False, index=True)
+    label = Column(String(32), nullable=False)       # confirmed_manipulation | false_positive | inconclusive
+    source = Column(String(16), nullable=False)      # analyst | sebi_order
+    reviewer = Column(String(128), nullable=False)
+    weight = Column(Float, nullable=False)
+    sebi_order_ref = Column(String(128), nullable=True)
+    sebi_order_date = Column(Date, nullable=True)
+    sebi_order_url = Column(String(512), nullable=True)
+    notes = Column(String(4096), nullable=False, default="")
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    supersedes_verdict_id = Column(String(36), ForeignKey("verdicts.id"), nullable=True)
+
+
+class Case(Base):
+    """One row per alert with an effective (non-superseded, trainable or not) verdict; rebuilt from the log."""
+
+    __tablename__ = "cases"
+
+    alert_id = Column(String(36), ForeignKey("alerts.id"), primary_key=True)
+    features = Column(JSON, nullable=False)
+    feature_names = Column(JSON, nullable=False)
+    context = Column(JSON, nullable=False)
+    label = Column(String(32), nullable=False)
+    weight = Column(Float, nullable=False)
+    pattern_type = Column(String(64), nullable=False)
+    instrument_id = Column(String(36), nullable=False)
+    event_date = Column(Date, nullable=True)
+    verdict_id = Column(String(36), nullable=False)
+
+
+class VerdictImmutable(Exception):
+    pass
+
+
+from sqlalchemy import event as _sa_event  # noqa: E402
+
+
+@_sa_event.listens_for(Verdict, "before_update")
+def _verdict_no_update(mapper, connection, target):
+    raise VerdictImmutable("verdicts are append-only: write a new verdict with supersedes_verdict_id instead")
+
+
+@_sa_event.listens_for(Verdict, "before_delete")
+def _verdict_no_delete(mapper, connection, target):
+    raise VerdictImmutable("verdicts are append-only and are never deleted")

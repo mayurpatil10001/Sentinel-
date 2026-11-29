@@ -224,6 +224,7 @@ def create_or_update_alert(
                 existing.score_method = score_method
             db.commit()
             db.refresh(existing)
+            _snapshot(db, existing, instrument)
             return existing, "updated_score" if improved else "deduplicated"
         if score > existing.score:
             # Score update — the new observation is more severe
@@ -239,6 +240,7 @@ def create_or_update_alert(
             existing.accounts_involved = merged
             db.commit()
             db.refresh(existing)
+            _snapshot(db, existing, instrument)
             logger.info(
                 "Alert %s score updated: %.3f → %.3f for %s/%s (tier %d)",
                 existing.id, old_score, score, instrument.symbol, pattern_type, tier
@@ -296,7 +298,18 @@ def create_or_update_alert(
         "Alert created: %s (tier=%d, score=%.3f, severity=%s) for %s/%s",
         alert.id, tier, score, severity, instrument.symbol, pattern_type
     )
+    _snapshot(db, alert, instrument)
     return alert, "created"
+
+
+def _snapshot(db, alert, instrument) -> None:
+    """Freeze the AI feature snapshot (first one kept; later ones go to its history). Never breaks alerting."""
+    try:
+        from app.services.ai_snapshot import snapshot_alert
+        snapshot_alert(db, alert, instrument)
+    except Exception as e:  # the alert itself is already committed; learning simply lacks this snapshot
+        db.rollback()
+        logger.warning("Feature snapshot failed for alert %s: %s", getattr(alert, "id", "?"), e)
 
 
 VALID_STATUSES = ("open", "investigating", "escalated", "closed")
@@ -358,11 +371,15 @@ def escalate_alert(
     alert.status = new_status
     if new_status == "escalated":
         alert.escalated_to_sebi = True
-    db.add(AlertStatusEvent(
+    ev = AlertStatusEvent(
         alert_id=alert.id, kind="transition", from_status=old_status, to_status=new_status,
         reason=reason, outcome=outcome, actor=actor or "system",
-    ))
+    )
+    db.add(ev)
     db.commit()
+    if outcome is not None:   # the closing outcome is an analyst verdict for Nirikshak AI
+        from app.services.verdict_service import verdict_from_status_event
+        verdict_from_status_event(db, ev)
     db.refresh(alert)
     logger.info("Alert %s status: %s → %s by %s%s", alert.id, old_status, new_status, actor,
                 f" (outcome {outcome})" if outcome else "")

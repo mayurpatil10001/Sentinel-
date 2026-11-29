@@ -97,6 +97,13 @@ def main(argv=None) -> int:
     from desktop.main_window import MainWindow
 
     init_db()  # also migrates an imported older schema
+    from app.db.session import SessionLocal
+    from app.services.verdict_service import bootstrap
+    _db = SessionLocal()
+    try:
+        bootstrap(_db)          # closed-alert outcomes → analyst verdicts (once)
+    finally:
+        _db.close()
     qt_app.setApplicationName("Nirikshak")
     from PySide6.QtGui import QIcon
     icon = RESOURCES / "nirikshak.ico"

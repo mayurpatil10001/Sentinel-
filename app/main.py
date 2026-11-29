@@ -63,6 +63,17 @@ def scheduler_autostart_enabled() -> bool:
     return value not in ("0", "false", "no", "off")
 
 
+
+def _bootstrap_verdicts() -> None:
+    from app.db.session import SessionLocal
+    from app.services.verdict_service import bootstrap
+    db = SessionLocal()
+    try:
+        bootstrap(db)
+    finally:
+        db.close()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -72,6 +83,7 @@ async def lifespan(app: FastAPI):
     # Startup
     init_db()
     logger.info("DB initialised.")
+    _bootstrap_verdicts()
 
     # init_db() also backfills alert event_date (IST) and merges any
     # resulting duplicates — see app/db/session.py.
