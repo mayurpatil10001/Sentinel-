@@ -16,7 +16,7 @@ import numpy as np
 from app.nirikshak_ai.normality.cusum import NAMES as CUSUM_NAMES
 from app.nirikshak_ai.normality.features import FEATURES as L1_FEATURES
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2          # v2 = v1 + the feature-library catalogue (architecture Phase H)
 DETECTOR_FEATURES = (
     "circular_trading_score", "circular_cycle_length_norm", "circular_net_position", "circular_is_illiquid",
     "pump_score", "pump_num_accounts_norm", "pump_volume_multiple_norm", "pump_dormancy_fraction",
@@ -44,7 +44,11 @@ FEATURE_NAMES_V1 = (
     + tuple(f"l1_{f}_pz" for f in L1_FEATURES) + tuple(f"l1_{c}" for c in CUSUM_NAMES)
     + ("l3_anomaly_score", "l3_anomaly_z")
 )
-SCHEMAS = {1: FEATURE_NAMES_V1}
+from app.nirikshak_ai.feature_library import CATALOGUE  # noqa: E402
+
+FEATURE_NAMES_V2 = FEATURE_NAMES_V1 + CATALOGUE
+FEATURE_NAMES = FEATURE_NAMES_V2
+SCHEMAS = {1: FEATURE_NAMES_V1, 2: FEATURE_NAMES_V2}
 
 
 def liquidity_bucket(avg_daily_volume) -> str | None:
@@ -54,13 +58,17 @@ def liquidity_bucket(avg_daily_volume) -> str | None:
     return "thin" if v < 1e5 else "illiquid" if v < 1e6 else "mid" if v < 1e7 else "liquid"
 
 
-def build_vector(pattern_type: str, score: float, severity: str, context: dict, l1: dict, l3: dict) -> list:
+def build_vector(pattern_type: str, score: float, severity: str, context: dict, l1: dict, l3: dict,
+                 lib: dict | None = None) -> list:
     """
     context: liquidity_bucket, days_to_expiry, minute_of_session (0..375), weekday (0..4), source
     l1:      {feature_pz / cusum name: value}   l3: {anomaly_score, anomaly_z}
     Returns floats aligned with FEATURE_NAMES_V1; NaN where unknown.
     """
-    v = dict.fromkeys(FEATURE_NAMES_V1, float("nan"))
+    v = dict.fromkeys(FEATURE_NAMES, float("nan"))
+    for k, val in (lib or {}).items():
+        if k in v and val is not None:
+            v[k] = float(val)
     slot = PATTERN_SLOT.get(pattern_type)
     if slot:
         v[slot] = float(score)
@@ -91,7 +99,7 @@ def build_vector(pattern_type: str, score: float, severity: str, context: dict, 
     for k in ("anomaly_score", "anomaly_z"):
         if l3.get(k) is not None:
             v[f"l3_{k}"] = float(l3[k])
-    return [float(v[n]) if v[n] is not None else float("nan") for n in FEATURE_NAMES_V1]
+    return [float(v[n]) if v[n] is not None else float("nan") for n in FEATURE_NAMES]
 
 
 def upgrade(names, values, to_version: int = SCHEMA_VERSION) -> np.ndarray:

@@ -1,10 +1,10 @@
 # NIRIKSHAK: AIML-Powered Financial Market Surveillance and Manipulation Detection System
 ## Project Status
 
-> **Generated:** 2026-11-29 14:09 IST (Architecture Phase G: fusion and ranking)  
+> **Generated:** 2026-11-29 14:26 IST (Architecture Phase H: emerging patterns, feature library)  
 > **Method:** Numbers copied from a real `pytest` run. No value typed by hand.  
 > **Suite command:** `.venv\Scripts\python -m pytest tests/ -q --tb=short -n auto` (xdist, 3 workers; Python 3.11.9 venv: requirements.txt + requirements-desktop.txt, no broker SDK, no PyTorch). Warning counts are summed per worker under xdist.  
-> **Result (last run):** `916 passed, 2 skipped, 18 warnings in 345.21s (0:05:45)`
+> **Result (last run):** `921 passed, 2 skipped, 18 warnings in 291.21s (0:04:51)`
 
 ---
 
@@ -19,7 +19,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | E1 | Old Fyers app secret in git history (commits 720b9ad, 6f68912, 93f727e) | ⚠️ **Partial** — Secret rotated by user. R3-A: scanner files (`tests/test_security_secrets.py`, `.github/hooks/pre-commit`) no longer contain literal credential values; structural patterns used instead; `scripts/install_hooks.sh` created; CI hook test added. History purge pending user action (see `docs/SECURITY_HISTORY_REWRITE.md` — Step 0 must be run AFTER this commit). GitHub may still cache old objects via PR refs; contact GitHub Support after force-push. | — |
 | E2 | Token stored as plain JSON at repo root `.fyers_token.json`; path wrong in docs | ✅ Fixed — default path `~/.sentinel/fyers_token.json` (outside repo), env override `SENTINEL_TOKEN_PATH`; gitignored under `**/.fyers_token.json` | `543c54e` |
 | E3 | `pip install -r requirements.txt` fails: `requests==2.32.3` vs broker SDK conflict | ✅ Fixed — requests pin loosened; broker SDKs moved to `requirements-brokers.txt` | `cdde3f0` |
-| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **916 passed, 2 skipped** (skip = optional broker SDK not installed) | `cdde3f0` |
+| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **921 passed, 2 skipped** (skip = optional broker SDK not installed) | `cdde3f0` |
 | E5 | `test_concurrent_same_window_detection_produces_one_alert` fails 5/6 runs | ✅ Fixed — passes 50/50 consecutive runs | `cdde3f0` |
 | E6 | UNIQUE constraint on `(instrument_id, pattern_type, event_date)` bypassed when `event_date=NULL` | ✅ Fixed — `event_date NOT NULL`, `create_or_update_alert()` enforced everywhere. Phase 0: same-day re-fire no longer crashes (`670a5fa`); old DBs backfilled with IST dates, collisions merged and audited, unique index ensured (`b84255e`) | `cdde3f0`, `670a5fa`, `b84255e` |
 | E7 | `pytest` modifies tracked files (`guard_audit.log`, `phase8_calibration.json`) | ✅ Fixed — audit log → `runtime/`; calibration JSON gitignored; cleanliness test added | `543c54e` |
@@ -188,10 +188,10 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 
 ---
 
-## Test Suite Breakdown (918 collected)
+## Test Suite Breakdown (923 collected)
 
-> Source: `.venv\Scripts\python -m pytest tests/ -q --tb=short` — 2026-11-29 14:09 IST  
-> **916 passed, 2 skipped, 18 warnings in 345.21s**  
+> Source: `.venv\Scripts\python -m pytest tests/ -q --tb=short` — 2026-11-29 14:26 IST  
+> **921 passed, 2 skipped, 18 warnings in 291.21s**  
 > Per-file counts from `python -m pytest tests/ --collect-only -q`.
 
 | Test file | Tests |
@@ -244,6 +244,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `test_phase5_reports.py` | 26 |
 | `test_phase7_requirements.py` | 58 |
 | `test_phase8_backtest.py` | 4 |
+| `test_phase_h.py` | 5 |
 | `test_platform_phase_a.py` | 17 |
 | `test_public_detectors_phase_d.py` | 11 |
 | `test_r3b_no_pfutp_in_api.py` | 2 |

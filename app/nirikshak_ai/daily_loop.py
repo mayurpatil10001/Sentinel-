@@ -137,6 +137,7 @@ class DailyLoop:
     # ── the loop ─────────────────────────────────────────────────────────────
     def run(self, day: date) -> dict:
         timing, t = {}, time.perf_counter()
+        self._unexplained = []
 
         def lap(name):
             nonlocal t
@@ -249,6 +250,9 @@ class DailyLoop:
                         "driver": (res.l3.driver[i] if res.l3.driver else ""),
                         "regime": res.l1.regime})
         out.sort(key=lambda c: (-c["case_priority"], c["symbol"]))
+        # high L3 anomaly that no L2 detector explains: input to emerging-pattern discovery (Phase H)
+        self._unexplained = sorted(c["symbol"] for c in out if not c["detectors"] and c["anomaly_z"] is not None
+                                   and c["anomaly_z"] > self.cfg["case_threshold"])
         return out[: self.cfg["analyst_budget"]]
 
     def _evaluate(self, day, dd, res, champion, challenger, kb, n_cases) -> dict:
@@ -322,6 +326,7 @@ class DailyLoop:
                  "decision": verdict["decision"], "reasons": verdict["reasons"],
                  "metrics": verdict.get("metrics", {}), "drift": drift, "timing_s": dict(timing),
                  "signals_by_detector": dict(sorted(getattr(self, "_signal_counts", {}).items())),
+                 "unexplained": list(getattr(self, "_unexplained", [])),
                  "benchmark_note": "Synthetic injection benchmark: a regression test, not real-world accuracy."}
         self.ms.save(BRIEFING, json.loads(json.dumps(brief, default=float)))
         return brief

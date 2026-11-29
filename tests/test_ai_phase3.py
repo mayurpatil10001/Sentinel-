@@ -13,7 +13,7 @@ from sqlalchemy.orm import sessionmaker
 from app.alerts.manager import create_or_update_alert, escalate_alert
 from app.db.models import AlertFeatures, AlertStatusEvent, Base, Case, Instrument, InstrumentType, Verdict, VerdictImmutable
 from app.nirikshak_ai.case_memory import CaseMemory
-from app.nirikshak_ai.schema import FEATURE_NAMES_V1, upgrade
+from app.nirikshak_ai.schema import FEATURE_NAMES, SCHEMA_VERSION, upgrade
 from app.services import verdict_service as vs
 
 
@@ -44,7 +44,7 @@ def test_snapshot_on_create_and_first_kept_on_update(db):
     inst = _instr(db)
     a = _alert(db, inst, score=0.6)
     snap = db.query(AlertFeatures).filter_by(alert_id=a.id).one()
-    assert snap.schema_version == 1 and snap.feature_names == list(FEATURE_NAMES_V1)
+    assert snap.schema_version == SCHEMA_VERSION and snap.feature_names == list(FEATURE_NAMES)
     f = dict(zip(snap.feature_names, snap.features))
     assert f["pump_score"] == 0.6 and f["liquidity_illiquid"] == 1.0
     assert f["l1_log_volume_pz"] is None          # no market data → missing, not 0
@@ -155,5 +155,5 @@ def test_case_memory_similarity_toy():
 
 def test_schema_upgrade_pads_missing_with_nan():
     v = upgrade(["pump_score", "rule_score"], [0.4, 0.4])
-    assert len(v) == len(FEATURE_NAMES_V1) and v[FEATURE_NAMES_V1.index("pump_score")] == 0.4
-    assert math.isnan(v[FEATURE_NAMES_V1.index("basis_score")])
+    assert len(v) == len(FEATURE_NAMES) and v[FEATURE_NAMES.index("pump_score")] == 0.4
+    assert math.isnan(v[FEATURE_NAMES.index("basis_score")])

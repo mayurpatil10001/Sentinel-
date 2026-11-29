@@ -23,3 +23,14 @@ snapshot_every: 50          # full engine-state snapshot every N KB versions
 fusion:                     # L5 case_priority (architecture Phase G)
   k: 20                     # precision@K, K = daily analyst review budget
   step: 0.05                # weight moved per accepted change (weights stay in [0, 1], sum 1)
+feature_library:            # architecture Phase H: catalogue features activated / retired by MI with verdicts
+  activate_mi: 0.05         # bits
+  retire_mi: 0.02
+  min_cases: 30             # reviewed cases where the feature is present
+  max_changes_per_week: 2
+emerging:                   # architecture Phase H: weekly clustering of unexplained anomalies
+  radius: 2.5               # RMS peer-z distance to join a cluster
+  min_weeks: 3
+  min_members: 5
+  min_dims: 3               # residual features that must be present
+  max_clusters: 50

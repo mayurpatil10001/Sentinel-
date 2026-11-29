@@ -25,6 +25,7 @@ VIEWS = [
     ("aiknowledge", "AI Knowledge", "Knowledge-base timeline, diff, rollback, freeze and export."),
     ("thresholds", "Threshold Proposals", "Pending threshold changes with evidence; approve or reject."),
     ("aihealth", "AI Health", "Verdicts per pattern, active models, ensemble weights, metrics, drift."),
+    ("emerging", "Emerging Patterns", "Clusters of unexplained anomalies; name and promote, or dismiss."),
 ]
 
 

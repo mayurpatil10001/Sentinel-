@@ -583,3 +583,92 @@ class AiHealthView(_AiView):
         if curve:
             self.plot.plot([b["mean_p"] for b in curve], [b["frac_pos"] for b in curve], pen=pg.mkPen("#4f9cf9", width=2),
                            symbol="o", symbolSize=6)
+
+
+# -- Phase H: emerging patterns ----------------------------------------------------------------------------
+EMERGING_COLUMNS = [("id", "Cluster", "int"), ("status", "Status", "text"), ("name", "Name", "text"),
+                    ("weeks", "Weeks seen", "int"), ("members", "Members", "int"), ("first_week", "First week", "text"),
+                    ("profile_text", "Common residual profile (peer z)", "text")]
+
+
+def _platform():
+    from app.platform.profile import get_platform
+    return get_platform()
+
+
+def _emerging_rows():
+    from app.services import emerging_service
+    return emerging_service.rows(_platform())
+
+
+def _promote(db, cid, name, actor):
+    from app.services import emerging_service
+    return emerging_service.promote(_platform(), db, cid, name, actor)
+
+
+def _dismiss(db, cid, actor):
+    from app.services import emerging_service
+    return emerging_service.dismiss(_platform(), db, cid, actor)
+
+
+class EmergingPatternsView(_AiView):
+    key = "emerging"
+
+    def __init__(self, ctx, parent=None):
+        super().__init__(ctx, parent)
+        self.table, self.model, self.proxy = make_table(EMERGING_COLUMNS)
+        self.tables = [("emerging_patterns", self.table)]
+        self.table.selectionModel().selectionChanged.connect(lambda *_: self._members())
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Name for the new pattern")
+        self.promote_btn = QPushButton("Name and promote…")
+        self.promote_btn.clicked.connect(self.promote)
+        self.dismiss_btn = QPushButton("Dismiss…")
+        self.dismiss_btn.clicked.connect(self.dismiss)
+        self.members = QPlainTextEdit()
+        self.members.setReadOnly(True)
+        head = QHBoxLayout()
+        head.addWidget(_title("Emerging Patterns"))
+        head.addStretch(1)
+        head.addWidget(self.name)
+        head.addWidget(self.promote_btn)
+        head.addWidget(self.dismiss_btn)
+        lay = QVBoxLayout(self)
+        lay.addLayout(head)
+        lay.addWidget(_note("Each week, instrument-days with a high L3 anomaly that no rule detector explains are "
+                            "clustered by their peer-residual profile. A cluster seen in at least 3 weeks with at least "
+                            "5 members becomes a candidate. Nothing is named or promoted automatically: a promoted "
+                            "pattern gets its own verdict learner, and its later matches in the daily cycle become "
+                            "alerts to review. A similar profile is NOT a finding of manipulation."))
+        lay.addWidget(self.table, 2)
+        lay.addWidget(QLabel("Recent members"))
+        lay.addWidget(self.members, 1)
+
+    def refresh(self) -> None:
+        self.run(_emerging_rows, self._show)
+
+    def _show(self, rows: list) -> None:
+        for r in rows:
+            r["profile_text"] = ", ".join(f"{k.replace('_pz', '')} {v:+.1f}" for k, v in r["profile"].items()
+                                          if v is not None)
+        self.model.set_rows(rows)
+
+    def _selected(self):
+        rows = self.table.selectionModel().selectedRows()
+        return self.proxy.source_row(rows[0].row()) if rows else None
+
+    def _members(self) -> None:
+        r = self._selected()
+        self.members.setPlainText("\n".join(f"{d}  {s}" for d, s in r["recent_members"]) if r else "")
+
+    def promote(self) -> None:
+        r, name = self._selected(), self.name.text().strip()
+        if r and name and self.confirm("Promote pattern", f"Promote cluster {r['id']} as '{name}'? Its matches "
+                                                          "in the daily cycle will become alerts to review."):
+            self.load(_promote, r["id"], name, self.reviewer or "desktop analyst", on_result=lambda _: self.refresh())
+
+    def dismiss(self) -> None:
+        r = self._selected()
+        if r and self.confirm("Dismiss cluster", f"Dismiss cluster {r['id']}? It is kept so the same profile "
+                                                 "doesn't come back as new."):
+            self.load(_dismiss, r["id"], self.reviewer or "desktop analyst", on_result=lambda _: self.refresh())

@@ -8,7 +8,7 @@ import pytest
 from app.nirikshak_ai import fusion as fu
 from app.nirikshak_ai.benchmark import case_ranking
 from app.nirikshak_ai.engine import NirikshakEngine
-from app.nirikshak_ai.schema import FEATURE_NAMES_V1
+from app.nirikshak_ai.schema import FEATURE_NAMES
 from app.services import verdict_service as vs
 
 
@@ -74,8 +74,8 @@ def test_no_learning_before_30_verdicts_with_8_per_class():
 
 
 def _rec(i, y, cus):
-    x = [None] * len(FEATURE_NAMES_V1)
-    ix = {n: k for k, n in enumerate(FEATURE_NAMES_V1)}
+    x = [None] * len(FEATURE_NAMES)
+    ix = {n: k for k, n in enumerate(FEATURE_NAMES)}
     x[ix["rule_score"]] = 0.6 + 0.01 * (i % 7)
     x[ix["l3_anomaly_score"]] = (i * 37 % 100) / 100
     x[ix["l1_cusum_volume_up"]] = cus

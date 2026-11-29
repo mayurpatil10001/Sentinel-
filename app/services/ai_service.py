@@ -35,7 +35,7 @@ def current_version(db: Session) -> int:
     return db.query(func.max(KbVersion.version)).scalar() or 0
 
 
-NON_STATE = ("threshold_proposed", "threshold_applied", "threshold_rejected", "drift_detected", "freeze", "unfreeze")
+NON_STATE = ("pattern_promoted", "pattern_dismissed", "threshold_proposed", "threshold_applied", "threshold_rejected", "drift_detected", "freeze", "unfreeze")
 
 
 def write_event(db: Session, event_type: str, actor: str = "engine", payload=None, evidence=None,
@@ -130,8 +130,10 @@ def _features(db: Session, alert: Alert) -> list:
 
 def _record(db: Session, v: Verdict) -> dict:
     a = db.get(Alert, v.alert_id)
+    y, w, _ = v.created_at.isocalendar()
     return {"verdict_id": v.id, "alert_id": a.id, "label": v.label, "weight": v.weight, "reviewer": v.reviewer,
-            "pattern_type": a.pattern_type, "features": _features(db, a), "is_demo": is_demo_source(a.source)}
+            "pattern_type": a.pattern_type, "features": _features(db, a), "is_demo": is_demo_source(a.source),
+            "week": f"{y}-W{w:02d}"}
 
 
 def _effective_sequence(db: Session, items: list) -> list:
@@ -168,8 +170,11 @@ def _usable_snapshot(db: Session, evs: list):
         last = i
     floor = evs[last - 1].version if last > 0 else 0       # snapshots at or after this version are usable
     up_to = evs[-1].version if evs else 0
-    return (db.query(KbSnapshot).filter(KbSnapshot.version >= floor, KbSnapshot.version <= up_to)
+    snap = (db.query(KbSnapshot).filter(KbSnapshot.version >= floor, KbSnapshot.version <= up_to)
             .order_by(KbSnapshot.version.desc()).first())
+    if snap is not None and snap.state.get("schema_version") != SCHEMA_VERSION:
+        return None                    # a snapshot of another feature schema: replay from empty instead
+    return snap
 
 
 def rebuild(db: Session, up_to_version: Optional[int] = None, use_snapshots: bool = True) -> NirikshakEngine:

@@ -22,9 +22,10 @@ from app.nirikshak_ai.case_memory import CaseMemory
 from app.nirikshak_ai.drift import Adwin, PageHinkley
 from app.nirikshak_ai.explain import explain
 from app.nirikshak_ai import fusion as fu
+from app.nirikshak_ai.feature_library import CATALOGUE, FeatureSelector
 from app.nirikshak_ai.learners.base import log_loss
 from app.nirikshak_ai.models import GLOBAL, PatternModels
-from app.nirikshak_ai.schema import FEATURE_NAMES_V1
+from app.nirikshak_ai.schema import FEATURE_NAMES, SCHEMA_VERSION
 
 TRAINABLE = {"confirmed_manipulation": 1, "false_positive": 0}
 DRIFT_BOOST_UPDATES = 100
@@ -68,7 +69,7 @@ class NirikshakEngine:
     def __init__(self, cfg: dict):
         self.cfg = cfg
         cs = cfg["cold_start"]
-        self.names = FEATURE_NAMES_V1
+        self.names = FEATURE_NAMES
         d = len(self.names)
         self.models = PatternModels(d, cs["min_verdicts"], cs["min_per_class"])
         self.weak = PatternModels(d, cs["min_verdicts"], cs["min_per_class"])
@@ -77,6 +78,8 @@ class NirikshakEngine:
         self.fusion = fu.FusionLearner(k=int(fc.get("k", 20)), min_verdicts=cs["min_verdicts"],
                                        min_per_class=cs["min_per_class"], step=float(fc.get("step", 0.05)))
         self._ix = {n: i for i, n in enumerate(self.names)}
+        self.features = FeatureSelector(cfg.get("feature_library", {}))
+        self._lib_ix = np.array([self._ix[f] for f in CATALOGUE])
         self.cap = ReviewerCap(cfg["reviewer_cap"])
         self.drift: dict = {}
         self.n_demo, self.n_learned, self.n_weak = 0, 0, 0
@@ -91,6 +94,13 @@ class NirikshakEngine:
         x = np.asarray(x, dtype=float)
         return np.clip((x - self.memory.mean) / self.memory._std(), -Z_CAP, Z_CAP)
 
+    def _mask(self, x: np.ndarray) -> np.ndarray:
+        """Catalogue features reach the learners only while active (inactive = missing, so they add nothing)."""
+        m = x.copy()
+        off = [i for f, i in zip(CATALOGUE, self._lib_ix) if f not in self.features.active]
+        m[off] = np.nan
+        return m
+
     def _components(self, x: np.ndarray, xs: np.ndarray, pattern: str) -> dict:
         """Fusion inputs for one alert, from its frozen features and the heads' current estimates."""
         g = lambda n: None if np.isnan(x[self._ix[n]]) else float(x[self._ix[n]])
@@ -103,7 +113,7 @@ class NirikshakEngine:
     def priority(self, features, pattern: str) -> dict:
         """case_priority with its per-component breakdown (cheap: no similar-case search)."""
         with self.lock:
-            x = np.array([np.nan if v is None else float(v) for v in features], dtype=float)
+            x = self._mask(np.array([np.nan if v is None else float(v) for v in features], dtype=float))
             comp = self._components(x, self._std(x), pattern)
             p, br = fu.priority(comp, self.fusion.weights)
             return {"case_priority": round(p, 4), "breakdown": br, "components": comp,
@@ -118,7 +128,8 @@ class NirikshakEngine:
     # -- learning -----------------------------------------------------------------------------------------
     def learn(self, rec: dict, version: int = 0) -> dict:
         with self.lock:
-            x = np.array([np.nan if v is None else float(v) for v in rec["features"]], dtype=float)
+            raw = np.array([np.nan if v is None else float(v) for v in rec["features"]], dtype=float)
+            x = self._mask(raw)
             pattern, events = rec["pattern_type"], []
             y = TRAINABLE.get(rec["label"])
             before = self.models.bundles.get(pattern)
@@ -144,7 +155,10 @@ class NirikshakEngine:
                 fev = self.fusion.update(comp, y)
                 if fev:
                     events.append(fev)
-            self.memory.add(x, rec["label"], rec["alert_id"], pattern)
+            self.memory.add(raw, rec["label"], rec["alert_id"], pattern)
+            if y is not None:
+                rows = [(r, TRAINABLE[m["label"]]) for r, m in zip(self.memory.X, self.memory.meta) if m["label"] in TRAINABLE]
+                events += self.features.step(rec.get("week", ""), self.names, [r for r, _ in rows], [t for _, t in rows])
             after = self.models.bundles.get(pattern)
             return {"events": events, "metrics_before": metrics_before,
                     "metrics_after": after.metrics.rolling() if after else None, "trained": y is not None}
@@ -152,7 +166,7 @@ class NirikshakEngine:
     def learn_weak(self, rec: dict) -> None:
         """Public weak label (exchange surveillance list / price-band cut) — separate head, no activation."""
         with self.lock:
-            x = np.array([np.nan if v is None else float(v) for v in rec["features"]], dtype=float)
+            x = self._mask(np.array([np.nan if v is None else float(v) for v in rec["features"]], dtype=float))
             self.weak.update(self._std(x), int(rec["y"]), float(rec["weight"]), rec["pattern_type"])
             self.n_weak += 1
 
@@ -170,7 +184,7 @@ class NirikshakEngine:
     # -- scoring ------------------------------------------------------------------------------------------
     def score(self, features, pattern: str, alert_id=None) -> dict:
         with self.lock:
-            x = np.array([np.nan if v is None else float(v) for v in features], dtype=float)
+            x = self._mask(np.array([np.nan if v is None else float(v) for v in features], dtype=float))
             xs = self._std(x)
             pred = self.models.predict(xs, pattern)
             top = []
@@ -212,6 +226,7 @@ class NirikshakEngine:
                     "global": {"verdicts": sum(g.counts), "ensemble_weights": dict(g.ens.weights),
                                "rolling": g.metrics.rolling()},
                     "cold_start": {"min_verdicts": self.models.min_verdicts, "min_per_class": self.models.min_per_class},
+                    "feature_library": {"active": list(self.features.active), "catalogue": len(CATALOGUE)},
                     "fusion": {"weights": dict(self.fusion.weights), "learned": self.fusion.active(),
                                "fixed": dict(fu.FIXED), "k": self.fusion.k, "cases": len(self.fusion.records)}}
 
@@ -225,7 +240,8 @@ class NirikshakEngine:
                               for k, v in self.drift.items()},
                     "n_demo": self.n_demo, "n_learned": self.n_learned, "n_weak": self.n_weak,
                     "kb_version": self.kb_version, "ll_hist": [list(r) for r in self.ll_hist],
-                    "fusion": self.fusion.state_dict()}
+                    "fusion": self.fusion.state_dict(), "features": self.features.state_dict(),
+                    "schema_version": SCHEMA_VERSION}
 
     def load_state_dict(self, st: dict) -> None:
         with self.lock:
@@ -241,3 +257,5 @@ class NirikshakEngine:
             self.ll_hist = [list(r) for r in st.get("ll_hist", [])]
             if "fusion" in st:
                 self.fusion.load_state_dict(st["fusion"])
+            if "features" in st:
+                self.features.load_state_dict(st["features"])

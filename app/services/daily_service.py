@@ -234,6 +234,8 @@ def run_daily_cycle(platform, day: Optional[date] = None, ingest=None, challenge
     logger.info("Daily cycle %s: %s (%s); timing %s", day, out["decision"], "; ".join(out["reasons"]),
                 out.get("timing_s"))
     out["weak_labels"] = _weak_labels(platform, day)
+    from app.services import emerging_service
+    out["emerging"] = emerging_service.after_cycle(platform, day, out)
     return out
 
 

@@ -14,7 +14,8 @@ from datetime import datetime, timedelta, timezone
 from app.db.models import AlertFeatures
 from app.nirikshak_ai.normality.cusum import NAMES as CUSUM_NAMES
 from app.nirikshak_ai.normality.features import FEATURES as L1_FEATURES
-from app.nirikshak_ai.schema import FEATURE_NAMES_V1, SCHEMA_VERSION, build_vector, liquidity_bucket
+from app.nirikshak_ai import feature_library
+from app.nirikshak_ai.schema import FEATURE_NAMES, SCHEMA_VERSION, build_vector, liquidity_bucket
 
 logger = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -27,6 +28,16 @@ def _latest_row(ms, dataset: str, symbol: str, before, columns: list):
     df = ms.read(dataset, days[-1], days[-1], columns=["symbol"] + columns)
     row = df[df["symbol"] == symbol]
     return (row.iloc[0].to_dict() if len(row) else {}), days[-1]
+
+
+def _history(ms, symbol: str, before, columns: list, n: int = feature_library.WINDOW + 1) -> list:
+    """The symbol's residual rows for the last n stored days strictly before `before` (oldest first)."""
+    days = [d for d in ms.dates("residuals") if before is None or d < before][-n:]
+    if not days:
+        return []
+    df = ms.read("residuals", days[0], days[-1], columns=["symbol", "date"] + columns)
+    df = df[df["symbol"] == symbol].sort_values("date")
+    return df.to_dict("records")
 
 
 def _clean(v):
@@ -47,7 +58,7 @@ def build_snapshot(alert, instrument, platform=None) -> dict:
         "days_to_expiry": dte, "minute_of_session": minute if 0 <= minute <= 375 else None,
         "weekday": ist.weekday() if ist.weekday() < 5 else None, "source": alert.source,
     }
-    l1, l3 = {}, {}
+    l1, l3, lib = {}, {}, {}
     try:
         if platform is None:
             from app.platform.profile import get_platform
@@ -55,6 +66,8 @@ def build_snapshot(alert, instrument, platform=None) -> dict:
         ms = platform.market_store
         l1, l1_day = _latest_row(ms, "residuals", instrument.symbol, alert.event_date,
                                  [f"{f}_pz" for f in L1_FEATURES] + list(CUSUM_NAMES))
+        lib = feature_library.compute(_history(ms, instrument.symbol, alert.event_date,
+                                               [f"{f}_pz" for f in L1_FEATURES]))
         l3, l3_day = _latest_row(ms, "anomaly", instrument.symbol, alert.event_date,
                                  ["anomaly_score", "anomaly_z", "score_source", "driver"])
         context.update({"l1_day": l1_day.isoformat() if l1_day else None,
@@ -64,9 +77,9 @@ def build_snapshot(alert, instrument, platform=None) -> dict:
         logger.info("Snapshot without L1/L3 for %s: %s", alert.id, e)
     l1 = {k: v for k, v in l1.items() if k != "symbol" and _clean(v) is not None}
     l3 = {k: v for k, v in l3.items() if k in ("anomaly_score", "anomaly_z") and _clean(v) is not None}
-    vec = build_vector(alert.pattern_type, alert.score, alert.severity, context, l1, l3)
+    vec = build_vector(alert.pattern_type, alert.score, alert.severity, context, l1, l3, lib)
     return {"schema_version": SCHEMA_VERSION, "features": [None if math.isnan(x) else x for x in vec],
-            "feature_names": list(FEATURE_NAMES_V1), "context": context}
+            "feature_names": list(FEATURE_NAMES), "context": context}
 
 
 def snapshot_alert(db, alert, instrument, platform=None) -> AlertFeatures:

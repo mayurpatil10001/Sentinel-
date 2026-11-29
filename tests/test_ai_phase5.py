@@ -12,7 +12,7 @@ from sqlalchemy.orm import sessionmaker
 from app.alerts.manager import create_or_update_alert
 from app.db.models import Alert, Base, Instrument, InstrumentType, KbVersion
 from app.nirikshak_ai.engine import NirikshakEngine
-from app.nirikshak_ai.schema import FEATURE_NAMES_V1
+from app.nirikshak_ai.schema import FEATURE_NAMES
 from app.services import ai_service
 from app.services import verdict_service as vs
 
@@ -62,7 +62,7 @@ def test_end_to_end_activation_explanation_similar_cases_and_rebuild(db):
     assert st["patterns"]["coordinated_pump"]["active"] and st["learned"] == 40
     res = ai_service.assess(db, alerts[50][0].id)
     assert res["status"] == "active" and 0 < res["probability"] < 1 and res["trained_on_n"] == 40
-    assert res["top_features"] and all(f["name"] in FEATURE_NAMES_V1 for f in res["top_features"])
+    assert res["top_features"] and all(f["name"] in FEATURE_NAMES for f in res["top_features"])
     assert len(res["similar_cases"]["cases"]) == 5 and "nearest past cases were confirmed" in res["similar_cases"]["reason"]
     assert "Estimated probability an analyst/SEBI would confirm" in res["explanation"]
     assert "Trained on synthetic/demo verdicts." in res["explanation"] and "Not a legal determination." in res["explanation"]
@@ -108,7 +108,7 @@ def _rec(i, x, y):
 def test_drift_detected_after_label_shift():
     eng = NirikshakEngine(vs.config())
     rng = np.random.default_rng(0)
-    d = len(FEATURE_NAMES_V1)
+    d = len(FEATURE_NAMES)
     for i in range(200):
         y = int(rng.random() < 0.5)
         x = np.full(d, np.nan); x[0] = (1.0 if y else -1.0) + rng.normal(0, 0.3)
