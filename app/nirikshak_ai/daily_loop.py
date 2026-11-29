@@ -250,6 +250,7 @@ class DailyLoop:
                         "anomaly_score": None if a is None else round(a, 4),
                         "anomaly_z": None if z is None else round(z, 3),
                         "detectors": [s["detector"] for s in sig],
+                        "detector_scores": [float(s["score"]) for s in sig],
                         "explanations": [s["explanation"] for s in sig],
                         "top_features": [L3_FEATURES[j] for j in top if res.l3.attribution[i][j] > 0],
                         "score_source": (res.l3.winner[i] if res.l3.winner else ""),

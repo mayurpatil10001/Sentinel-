@@ -229,16 +229,19 @@ class AlertsView(BaseView):
         self.severity.addItems(["All severities"] + SEVERITIES)
         self.status = QComboBox()
         self.status.addItems(["All statuses"] + STATUSES)
+        self.source = QComboBox()
+        self.source.addItem("All sources")
+        self.source.setToolTip("eod_daily = the day's Daily Case List (top 20) promoted to alerts.")
         self.sync = QPushButton("↻ Sync")
         self.sync.clicked.connect(self.refresh)
         for w in (self.search,):
             w.textChanged.connect(self.apply_filters)
-        for w in (self.pattern, self.severity, self.status):
+        for w in (self.pattern, self.severity, self.status, self.source):
             w.currentIndexChanged.connect(self.apply_filters)
 
         bar = QHBoxLayout()
         bar.addWidget(self.search, 2)
-        for w in (self.pattern, self.severity, self.status, self.sync):
+        for w in (self.pattern, self.severity, self.status, self.source, self.sync):
             bar.addWidget(w)
 
         intro = Banner(
@@ -289,6 +292,14 @@ class AlertsView(BaseView):
         if current in patterns:
             self.pattern.setCurrentText(current)
         self.pattern.blockSignals(False)
+        sources = sorted({r["source"] for r in rows})
+        cur_src = self.source.currentText()
+        self.source.blockSignals(True)
+        self.source.clear()
+        self.source.addItems(["All sources"] + sources)
+        if cur_src in sources:
+            self.source.setCurrentText(cur_src)
+        self.source.blockSignals(False)
         self.apply_filters()
         if self.pending_select:
             self.select_alert(self.pending_select)
@@ -309,12 +320,14 @@ class AlertsView(BaseView):
         pat = self.pattern.currentText() if self.pattern.currentIndex() > 0 else ""
         sev = self.severity.currentText() if self.severity.currentIndex() > 0 else ""
         st = self.status.currentText() if self.status.currentIndex() > 0 else ""
+        src = self.source.currentText() if self.source.currentIndex() > 0 else ""
 
         def keep(r):
             return ((not q or q in (r["instrument_symbol"] + r["pattern_type"] + r["id"]).lower())
                     and (not pat or r["pattern_type"] == pat)
                     and (not sev or r["severity"] == sev)
-                    and (not st or r["status"] == st))
+                    and (not st or r["status"] == st)
+                    and (not src or r["source"] == src))
 
         self.proxy.set_predicate(keep)
         shown, total = self.proxy.rowCount(), self.model.rowCount()

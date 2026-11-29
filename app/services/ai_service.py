@@ -540,7 +540,7 @@ def ai_label(probability, status, trained_n, kb_version, needed: int = 30) -> st
 QUEUE_ORDERS = ("uncertain", "urgent")
 
 
-def review_queue(db: Session, limit: int = 200, order: str = "uncertain") -> dict:
+def review_queue(db: Session, limit: int = 200, order: str = "uncertain", source: Optional[str] = None) -> dict:
     """
     Open alerts without an effective verdict.
       order="uncertain" (default, best for teaching the AI): AI probability closest to 0.5 first (a pattern the
@@ -552,9 +552,12 @@ def review_queue(db: Session, limit: int = 200, order: str = "uncertain") -> dic
     eng = get_engine(db)
     rescore_open(db)
     done = {r[0] for r in db.query(Verdict.alert_id).distinct()}
-    rows = []
+    rows, sources = [], set()
     for a in db.query(Alert).filter(Alert.status != "closed").all():
         if a.id in done:
+            continue
+        sources.add(a.source)
+        if source and a.source != source:
             continue
         p = a.ai_probability if a.ai_status == "active" else None
         unc = 0.0 if p is None else abs(p - 0.5)
@@ -570,7 +573,8 @@ def review_queue(db: Session, limit: int = 200, order: str = "uncertain") -> dic
     rows.sort(key=lambda r: r.pop("_rank"))
     st = eng.status()
     return {"rows": rows[:limit], "total": len(rows), "learned": st["learned"], "learned_demo": st["learned_demo"],
-            "kb_version": eng.kb_version, "frozen": bool(eng.frozen), "fusion": st["fusion"], "order": order}
+            "kb_version": eng.kb_version, "frozen": bool(eng.frozen), "fusion": st["fusion"], "order": order,
+            "source": source, "sources": sorted(sources)}
 
 
 def breakdown_text(br: dict) -> str:

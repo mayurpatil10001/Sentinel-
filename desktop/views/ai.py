@@ -123,6 +123,11 @@ class ReviewQueueView(_AiView):
                               "uncertain), then case priority. Urgent: case priority first (detector, anomaly, AI "
                               "and weak-label heads, persistence — breakdown shown).")
         self.order.currentIndexChanged.connect(lambda _: self.refresh())
+        self.source = QComboBox()
+        self.source.addItem("All sources", None)
+        self.source.setToolTip("eod_daily = the day's Daily Case List (top 20) promoted to alerts; live_fyers / "
+                               "eod_history = watchlist scans; synthetic_demo = sample data.")
+        self.source.currentIndexChanged.connect(lambda _: self.refresh())
         self.info = _note("Open alerts without a verdict. " + AI_MEANING + " Keys 1 / 2 / 3 write a verdict.")
         self.counts = QLabel("")
         self.table, self.model, self.proxy = make_table(QUEUE_COLUMNS)
@@ -145,6 +150,8 @@ class ReviewQueueView(_AiView):
         head = QHBoxLayout()
         head.addWidget(_title("Review Queue"))
         head.addStretch(1)
+        head.addWidget(QLabel("Source"))
+        head.addWidget(self.source)
         head.addWidget(QLabel("Order"))
         head.addWidget(self.order)
         lay.addLayout(head)
@@ -155,9 +162,18 @@ class ReviewQueueView(_AiView):
         self._shortcuts(self, self.write_verdict)
 
     def refresh(self) -> None:
-        self.load(_ai().review_queue, order=self.order.currentData(), on_result=self._show)
+        self.load(_ai().review_queue, order=self.order.currentData(), source=self.source.currentData(),
+                  on_result=self._show)
 
     def _show(self, q: dict) -> None:
+        current = self.source.currentData()
+        self.source.blockSignals(True)
+        self.source.clear()
+        self.source.addItem("All sources", None)
+        for s in sorted(set(q["sources"]) | ({current} if current else set())):
+            self.source.addItem(s, s)
+        self.source.setCurrentIndex(max(0, self.source.findData(current)))
+        self.source.blockSignals(False)
         self.model.set_rows(q["rows"])
         self._show_demo(self.banner, q["learned"], q["learned_demo"])
         frozen = " Knowledge base FROZEN: verdicts are recorded but not learned." if q["frozen"] else ""
