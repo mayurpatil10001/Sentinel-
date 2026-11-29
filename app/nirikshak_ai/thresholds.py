@@ -50,15 +50,19 @@ def propose(old: float, entry: dict, confirmed: int, false_pos: int, nm_confirme
                 "posterior": {"a": a, "b": b, "precision_upper_90": round(upper, 4), "mean": round(a / (a + b), 4)}}
     if reviewed + nm_reviewed < cfg["min_samples"]:
         return None
+    stricter = +1 if entry.get("sense", ">=") == ">=" else -1     # "<=" thresholds get stricter by shrinking
     if nm_confirmed >= cfg["min_near_miss_confirmed"]:
-        direction, why = -1, (f"{nm_confirmed} reviewed near-misses below the threshold were confirmed "
-                              "manipulation: the threshold looks too strict")
+        direction, effect, why = -stricter, "looser", (
+            f"{nm_confirmed} reviewed near-misses just short of the threshold were confirmed manipulation: "
+            "the threshold looks too strict")
     elif reviewed >= cfg["min_samples"] and upper < cfg["target_precision"]:
-        direction, why = +1, (f"precision of alerts above the threshold is low (90 % upper bound {upper:.2f} < "
-                              f"target {cfg['target_precision']}, {reviewed} reviewed)")
+        direction, effect, why = stricter, "stricter", (
+            f"precision of alerts past the threshold is low (90 % upper bound {upper:.2f} < "
+            f"target {cfg['target_precision']}, {reviewed} reviewed)")
     else:
         return None
     new = bounded_step(old, direction, entry)
     if math.isclose(new, old):
         return None                                  # already at the limit
-    return {"old": old, "new": new, "direction": "raise" if direction > 0 else "lower", "reason": why, **evidence}
+    return {"old": old, "new": new, "direction": "raise" if direction > 0 else "lower", "effect": effect,
+            "reason": why, **evidence}

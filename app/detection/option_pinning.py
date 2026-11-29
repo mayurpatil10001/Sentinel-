@@ -60,6 +60,9 @@ No synthetic fallback — raises ValueError on empty input.
 """
 
 import logging
+
+from app.detection import near_miss
+from app.detection import threshold_registry as reg
 from dataclasses import dataclass
 from datetime import datetime, date
 from typing import Optional
@@ -195,6 +198,7 @@ def detect_option_pinning(
     HARD RULE #1: raises ValueError on empty/invalid inputs.
     HARD RULE #3: returned signal has a full human-readable explanation.
     """
+    pin_thr = reg.get("pin_distance_threshold")   # registry (segment-aware); base = PIN_DISTANCE_THRESHOLD
     if chain_df is None or len(chain_df) == 0:
         raise ValueError(
             f"Option pinning detector: chain_df is empty for {symbol}. "
@@ -241,7 +245,10 @@ def detect_option_pinning(
 
     # Check spot proximity to pin candidate
     distance_pct = abs(spot_price - pin_strike) / spot_price
-    if distance_pct > PIN_DISTANCE_THRESHOLD:
+    if distance_pct > pin_thr:
+        near_miss.record("option_pinning", "pin_distance_threshold", distance_pct, pin_thr, snapshot_time.date(),
+                         {"pin_strike": pin_strike, "spot": spot_price, "days_to_expiry": days_to_expiry},
+                         symbol=symbol, sense="<=")
         return None  # spot not close enough to be considered "pinned"
 
     # OI dominance: compare to adjacent strikes
@@ -272,7 +279,7 @@ def detect_option_pinning(
     # - Proximity (closer = higher): 1 - (distance / threshold)
     # - DTE urgency (0 DTE = max urgency): 1 - (DTE / threshold_DTE)
     # - OI dominance: capped at 1.0
-    proximity_score = 1.0 - (distance_pct / PIN_DISTANCE_THRESHOLD)
+    proximity_score = 1.0 - (distance_pct / pin_thr)
     dte_score = 1.0 - (days_to_expiry / PIN_EXPIRY_DAYS_THRESHOLD)
     dominance_score = min((oi_dominance - PIN_OI_DOMINANCE_THRESHOLD) / 3.0 + 0.3, 1.0)
 
@@ -287,7 +294,7 @@ def detect_option_pinning(
         f"Option pinning detected for {symbol} ({exchange}): "
         f"spot {spot_price:,.2f} is within {distance_pct*100:.3f}% "
         f"of strike {pin_strike:,.0f} "
-        f"(threshold: {PIN_DISTANCE_THRESHOLD*100:.2f}%), "
+        f"(threshold: {pin_thr*100:.2f}%), "
         f"with {days_to_expiry} calendar day(s) to expiry {expiry_date}. "
         f"Strike {pin_strike:,.0f} holds {pin_oi:,} total OI "
         f"({oi_dominance:.1f}× the average OI of adjacent strikes: "

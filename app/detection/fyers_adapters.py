@@ -293,6 +293,21 @@ def _load_prev_chain_snapshot(
 # Main Phase 3 scan runner — called once per scheduler tick
 # ---------------------------------------------------------------------------
 
+def _segment_ctx(db, sym: str):
+    from app.detection.threshold_registry import segment_context, segment_key
+    seg = None
+    try:
+        from app.db.models import Instrument
+        from app.nirikshak_ai.schema import liquidity_bucket
+        inst = db.query(Instrument).filter(Instrument.symbol == sym, Instrument.exchange == "NSE").first()
+        if inst is not None:
+            seg = segment_key(liquidity_bucket(inst.avg_daily_volume_30d),
+                              getattr(inst.instrument_type, "value", inst.instrument_type))
+    except Exception:
+        seg = None
+    return segment_context(seg)
+
+
 def run_derivative_detectors(
     adapter,
     db,
@@ -318,126 +333,127 @@ def run_derivative_detectors(
     today   = now_ist.date()
 
     for sym, fyers_sym in OPTION_CHAIN_UNDERLYINGS.items():
-        time.sleep(0.3)
-        try:
-            logger.info("[phase3] Fetching option chain for %s (%s)", sym, fyers_sym)
-            raw_response = adapter.get_option_chain(fyers_sym, strike_count=CHAIN_STRIKE_COUNT)
-            raw          = raw_response.get("raw", {})
-            df           = _parse_fyers_chain(raw, sym)
-
-            if df is None or df.empty:
-                logger.warning("[phase3] Empty chain for %s — skipping", sym)
-                continue
-
-            # Store snapshot for OI-IV decoupling in future scans
-            snap_rows = _store_chain_snapshot(db, scan_run_id, sym, df, now_utc)
-            logger.info("[phase3] Stored %d chain rows for %s", snap_rows, sym)
-
-            spot_price = float(df["underlying_value"].dropna().iloc[0]) if "underlying_value" in df.columns and df["underlying_value"].notna().any() else 0.0
-            nearest_exp = _nearest_expiry(df)
-            dte = _days_to_expiry(nearest_exp) if nearest_exp else 999
-
-            # ── 1. OI concentration ─────────────────────────────────────
+        with _segment_ctx(db, sym):   # adapted thresholds for this index's segment (base otherwise)
+            time.sleep(0.3)
             try:
-                signals = detect_oi_concentration(
-                    chain_df=df,
-                    symbol=sym,
-                    exchange="NSE",
-                    snapshot_time=now_utc,
-                )
-                for sig in signals:
-                    all_detections.append(_oi_concentration_to_dict(sig, today))
-            except ValueError as e:
-                logger.warning("[phase3] OI concentration skipped for %s: %s", sym, e)
-            except Exception as e:
-                logger.error("[phase3] OI concentration error for %s: %s", sym, e)
+                logger.info("[phase3] Fetching option chain for %s (%s)", sym, fyers_sym)
+                raw_response = adapter.get_option_chain(fyers_sym, strike_count=CHAIN_STRIKE_COUNT)
+                raw          = raw_response.get("raw", {})
+                df           = _parse_fyers_chain(raw, sym)
 
-            # ── 2. OI-IV decoupling (requires previous snapshot) ─────────
-            prev_df = _load_prev_chain_snapshot(db, sym, nearest_exp) if nearest_exp else None
-            if prev_df is not None and not prev_df.empty:
-                # Only run if IV data is available in both snapshots
-                has_iv = df["iv"].notna().any() and prev_df["iv"].notna().any()
-                if has_iv:
-                    try:
-                        decoupling_sigs = detect_oi_iv_decoupling(
-                            current_chain=df[df["expiry"] == nearest_exp].copy(),
-                            prev_chain=prev_df[prev_df["expiry"] == nearest_exp].copy(),
-                            symbol=sym,
-                            exchange="NSE",
-                            snapshot_time=now_utc,
-                        )
-                        for sig in decoupling_sigs:
-                            all_detections.append(_oi_iv_decoupling_to_dict(sig, today))
-                    except ValueError as e:
-                        logger.warning("[phase3] OI-IV decoupling skipped for %s: %s", sym, e)
-                    except Exception as e:
-                        logger.error("[phase3] OI-IV decoupling error for %s: %s", sym, e)
+                if df is None or df.empty:
+                    logger.warning("[phase3] Empty chain for %s — skipping", sym)
+                    continue
+
+                # Store snapshot for OI-IV decoupling in future scans
+                snap_rows = _store_chain_snapshot(db, scan_run_id, sym, df, now_utc)
+                logger.info("[phase3] Stored %d chain rows for %s", snap_rows, sym)
+
+                spot_price = float(df["underlying_value"].dropna().iloc[0]) if "underlying_value" in df.columns and df["underlying_value"].notna().any() else 0.0
+                nearest_exp = _nearest_expiry(df)
+                dte = _days_to_expiry(nearest_exp) if nearest_exp else 999
+
+                # ── 1. OI concentration ─────────────────────────────────────
+                try:
+                    signals = detect_oi_concentration(
+                        chain_df=df,
+                        symbol=sym,
+                        exchange="NSE",
+                        snapshot_time=now_utc,
+                    )
+                    for sig in signals:
+                        all_detections.append(_oi_concentration_to_dict(sig, today))
+                except ValueError as e:
+                    logger.warning("[phase3] OI concentration skipped for %s: %s", sym, e)
+                except Exception as e:
+                    logger.error("[phase3] OI concentration error for %s: %s", sym, e)
+
+                # ── 2. OI-IV decoupling (requires previous snapshot) ─────────
+                prev_df = _load_prev_chain_snapshot(db, sym, nearest_exp) if nearest_exp else None
+                if prev_df is not None and not prev_df.empty:
+                    # Only run if IV data is available in both snapshots
+                    has_iv = df["iv"].notna().any() and prev_df["iv"].notna().any()
+                    if has_iv:
+                        try:
+                            decoupling_sigs = detect_oi_iv_decoupling(
+                                current_chain=df[df["expiry"] == nearest_exp].copy(),
+                                prev_chain=prev_df[prev_df["expiry"] == nearest_exp].copy(),
+                                symbol=sym,
+                                exchange="NSE",
+                                snapshot_time=now_utc,
+                            )
+                            for sig in decoupling_sigs:
+                                all_detections.append(_oi_iv_decoupling_to_dict(sig, today))
+                        except ValueError as e:
+                            logger.warning("[phase3] OI-IV decoupling skipped for %s: %s", sym, e)
+                        except Exception as e:
+                            logger.error("[phase3] OI-IV decoupling error for %s: %s", sym, e)
+                    else:
+                        logger.info("[phase3] IV data absent for %s — skipping OI-IV decoupling", sym)
                 else:
-                    logger.info("[phase3] IV data absent for %s — skipping OI-IV decoupling", sym)
-            else:
-                logger.info("[phase3] No prior chain snapshot for %s — OI-IV decoupling needs 2 snapshots", sym)
+                    logger.info("[phase3] No prior chain snapshot for %s — OI-IV decoupling needs 2 snapshots", sym)
 
-            # ── 3. Option pinning — only within PIN_EXPIRY_DAYS_THRESHOLD ─
-            if nearest_exp and dte <= 2:
-                if spot_price > 0:
-                    chain_for_expiry = df[df["expiry"] == nearest_exp].copy()
-                    try:
-                        pin_signal = detect_option_pinning(
-                            chain_df=chain_for_expiry,
-                            symbol=sym,
-                            exchange="NSE",
-                            spot_price=spot_price,
-                            expiry_date=nearest_exp,
-                            snapshot_time=now_utc,
-                        )
-                        if pin_signal:
-                            all_detections.append(_pin_signal_to_dict(pin_signal, today))
-                    except ValueError as e:
-                        logger.warning("[phase3] Option pinning skipped for %s: %s", sym, e)
-                    except Exception as e:
-                        logger.error("[phase3] Option pinning error for %s: %s", sym, e)
+                # ── 3. Option pinning — only within PIN_EXPIRY_DAYS_THRESHOLD ─
+                if nearest_exp and dte <= 2:
+                    if spot_price > 0:
+                        chain_for_expiry = df[df["expiry"] == nearest_exp].copy()
+                        try:
+                            pin_signal = detect_option_pinning(
+                                chain_df=chain_for_expiry,
+                                symbol=sym,
+                                exchange="NSE",
+                                spot_price=spot_price,
+                                expiry_date=nearest_exp,
+                                snapshot_time=now_utc,
+                            )
+                            if pin_signal:
+                                all_detections.append(_pin_signal_to_dict(pin_signal, today))
+                        except ValueError as e:
+                            logger.warning("[phase3] Option pinning skipped for %s: %s", sym, e)
+                        except Exception as e:
+                            logger.error("[phase3] Option pinning error for %s: %s", sym, e)
+                    else:
+                        logger.warning("[phase3] No spot price for %s — cannot run pinning", sym)
                 else:
-                    logger.warning("[phase3] No spot price for %s — cannot run pinning", sym)
-            else:
-                logger.info(
-                    "[phase3] Option pinning skipped for %s: %d days to expiry (threshold ≤2)",
-                    sym, dte
-                )
+                    logger.info(
+                        "[phase3] Option pinning skipped for %s: %d days to expiry (threshold ≤2)",
+                        sym, dte
+                    )
 
-            # ── 4. Basis distortion ──────────────────────────────────────
-            if nearest_exp:
-                fut_sym = _fyers_futures_symbol(sym, nearest_exp)
-                if fut_sym:
-                    try:
-                        fut_quotes = adapter.get_quotes_normalized([fut_sym])
-                        if fut_quotes and spot_price > 0:
-                            fut_ltp = fut_quotes[0].get("ltp", 0) or 0
-                            if fut_ltp > 0:
-                                from app.detection.basis_distortion import detect_basis_distortion
-                                bd_signal = detect_basis_distortion(
-                                    symbol=sym,
-                                    exchange="NSE",
-                                    spot_price=spot_price,
-                                    futures_price=fut_ltp,
-                                    expiry_date=nearest_exp,
-                                    snapshot_time=now_utc,
-                                )
-                                if bd_signal:
-                                    all_detections.append(_basis_distortion_to_dict(bd_signal, today))
-                                # Shadow mode: learned (L1) threshold logged beside the fixed one, never acted on.
-                                from app.services.shadow_service import record_basis_shadow
-                                record_basis_shadow(sym, spot_price, fut_ltp, nearest_exp, now_utc, bd_signal)
+                # ── 4. Basis distortion ──────────────────────────────────────
+                if nearest_exp:
+                    fut_sym = _fyers_futures_symbol(sym, nearest_exp)
+                    if fut_sym:
+                        try:
+                            fut_quotes = adapter.get_quotes_normalized([fut_sym])
+                            if fut_quotes and spot_price > 0:
+                                fut_ltp = fut_quotes[0].get("ltp", 0) or 0
+                                if fut_ltp > 0:
+                                    from app.detection.basis_distortion import detect_basis_distortion
+                                    bd_signal = detect_basis_distortion(
+                                        symbol=sym,
+                                        exchange="NSE",
+                                        spot_price=spot_price,
+                                        futures_price=fut_ltp,
+                                        expiry_date=nearest_exp,
+                                        snapshot_time=now_utc,
+                                    )
+                                    if bd_signal:
+                                        all_detections.append(_basis_distortion_to_dict(bd_signal, today))
+                                    # Shadow mode: learned (L1) threshold logged beside the fixed one, never acted on.
+                                    from app.services.shadow_service import record_basis_shadow
+                                    record_basis_shadow(sym, spot_price, fut_ltp, nearest_exp, now_utc, bd_signal)
+                                else:
+                                    logger.info("[phase3] Futures LTP=0 for %s — basis check skipped", sym)
                             else:
-                                logger.info("[phase3] Futures LTP=0 for %s — basis check skipped", sym)
-                        else:
-                            logger.info("[phase3] No futures quote for %s (%s)", sym, fut_sym)
-                    except Exception as e:
-                        logger.error("[phase3] Basis distortion error for %s: %s", sym, e)
-                else:
-                    logger.warning("[phase3] Could not resolve futures symbol for %s (expiry=%s)", sym, nearest_exp)
+                                logger.info("[phase3] No futures quote for %s (%s)", sym, fut_sym)
+                        except Exception as e:
+                            logger.error("[phase3] Basis distortion error for %s: %s", sym, e)
+                    else:
+                        logger.warning("[phase3] Could not resolve futures symbol for %s (expiry=%s)", sym, nearest_exp)
 
-        except Exception as e:
-            logger.error("[phase3] Unhandled error for %s: %s", sym, e, exc_info=True)
+            except Exception as e:
+                logger.error("[phase3] Unhandled error for %s: %s", sym, e, exc_info=True)
 
     # ── Anomaly scoring — applied to ALL derivative detections ───────────────
     # OHLCVScorer is rule-only: ml_anomaly_score=None, score_method="rule_only"

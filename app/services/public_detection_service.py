@@ -8,6 +8,7 @@ dicts; it does not create alerts (the Phase F daily case list does).
 """
 from __future__ import annotations
 
+import logging
 import math
 from datetime import date, timedelta
 
@@ -15,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from app.detection import pump_lifecycle
+from app.detection.near_miss import FRACTION as NEAR_MISS_FRACTION
 from app.detection import threshold_registry as reg
 from app.detection.bulk_deal_roundtrip import detect_bulk_deal_roundtrips
 from app.detection.circuit_streaks import detect_circuit_streak, upper_circuit_days
@@ -23,6 +25,8 @@ from app.detection.volume_delivery_divergence import detect_volume_delivery_dive
 
 PUMP_KB = "pump_lifecycle"
 CRORE = 1e7
+
+logger = logging.getLogger(__name__)
 
 
 def _signal_dict(s) -> dict:
@@ -48,6 +52,42 @@ def _history(ms, day: date, days_back: int) -> pd.DataFrame:
 
 
 def run_public_detectors(platform, day: date) -> dict:
+    """The real-day run: near-misses are captured and stored (detector_candidates, source 'eod'); results are
+    exactly those of _run."""
+    from app.detection import near_miss
+    with near_miss.capture() as near:
+        out = _run(platform, day)
+    out["near_misses"] = _store_near_misses(near)
+    return out
+
+
+def _store_near_misses(near: list) -> int:
+    if not near:
+        return 0
+    try:
+        from app.db.session import SessionLocal
+        from app.services import threshold_service
+        db = SessionLocal()
+        try:
+            return threshold_service.log_symbol_near_misses(db, near, source="eod")
+        finally:
+            db.close()
+    except Exception as e:          # near-miss logging must never break the daily cycle
+        logger.warning("EOD near-miss logging skipped: %s", e)
+        return 0
+
+
+def _segments(hist: pd.DataFrame) -> dict:
+    """Threshold segment per scrip: liquidity bucket of its median daily volume | equity."""
+    from app.nirikshak_ai.schema import liquidity_bucket
+    from app.services.threshold_service import segment
+    if "log_volume" not in hist:
+        return {}
+    med = hist.groupby("symbol")["log_volume"].median()
+    return {sym: segment(liquidity_bucket(math.exp(v)) if pd.notna(v) else None, "equity") for sym, v in med.items()}
+
+
+def _run(platform, day: date) -> dict:
     ms, kb = platform.market_store, platform.model_store
     # Memory: read only what each check needs (the full long history only on announcement days);
     # results are the same as reading the whole long window at once.
@@ -57,14 +97,15 @@ def run_public_detectors(platform, day: date) -> dict:
     if hist.empty:
         return {"day": day.isoformat(), "signals": [], "note": "no CM bhavcopy stored for this day"}
     today = hist[hist["date"] == day]
+    seg = _segments(hist)
     long_days = [d for d in ms.dates("cm_bhavcopy") if d <= day][-long_n:]
     turnover_cr = (ms.read("cm_bhavcopy", long_days[0], day, columns=["symbol", "turnover"])
                    .groupby("symbol")["turnover"].median() / CRORE)
 
     # 1. volume–delivery divergence (needs L1 residuals)
     if "log_volume_pz" in today:
-        rows = [{**r, "day": day, "volume": math.exp(r["log_volume"]) if pd.notna(r.get("log_volume")) else None}
-                for r in today.to_dict("records")]
+        rows = [{**r, "day": day, "volume": math.exp(r["log_volume"]) if pd.notna(r.get("log_volume")) else None,
+                 "segment": seg.get(r["symbol"])} for r in today.to_dict("records")]
         signals += detect_volume_delivery_divergence(rows)
 
     # 2. bulk / block round trips completing today
@@ -72,7 +113,7 @@ def run_public_detectors(platform, day: date) -> dict:
     lo = day - timedelta(days=reg.get("bulk_roundtrip_days"))
     for ds in ("bulk_deals", "block_deals"):
         df = ms.read(ds, lo, day)
-        deals += [{**r, "day": r["date"]} for r in df.to_dict("records")]
+        deals += [{**r, "day": r["date"], "segment": seg.get(r["symbol"])} for r in df.to_dict("records")]
     signals += detect_bulk_deal_roundtrips(deals, day)
 
     # 3. pump lifecycle — state in the KB, stepped once per day
@@ -81,7 +122,8 @@ def run_public_detectors(platform, day: date) -> dict:
         inst = kb_state["instruments"]
         for r in today.to_dict("records"):
             st, sig = pump_lifecycle.step(r["symbol"], inst.get(r["symbol"], pump_lifecycle.new_state()),
-                                          {**r, "day": day}, float(turnover_cr.get(r["symbol"], np.inf)))
+                                          {**r, "day": day, "segment": seg.get(r["symbol"])},
+                                          float(turnover_cr.get(r["symbol"], np.inf)))
             if st["state"] == "dormant" and not any(x["vz"] >= 1 for x in st["recent"]):
                 inst.pop(r["symbol"], None)            # keep the KB small: quiet dormant instruments aren't stored
             else:
@@ -97,14 +139,14 @@ def run_public_detectors(platform, day: date) -> dict:
     uc = {s: len(upper_circuit_days(g.to_dict("records"))) for s, g in recent.groupby("symbol")}
     group_of = today.set_index("symbol")["peer_group"].to_dict() if "peer_group" in today else {}
     for s, n_hits in uc.items():
-        if n_hits < reg.get("circuit_streak_min_hits"):
-            continue
+        if n_hits < NEAR_MISS_FRACTION * reg.get("circuit_streak_min_hits", seg.get(s)):
+            continue          # (near-misses still reach the detector, which doesn't fire on them)
         g = group_of.get(s, -1)
         peers = [p for p, pg in group_of.items() if pg == g and p != s] if g is not None and g >= 0 else \
             [p for p in uc if p != s]
         rate = (sum(uc.get(p, 0) for p in peers) / (len(peers) * len(recent_days))) if peers else 0.0
         sig = detect_circuit_streak(s, recent[recent["symbol"] == s].to_dict("records"),
-                                    float(turnover_cr.get(s, np.inf)), rate)
+                                    float(turnover_cr.get(s, np.inf)), rate, segment=seg.get(s))
         if sig:
             signals.append(sig)
 
@@ -121,6 +163,6 @@ def run_public_detectors(platform, day: date) -> dict:
                 continue
             signals += detect_pre_announcement(
                 sym, rets[sym].dropna(), market, vz[sym] if sym in vz else pd.Series(dtype=float),
-                [{"day": day, "category": c} for c in g["category"]])
+                [{"day": day, "category": c} for c in g["category"]], segment=seg.get(sym))
 
     return {"day": day.isoformat(), "signals": [_signal_dict(s) for s in signals]}

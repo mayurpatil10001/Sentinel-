@@ -95,6 +95,7 @@ class Steps:
     recent_inputs: Callable[[date, int], list] = lambda day, n: []   # DayData of the n learnable days before day
     case_signals: Optional[Callable] = None          # (DayData, L1 result) → L2 signals computable on EOD data
     fusion_weights: Optional[Callable[[], dict]] = None   # current L5 fusion weights (learned from verdicts) or fixed
+    near_miss_sink: Optional[Callable[[list], None]] = None   # stores near-misses from the REAL day's EOD rule checks
 
 
 def _state_ok(brain: Brain) -> bool:
@@ -167,7 +168,12 @@ class DailyLoop:
         signals = list(self.steps.signals(day))
         if self.steps.case_signals is not None:            # EOD rule checks (e.g. basis_distortion) on today's data
             seen = {(s["symbol"], s["detector"]) for s in signals}
-            for s in self.steps.case_signals(dd, res.l1):
+            from app.detection import near_miss       # real day only: benchmark copies never capture
+            with near_miss.capture() as near:
+                real_day = list(self.steps.case_signals(dd, res.l1))
+            if near and self.steps.near_miss_sink is not None:
+                self.steps.near_miss_sink(near)
+            for s in real_day:
                 if (s["symbol"], s["detector"]) not in seen:
                     signals.append({**s, "explanation": s.get("explanation", f"{s['detector']} rule fired")})
         cases = self._cases(res, signals)

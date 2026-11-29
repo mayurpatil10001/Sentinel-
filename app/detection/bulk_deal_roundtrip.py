@@ -12,6 +12,7 @@ import re
 from collections import defaultdict
 from datetime import date
 
+from app.detection import near_miss
 from app.detection import threshold_registry as reg
 from app.detection.public_common import PUBLIC_DATA_NOTE, PublicSignal, clamp01, severity
 
@@ -26,7 +27,7 @@ def normalise_client(name: str) -> str:
 
 def detect_bulk_deal_roundtrips(deals: list[dict], as_of: date) -> list[PublicSignal]:
     """Round trips whose later leg is on or before `as_of` and within the window. One signal per client+scrip."""
-    window, min_match = reg.get("bulk_roundtrip_days"), reg.get("bulk_roundtrip_min_match")
+    window = reg.get("bulk_roundtrip_days")
     legs = defaultdict(lambda: {"BUY": [], "SELL": []})
     for d in deals:
         side = str(d["side"]).upper()
@@ -34,7 +35,9 @@ def detect_bulk_deal_roundtrips(deals: list[dict], as_of: date) -> list[PublicSi
             legs[(normalise_client(d["client_name"]), d["symbol"])][side].append(d)
     out = []
     for (client, symbol), sides in sorted(legs.items()):
-        best = None
+        best, near = None, None
+        seg = next((d.get("segment") for d in sides["BUY"] + sides["SELL"] if d.get("segment")), None)
+        min_match = reg.get("bulk_roundtrip_min_match", seg)
         for b in sides["BUY"]:
             for s in sides["SELL"]:
                 gap = abs((s["day"] - b["day"]).days)
@@ -43,10 +46,14 @@ def detect_bulk_deal_roundtrips(deals: list[dict], as_of: date) -> list[PublicSi
                 small, large = sorted((float(b["quantity"]), float(s["quantity"])))
                 match = small / large
                 if match < min_match:
+                    near = match if near is None else max(near, match)
                     continue
                 cand = (match, -gap, b, s)
                 best = cand if best is None or cand[:2] > best[:2] else best
         if best is None:
+            if near is not None:
+                near_miss.record(NAME, "bulk_roundtrip_min_match", near, min_match, as_of,
+                                 {"client": client, "match": round(near, 4)}, symbol=symbol, segment=seg)
             continue
         match, neg_gap, b, s = best
         gap = -neg_gap

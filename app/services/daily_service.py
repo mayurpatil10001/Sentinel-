@@ -30,6 +30,11 @@ def config() -> dict:
     return yaml.safe_load(_CONFIG.read_text(encoding="utf-8")) or {}
 
 
+def _store_near_misses(near: list) -> None:
+    from app.services.public_detection_service import _store_near_misses as store
+    store(near)
+
+
 def _fusion_weights() -> dict:
     """The AI engine's current L5 fusion weights (fixed formula until learned from verdicts)."""
     from app.db.session import SessionLocal
@@ -99,7 +104,7 @@ def build_steps(platform, ingest: Optional[Callable[[date], None]] = None, verdi
                  write_scores=write_scores, signals=signals, quiet_inputs=quiet_inputs, verdict_count=verdicts,
                  recent_inputs=recent_inputs,
                  case_signals=make_case_signals(normality_service.calendar_config(platform.data_dir)),
-                 fusion_weights=_fusion_weights)
+                 fusion_weights=_fusion_weights, near_miss_sink=_store_near_misses)
 
 
 CLAIM_TTL = timedelta(minutes=5)       # a running claim without a heartbeat this long = crashed

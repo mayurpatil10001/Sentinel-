@@ -320,6 +320,35 @@ THRESHOLDS: Dict[str, Dict[str, Any]] = {
         "validated": False,
         "notes": '... or mean log-volume z vs peers in the window at least this (with a positive CAR).',
     },
+    # ── Derivative detectors (were module constants; same values, now resolvable per segment) ──
+    "basis_deviation_threshold": {
+        "value": 0.005,
+        "basis": "UNVALIDATED_HEURISTIC",
+        "citation": "none",
+        "validated": False,
+        "notes": "Basis distortion: |futures − fair value| / spot at least this (0.5 %). = BASIS_DEVIATION_THRESHOLD.",
+    },
+    "oi_concentration_threshold": {
+        "value": 0.35,
+        "basis": "UNVALIDATED_HEURISTIC",
+        "citation": "none",
+        "validated": False,
+        "notes": "OI concentration (advanced): one strike's share of the expiry/type OI at least this. = OI_CONCENTRATION_THRESHOLD.",
+    },
+    "oi_iv_decoupling_threshold": {
+        "value": 0.30,
+        "basis": "UNVALIDATED_HEURISTIC",
+        "citation": "none",
+        "validated": False,
+        "notes": "OI–IV decoupling: |OI change| and opposite IV move at least this. = OI_IV_DECOUPLING_THRESHOLD.",
+    },
+    "pin_distance_threshold": {
+        "value": 0.005,
+        "basis": "UNVALIDATED_HEURISTIC",
+        "citation": "none",
+        "validated": False,
+        "notes": "Option pinning: spot within this share of the max-OI strike (AT MOST — a stricter value is smaller). = PIN_DISTANCE_THRESHOLD.",
+    },
     "l1_basis_k": {
         "value": 3.0,
         "basis": "UNVALIDATED_HEURISTIC",
@@ -344,7 +373,20 @@ ADAPTABLE: Dict[str, str] = {        # pattern_type → its firing threshold
     "momentum_reversal": "pump_runup_3d_pct",
     "oi_concentration": "oi_conc_medium",
     "sustained_volume": "sustained_vol_ratio",
+    # end-of-day public-data detectors (PublicSignal names)
+    "volume_delivery_divergence": "vdd_volume_z",
+    "bulk_deal_roundtrip": "bulk_roundtrip_min_match",
+    "circuit_streak": "circuit_streak_min_hits",
+    "pre_announcement": "preann_t_stat",
+    "pump_lifecycle": "pump_markup_return_z_sum",
+    # derivative detectors
+    "basis_distortion": "basis_deviation_threshold",
+    "oi_concentration_advanced": "oi_concentration_threshold",
+    "oi_iv_decoupling": "oi_iv_decoupling_threshold",
+    "option_pinning": "pin_distance_threshold",
 }
+# "<=" thresholds fire when the value is AT MOST the threshold: stricter = smaller, near-miss = just above it.
+SENSE: Dict[str, str] = {"pin_distance_threshold": "<="}
 _LIMITS = {
     "volume_spike_medium_x": (2.0, 4.5),   # high tier is 5.0
     "zscore_medium": (3.0, 5.0),           # high tier is 5.5
@@ -352,12 +394,22 @@ _LIMITS = {
     "pump_runup_3d_pct": (3.5, 10.0),
     "oi_conc_medium": (0.5, 0.75),         # high tier is 0.8
     "sustained_vol_ratio": (1.5, 3.0),
+    "vdd_volume_z": (2.0, 4.5),
+    "bulk_roundtrip_min_match": (0.3, 0.8),
+    "circuit_streak_min_hits": (2.0, 5.0),
+    "preann_t_stat": (1.8, 4.0),
+    "pump_markup_return_z_sum": (3.0, 8.0),
+    "basis_deviation_threshold": (0.003, 0.01),
+    "oi_concentration_threshold": (0.25, 0.6),
+    "oi_iv_decoupling_threshold": (0.2, 0.5),
+    "pin_distance_threshold": (0.003, 0.01),
 }
 for _name, _e in THRESHOLDS.items():
     _lo, _hi = _LIMITS.get(_name, (_e["value"], _e["value"]))
     _e.setdefault("min", _lo)
     _e.setdefault("max", _hi)
     _e.setdefault("max_step_pct", 10.0)
+    _e.setdefault("sense", SENSE.get(_name, ">="))
 
 # ---------------------------------------------------------------------------
 # Convenience accessors
@@ -393,6 +445,11 @@ def set_adapted(mapping: Dict[tuple, float]) -> None:
 
 def adapted() -> Dict[tuple, float]:
     return dict(_ADAPTED)
+
+
+def segment_key(bucket, instrument_type) -> str:
+    """A threshold segment: liquidity bucket | instrument type ('unknown' when not known)."""
+    return f"{bucket or 'unknown'}|{(instrument_type or 'unknown')}"
 
 
 @_contextmanager

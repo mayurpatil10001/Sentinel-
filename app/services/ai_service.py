@@ -537,11 +537,18 @@ def ai_label(probability, status, trained_n, kb_version, needed: int = 30) -> st
     return f"— ({trained_n or 0}/{needed} verdicts)"
 
 
-def review_queue(db: Session, limit: int = 200) -> dict:
+QUEUE_ORDERS = ("uncertain", "urgent")
+
+
+def review_queue(db: Session, limit: int = 200, order: str = "uncertain") -> dict:
     """
-    Open alerts without an effective verdict, most uncertain first (AI probability closest to 0.5; a pattern
-    the AI isn't trained for counts as fully uncertain), then by case_priority (L5 fusion), then severity.
+    Open alerts without an effective verdict.
+      order="uncertain" (default, best for teaching the AI): AI probability closest to 0.5 first (a pattern the
+                        AI isn't trained for counts as fully uncertain), then case_priority, then severity.
+      order="urgent":   case_priority (L5 fusion) first, then severity.
     """
+    if order not in QUEUE_ORDERS:
+        raise ValueError(f"order must be one of {QUEUE_ORDERS}")
     eng = get_engine(db)
     rescore_open(db)
     done = {r[0] for r in db.query(Verdict.alert_id).distinct()}
@@ -558,11 +565,12 @@ def review_queue(db: Session, limit: int = 200) -> dict:
                      "ai_probability": p, "ai_status": a.ai_status, "ai_trained_n": a.ai_trained_n,
                      "ai": ai_label(p, a.ai_status, a.ai_trained_n, a.ai_kb_version, eng.models.min_verdicts),
                      "source": a.source, "uncertainty": round(unc, 4),
-                     "_rank": (unc, -pr["case_priority"], SEVERITY_RANK.get(a.severity, 9), a.id)})
+                     "_rank": ((unc, -pr["case_priority"], SEVERITY_RANK.get(a.severity, 9), a.id) if order == "uncertain"
+                               else (-pr["case_priority"], SEVERITY_RANK.get(a.severity, 9), unc, a.id))})
     rows.sort(key=lambda r: r.pop("_rank"))
     st = eng.status()
     return {"rows": rows[:limit], "total": len(rows), "learned": st["learned"], "learned_demo": st["learned_demo"],
-            "kb_version": eng.kb_version, "frozen": bool(eng.frozen), "fusion": st["fusion"]}
+            "kb_version": eng.kb_version, "frozen": bool(eng.frozen), "fusion": st["fusion"], "order": order}
 
 
 def breakdown_text(br: dict) -> str:

@@ -9,6 +9,7 @@ delivery_pct_pz, delivery_pct, delivery_pct_mu, volume).
 """
 from __future__ import annotations
 
+from app.detection import near_miss
 from app.detection import threshold_registry as reg
 from app.detection.public_common import PUBLIC_DATA_NOTE, PublicSignal, clamp01, finite, severity
 
@@ -16,11 +17,15 @@ NAME = "volume_delivery_divergence"
 
 
 def detect_volume_delivery_divergence(rows: list[dict]) -> list[PublicSignal]:
-    vz_min, dz_max = reg.get("vdd_volume_z"), reg.get("vdd_delivery_z")
     out = []
     for r in rows:
+        seg = r.get("segment")                     # adapted thresholds apply per segment (base otherwise)
+        vz_min, dz_max = reg.get("vdd_volume_z", seg), reg.get("vdd_delivery_z", seg)
         vz, dz = r.get("log_volume_pz"), r.get("delivery_pct_pz")
         if not finite(vz, dz) or vz < vz_min or dz > dz_max:
+            if finite(vz, dz) and dz <= dz_max:     # delivery side met, volume just short
+                near_miss.record(NAME, "vdd_volume_z", vz, vz_min, r["day"],
+                                 {"log_volume_pz": vz, "delivery_pct_pz": dz}, symbol=r["symbol"], segment=seg)
             continue
         score = clamp01(0.4 + 0.1 * (vz - vz_min) + 0.1 * (dz_max - dz))
         expl = (f"{r['symbol']}: volume {vz:.1f}σ above its usual level versus peers while delivery % "

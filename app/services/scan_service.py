@@ -288,8 +288,17 @@ def _run_scan(
     # Run OI concentration, OI-IV decoupling, option pinning, basis distortion
     # for NIFTY50/BANKNIFTY/FINNIFTY using the full app/detection/ detector set.
     try:
+        from app.detection import near_miss
         from app.detection.fyers_adapters import run_derivative_detectors
-        deriv_dets = run_derivative_detectors(adapter, db, scan_run_id=scan_id)
+        with near_miss.capture() as deriv_near:
+            deriv_dets = run_derivative_detectors(adapter, db, scan_run_id=scan_id)
+        if deriv_near:
+            try:      # derivative near-misses (never alerts), tagged with this scan's data source
+                from app.services import threshold_service
+                threshold_service.log_symbol_near_misses(db, deriv_near, source=source)
+            except Exception as e:
+                db.rollback()
+                logger.warning("Derivative near-miss logging failed: %s", e)
         for d in deriv_dets:
             # Derivative detections are keyed to the index instrument in DB
             sym_key = d.get("underlying", "")

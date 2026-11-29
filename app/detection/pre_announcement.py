@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import pandas as pd
 
+from app.detection import near_miss
 from app.detection import threshold_registry as reg
 from app.detection.public_common import PUBLIC_DATA_NOTE, PublicSignal, clamp01, finite, severity
 
@@ -28,11 +29,11 @@ def is_price_sensitive(category: str) -> bool:
 
 
 def detect_pre_announcement(symbol: str, stock_ret: pd.Series, market_ret: pd.Series, volume_z: pd.Series,
-                            announcements: list[dict]) -> list[PublicSignal]:
+                            announcements: list[dict], segment: str = None) -> list[PublicSignal]:
     from app.harm_estimation.event_study import compute_abnormal_returns, compute_car, fit_market_model
 
     n, est = reg.get("preann_window_days"), reg.get("preann_estimation_days")
-    t_min, vz_min = reg.get("preann_t_stat"), reg.get("preann_volume_z")
+    t_min, vz_min = reg.get("preann_t_stat", segment), reg.get("preann_volume_z", segment)
     days = list(stock_ret.index)
     out, seen = [], set()
     for a in sorted(announcements, key=lambda a: a["day"]):
@@ -54,6 +55,10 @@ def detect_pre_announcement(symbol: str, stock_ret: pd.Series, market_ret: pd.Se
         by_return = finite(car.t_stat) and car.t_stat >= t_min
         by_volume = finite(mean_vz) and mean_vz >= vz_min and car.car_central > 0
         if not (by_return or by_volume):
+            if finite(car.t_stat) and car.t_stat > 0:
+                near_miss.record(NAME, "preann_t_stat", car.t_stat, t_min, a["day"],
+                                 {"car_t_stat": float(car.t_stat), "category": a.get("category")},
+                                 symbol=symbol, segment=segment)
             continue
         score = clamp01(0.35 + 0.1 * max(0.0, car.t_stat - t_min) + (0.15 if by_volume else 0.0)
                         + (0.15 if by_return else 0.0))

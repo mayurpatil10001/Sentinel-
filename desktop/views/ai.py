@@ -116,10 +116,14 @@ class ReviewQueueView(_AiView):
         self.selected = None
         self.reviewed = 0
         self.banner = self._demo_banner()
-        self.info = _note("Open alerts without a verdict, most uncertain first (AI probability closest to 50 %; "
-                          "patterns the AI isn't trained for count as fully uncertain), then by case "
-                          "priority (detector, anomaly, AI and weak-label heads, persistence — breakdown shown). "
-                          + AI_MEANING + " Keys 1 / 2 / 3 write a verdict.")
+        self.order = QComboBox()
+        self.order.addItem("Most uncertain first (best for teaching the AI)", "uncertain")
+        self.order.addItem("Most urgent first (case priority)", "urgent")
+        self.order.setToolTip("Uncertain: AI probability closest to 50 % first (untrained patterns count as fully "
+                              "uncertain), then case priority. Urgent: case priority first (detector, anomaly, AI "
+                              "and weak-label heads, persistence — breakdown shown).")
+        self.order.currentIndexChanged.connect(lambda _: self.refresh())
+        self.info = _note("Open alerts without a verdict. " + AI_MEANING + " Keys 1 / 2 / 3 write a verdict.")
         self.counts = QLabel("")
         self.table, self.model, self.proxy = make_table(QUEUE_COLUMNS)
         self.table.setSortingEnabled(False)            # keep the uncertainty order
@@ -138,7 +142,12 @@ class ReviewQueueView(_AiView):
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
         lay = QVBoxLayout(self)
-        lay.addWidget(_title("Review Queue"))
+        head = QHBoxLayout()
+        head.addWidget(_title("Review Queue"))
+        head.addStretch(1)
+        head.addWidget(QLabel("Order"))
+        head.addWidget(self.order)
+        lay.addLayout(head)
         lay.addWidget(self.banner)
         lay.addWidget(self.info)
         lay.addWidget(self.counts)
@@ -146,7 +155,7 @@ class ReviewQueueView(_AiView):
         self._shortcuts(self, self.write_verdict)
 
     def refresh(self) -> None:
-        self.load(_ai().review_queue, on_result=self._show)
+        self.load(_ai().review_queue, order=self.order.currentData(), on_result=self._show)
 
     def _show(self, q: dict) -> None:
         self.model.set_rows(q["rows"])
@@ -220,7 +229,8 @@ class NearMissView(_AiView):
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
         self.info = _note("Near-misses: checks whose key value reached at least 70 % of the threshold but did not "
-                          "fire. They are NOT alerts. Reviewing a random sample is the only way to learn that a "
+                          "fire — from the live scan, the end-of-day public-data detectors (source eod) and the "
+                          "derivative detectors. They are NOT alerts. Reviewing a random sample is the only way to learn that a "
                           "threshold is too strict; reviews feed threshold proposals, not the AI estimate.")
         self.sample_btn = QPushButton("New random sample")
         self.sample_btn.clicked.connect(self.refresh)

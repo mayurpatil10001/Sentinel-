@@ -494,10 +494,12 @@ class DetectorCandidate(Base):
     """
 
     __tablename__ = "detector_candidates"
-    __table_args__ = (UniqueConstraint("instrument_id", "threshold_name", "event_date", name="uq_candidate_day"),)
+    __table_args__ = (UniqueConstraint("symbol", "threshold_name", "event_date", name="uq_candidate_symbol_day"),)
 
     id = Column(String(36), primary_key=True, default=gen_uuid)
-    instrument_id = Column(String(36), ForeignKey("instruments.id"), nullable=False, index=True)
+    symbol = Column(String(64), nullable=False, index=True)
+    # NULL for end-of-day scrips that have no instrument row (they are identified by symbol)
+    instrument_id = Column(String(36), ForeignKey("instruments.id"), nullable=True, index=True)
     pattern_type = Column(String(64), nullable=False)
     threshold_name = Column(String(64), nullable=False)
     segment = Column(String(64), nullable=False)

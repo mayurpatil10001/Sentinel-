@@ -57,9 +57,40 @@ def init_db(bind=None):
     _safe_migrate_columns(bind)
 
 
+def _migrate_detector_candidates(bind) -> None:
+    """
+    detector_candidates gained `symbol` (EOD near-misses) and a nullable instrument_id. SQLite can't change a
+    column's nullability, so an older table is rebuilt by COPYING every row (symbol filled from instruments);
+    nothing is dropped before the copy has succeeded, all in one transaction.
+    """
+    insp = inspect(bind)
+    if "detector_candidates" not in insp.get_table_names():
+        return
+    if "symbol" in {c["name"] for c in insp.get_columns("detector_candidates")}:
+        return
+    from app.db.models import DetectorCandidate
+    cols = ["id", "instrument_id", "pattern_type", "threshold_name", "segment", "value", "threshold_value",
+            "event_date", "evidence", "source", "created_at", "review_label", "reviewer", "review_notes", "reviewed_at"]
+    with bind.begin() as conn:
+        conn.execute(text("ALTER TABLE detector_candidates RENAME TO detector_candidates_pre_symbol"))
+        for ix in inspect(conn).get_indexes("detector_candidates_pre_symbol"):
+            conn.execute(text(f'DROP INDEX IF EXISTS "{ix["name"]}"'))
+        DetectorCandidate.__table__.create(conn)
+        conn.execute(text(
+            f"INSERT INTO detector_candidates (symbol, {', '.join(cols)}) "
+            f"SELECT COALESCE(i.symbol, o.instrument_id), {', '.join('o.' + c for c in cols)} "
+            "FROM detector_candidates_pre_symbol o LEFT JOIN instruments i ON i.id = o.instrument_id"))
+        n_old = conn.execute(text("SELECT COUNT(*) FROM detector_candidates_pre_symbol")).scalar()
+        n_new = conn.execute(text("SELECT COUNT(*) FROM detector_candidates")).scalar()
+        if n_old != n_new:
+            raise RuntimeError(f"detector_candidates migration copied {n_new} of {n_old} rows; rolled back")
+        conn.execute(text("DROP TABLE detector_candidates_pre_symbol"))
+
+
 def _safe_migrate_columns(bind=None):
     """Ensure newly added columns exist in older SQLite database files."""
     bind = bind or engine
+    _migrate_detector_candidates(bind)
     inspector = inspect(bind)
     existing_tables = inspector.get_table_names()
 

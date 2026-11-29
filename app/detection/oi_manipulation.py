@@ -54,6 +54,9 @@ No synthetic fallback — raises if input is empty.
 """
 
 import logging
+
+from app.detection import near_miss
+from app.detection import threshold_registry as reg
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
@@ -180,6 +183,7 @@ def detect_oi_concentration(
 
     HARD RULE #1: raises ValueError if chain_df is empty (no synthetic fallback).
     """
+    conc_thr = reg.get("oi_concentration_threshold")   # registry (segment-aware); base = OI_CONCENTRATION_THRESHOLD
     if chain_df is None or len(chain_df) == 0:
         raise ValueError(
             f"OI concentration detector received empty chain for {symbol}. "
@@ -214,7 +218,11 @@ def detect_oi_concentration(
             continue
 
         ratio = strike_oi / total_oi
-        if ratio < OI_CONCENTRATION_THRESHOLD:
+        if ratio < conc_thr:
+            near_miss.record("oi_concentration_advanced", "oi_concentration_threshold", ratio, conc_thr,
+                             snapshot_time.date(), {"expiry": str(expiry), "option_type": str(opt_type),
+                                                    "strike": float(max_row["strike"]), "strike_oi": strike_oi,
+                                                    "total_oi": total_oi}, symbol=symbol)
             continue
 
         underlying = float(
@@ -229,7 +237,7 @@ def detect_oi_concentration(
         # Concentration at deep OTM strikes is MORE suspicious (no hedging rationale)
         # than concentration near ATM (which has natural clustering).
         atm_discount = max(0.0, 1.0 - abs(moneyness) / 20.0)
-        concentration_score = min((ratio - OI_CONCENTRATION_THRESHOLD) / (1.0 - OI_CONCENTRATION_THRESHOLD), 1.0)
+        concentration_score = min((ratio - conc_thr) / (1.0 - conc_thr), 1.0)
         # Deep OTM concentration is MORE suspicious → invert atm_discount
         otm_suspicion = 1.0 - atm_discount if abs(moneyness) > 10 else 0.3
         score = min(1.0, 0.60 * concentration_score + 0.40 * otm_suspicion)
@@ -246,7 +254,7 @@ def detect_oi_concentration(
             f"(expiry {expiry_str}): strike {strike:,.0f} holds "
             f"{ratio*100:.1f}% of total {opt_type} chain OI "
             f"({strike_oi:,} / {total_oi:,} contracts). "
-            f"Threshold: {OI_CONCENTRATION_THRESHOLD*100:.0f}%. "
+            f"Threshold: {conc_thr*100:.0f}%. "
             f"Strike is {abs(moneyness):.1f}% {moneyness_desc} "
             f"(spot: {underlying:,.2f}). "
             f"High OI concentration in a {'deep OTM' if abs(moneyness) > 10 else 'near ATM'} "
@@ -310,6 +318,7 @@ def detect_oi_iv_decoupling(
 
     HARD RULE #1: raises ValueError if either DataFrame is empty.
     """
+    dec_thr = reg.get("oi_iv_decoupling_threshold")   # registry (segment-aware); base = OI_IV_DECOUPLING_THRESHOLD
     for name, df in [("current_chain", current_chain), ("prev_chain", prev_chain)]:
         if df is None or len(df) == 0:
             raise ValueError(
@@ -340,7 +349,9 @@ def detect_oi_iv_decoupling(
             continue
 
         oi_change_pct = oi_change / prev_oi
-        if abs(oi_change_pct) < OI_IV_DECOUPLING_THRESHOLD:
+        if abs(oi_change_pct) < dec_thr:
+            near_miss.record("oi_iv_decoupling", "oi_iv_decoupling_threshold", abs(oi_change_pct), dec_thr,
+                             snapshot_time.date(), {"oi_change_pct": round(oi_change_pct, 4)}, symbol=symbol)
             continue  # OI change too small to be interesting
 
         prev_iv = float(row["iv_prev"])
@@ -353,8 +364,8 @@ def detect_oi_iv_decoupling(
         # Decoupling: OI growing (buyers adding long positions) while IV FALLING
         # IV falling while OI grows means writers (sellers) are dominant —
         # unusual in a strong directional move. This suggests structural positioning.
-        oi_growing = oi_change_pct >= OI_IV_DECOUPLING_THRESHOLD
-        iv_falling_while_oi_growing = oi_growing and iv_change_pct <= -OI_IV_DECOUPLING_THRESHOLD
+        oi_growing = oi_change_pct >= dec_thr
+        iv_falling_while_oi_growing = oi_growing and iv_change_pct <= -dec_thr
 
         if not iv_falling_while_oi_growing:
             continue
@@ -374,8 +385,8 @@ def detect_oi_iv_decoupling(
             f"OI growth while IV falls implies writers (option sellers) are "
             f"dominant — consistent with structural positioning (e.g. pinning, "
             f"spread strategies) rather than directional speculation. "
-            f"Threshold: OI change >= {OI_IV_DECOUPLING_THRESHOLD*100:.0f}% "
-            f"and IV move >= {OI_IV_DECOUPLING_THRESHOLD*100:.0f}% in opposite direction. "
+            f"Threshold: OI change >= {dec_thr*100:.0f}% "
+            f"and IV move >= {dec_thr*100:.0f}% in opposite direction. "
             f"Label: HEURISTIC — analyst review required."
         )
 

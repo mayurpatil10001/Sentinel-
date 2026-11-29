@@ -65,28 +65,13 @@ logger = logging.getLogger(__name__)
 # Near-misses (build-prompt Phase 6): a check whose key value reached >= 70 % of its threshold but did not
 # fire. Recorded only while a capture is active (scan_service), never an alert; detection is unchanged.
 # ---------------------------------------------------------------------------
-import contextvars
-from contextlib import contextmanager
-
-NEAR_MISS_FRACTION = 0.7
-_near_buffer = contextvars.ContextVar("near_misses", default=None)
-
-
-@contextmanager
-def capture_near_misses():
-    buf: List[Dict] = []
-    tok = _near_buffer.set(buf)
-    try:
-        yield buf
-    finally:
-        _near_buffer.reset(tok)
+from app.detection import near_miss as _nm
+from app.detection.near_miss import FRACTION as NEAR_MISS_FRACTION, capture as capture_near_misses  # noqa: F401
 
 
 def _near(pattern: str, threshold: str, value: float, thr: float, event_date, evidence: Dict) -> None:
-    buf = _near_buffer.get()
-    if buf is not None and thr and abs(value) >= NEAR_MISS_FRACTION * abs(thr):
-        buf.append({"pattern_type": pattern, "threshold_name": threshold, "value": float(value),
-                    "threshold_value": float(thr), "event_date": event_date, "evidence": evidence})
+    _nm.record(pattern, threshold, value, thr, event_date, evidence)
+
 
 # ---------------------------------------------------------------------------
 # Config

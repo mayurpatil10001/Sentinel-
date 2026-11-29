@@ -59,6 +59,9 @@ No synthetic fallback — raises if inputs are missing.
 """
 
 import logging
+
+from app.detection import near_miss
+from app.detection import threshold_registry as reg
 from dataclasses import dataclass
 from datetime import datetime, date
 from typing import Optional
@@ -137,7 +140,7 @@ def detect_basis_distortion(
     expiry_date: date,
     snapshot_time: datetime,
     risk_free_rate: float = RISK_FREE_RATE,
-    basis_deviation_threshold: float = BASIS_DEVIATION_THRESHOLD,
+    basis_deviation_threshold: Optional[float] = None,
 ) -> Optional[BasisDistortionSignal]:
     """
     Detect if a futures contract is trading materially outside its theoretical
@@ -173,6 +176,8 @@ def detect_basis_distortion(
     HARD RULE #1: raises ValueError for invalid inputs (no synthetic fallback).
     HARD RULE #3: returned signal includes full explanation of the calculation.
     """
+    if basis_deviation_threshold is None:      # registry (segment-aware); base = BASIS_DEVIATION_THRESHOLD
+        basis_deviation_threshold = reg.get("basis_deviation_threshold")
     import math
 
     # NaN inputs must be rejected explicitly: NaN comparisons (e.g. NaN <= 0)
@@ -219,6 +224,9 @@ def detect_basis_distortion(
     deviation_pct = abs(basis_deviation) / spot_price
 
     if deviation_pct < basis_deviation_threshold:
+        near_miss.record("basis_distortion", "basis_deviation_threshold", deviation_pct, basis_deviation_threshold,
+                         snapshot_time.date(), {"spot": spot_price, "futures": futures_price,
+                                                "expiry": str(expiry_date)}, symbol=symbol)
         return None
 
     direction = (

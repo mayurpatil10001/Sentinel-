@@ -33,7 +33,7 @@ def cfg() -> dict:
 
 
 def segment(bucket, instrument_type) -> str:
-    return f"{bucket or 'unknown'}|{(instrument_type or 'unknown')}"
+    return registry.segment_key(bucket, instrument_type)
 
 
 def segment_of(inst: Instrument) -> str:
@@ -44,23 +44,55 @@ def segment_of(inst: Instrument) -> str:
 # -- near-misses ----------------------------------------------------------------------------------------
 def log_near_misses(db: Session, inst: Instrument, buf: list, source: str) -> int:
     """Store captured near-misses (one per instrument / threshold / day; the first one is kept)."""
-    n = 0
     seg = segment_of(inst)
+    return _store(db, [{**nm, "symbol": inst.symbol, "segment": seg, "instrument_id": inst.id} for nm in buf], source)
+
+
+def log_symbol_near_misses(db: Session, buf: list, source: str = "eod") -> int:
+    """Near-misses identified by symbol (end-of-day and derivative detectors); the instrument row is linked
+    when it exists. Segment: as captured, else from the instrument, else unknown."""
+    rows = []
     for nm in buf:
-        exists = db.query(DetectorCandidate.id).filter_by(instrument_id=inst.id, threshold_name=nm["threshold_name"],
+        if not nm.get("symbol"):
+            continue
+        inst = db.query(Instrument).filter(Instrument.symbol == nm["symbol"], Instrument.exchange == "NSE").first()
+        seg = nm.get("segment") or (segment_of(inst) if inst else segment(None, None))
+        rows.append({**nm, "segment": seg, "instrument_id": inst.id if inst else None})
+    return _store(db, rows, source)
+
+
+def _store(db: Session, rows: list, source: str) -> int:
+    """One near-miss per symbol / threshold / day (the first one is kept)."""
+    n = 0
+    for nm in rows:
+        exists = db.query(DetectorCandidate.id).filter_by(symbol=nm["symbol"], threshold_name=nm["threshold_name"],
                                                           event_date=nm["event_date"]).first()
         if exists:
             continue
-        db.add(DetectorCandidate(instrument_id=inst.id, pattern_type=nm["pattern_type"],
-                                 threshold_name=nm["threshold_name"], segment=seg, value=nm["value"],
-                                 threshold_value=nm["threshold_value"], event_date=nm["event_date"],
-                                 evidence=nm.get("evidence", {}), source=source))
+        db.add(DetectorCandidate(symbol=nm["symbol"], instrument_id=nm.get("instrument_id"),
+                                 pattern_type=nm["pattern_type"], threshold_name=nm["threshold_name"],
+                                 segment=nm["segment"], value=nm["value"], threshold_value=nm["threshold_value"],
+                                 event_date=nm["event_date"], evidence=_jsonable(nm.get("evidence", {})),
+                                 source=source))
         try:
             db.commit()
             n += 1
         except IntegrityError:
             db.rollback()
     return n
+
+
+def _jsonable(d: dict) -> dict:
+    out = {}
+    for k, v in (d or {}).items():
+        if hasattr(v, "isoformat"):
+            v = v.isoformat()
+        elif hasattr(v, "item"):
+            v = v.item()
+        elif isinstance(v, float) and v != v:
+            v = None
+        out[k] = v
+    return out
 
 
 def sample_candidates(db: Session, n: int = 20, seed: Optional[int] = None) -> list:
@@ -263,8 +295,7 @@ def pending_rows(db: Session) -> list:
 def sample_rows(db: Session, n: int = 20, seed: Optional[int] = None) -> list:
     out = []
     for c in sample_candidates(db, n, seed):
-        inst = db.get(Instrument, c.instrument_id)
-        out.append({"id": c.id, "symbol": inst.symbol if inst else "?", "pattern_type": c.pattern_type,
+        out.append({"id": c.id, "symbol": c.symbol, "pattern_type": c.pattern_type,
                     "threshold_name": c.threshold_name, "value": c.value, "threshold_value": c.threshold_value,
                     "share_of_threshold": c.value / c.threshold_value if c.threshold_value else None,
                     "segment": c.segment, "event_date": c.event_date.isoformat(), "source": c.source,

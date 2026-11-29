@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from app.detection import near_miss
 from app.detection import threshold_registry as reg
 from app.detection.public_common import PUBLIC_DATA_NOTE, PublicSignal, clamp01, finite, is_upper_circuit, severity
 from app.nirikshak_ai.normality.cusum import H_DECISION
@@ -68,9 +69,15 @@ def step(symbol: str, st: dict, obs: dict, median_turnover_cr: float):
         if len(quiet) >= reg.get("pump_accum_days") or persistent:
             nxt = "accumulation"
     elif state == "accumulation":
-        if (sum(r["rz"] for r in rec) >= reg.get("pump_markup_return_z_sum")
+        seg = obs.get("segment")
+        markup_thr = reg.get("pump_markup_return_z_sum", seg)
+        rz_sum = sum(r["rz"] for r in rec)
+        if (rz_sum >= markup_thr
                 or sum(r["uc"] for r in rec) >= 2 or today.get("cr", 0.0) >= H_DECISION) and today["vz"] >= vz_mark:
             nxt = "markup"
+        elif today["vz"] >= vz_mark:          # volume is there; the price run-up is just short
+            near_miss.record(NAME, "pump_markup_return_z_sum", rz_sum, markup_thr, obs["day"],
+                             {"return_z_sum_5d": rz_sum, "volume_z": today["vz"]}, symbol=symbol, segment=seg)
     elif state == "markup":
         if today["rz"] <= reg.get("pump_collapse_return_z") or today["lc"]:
             nxt = "collapse"
@@ -89,7 +96,8 @@ def step(symbol: str, st: dict, obs: dict, median_turnover_cr: float):
     if nxt == "markup" and state != "markup":
         rz_sum = sum(r["rz"] for r in rec)
         ucs = sum(r["uc"] for r in rec)
-        score = clamp01(0.5 + 0.05 * max(0.0, rz_sum - reg.get("pump_markup_return_z_sum")) + 0.1 * ucs)
+        score = clamp01(0.5 + 0.05 * max(0.0, rz_sum - reg.get("pump_markup_return_z_sum", obs.get("segment")))
+                        + 0.1 * ucs)
         expl = (f"{symbol}: pump lifecycle entered MARKUP on {today['day']} after {days} day(s) of accumulation "
                 f"(rising volume with delivery, quiet price). Last 5 days: return {rz_sum:+.1f}σ vs peers in "
                 f"total, {ucs} upper circuit(s), volume {today['vz']:.1f}σ above usual; persistence (CUSUM) "
