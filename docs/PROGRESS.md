@@ -185,6 +185,11 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Diagnosis (`docs/BENCHMARK_DIAGNOSIS.md`): expected outcomes **not** met — OI/basis still undetected at strong (rank ~190), multi-day ≈ single-day, CM templates worse at weak/medium. Cause found: the specialist assumes normal tails; real residuals are heavy-tailed, so ~120 real single-feature outliers/day score ≥ 5 and fill the top. Not tuned; directions listed in the doc.
 - Tests: `nightly` marker on the two 60-day replays (excluded from the fast and per-commit runs: `addopts -m "not live and not nightly"`, nightly ⇒ slow); run with `-m nightly` at the end of a phase.
 
+### Build-prompt Phase 4 — online learners (2026-11-29)
+- `app/nirikshak_ai/learners/`: `OnlineLogistic` (AdaGrad, L2, intercept, NaN-masked, class weight 1/running frequency capped at 10, `lr_scale` for drift; a plain-SGD mode matches sklearn `SGDClassifier(loss="log_loss")` to 1e-6 in tests), `OnlineGaussianNB` (weighted Welford, variance floor, Laplace priors, NaN skipped), `HedgeEnsemble`, `OnlinePlatt`.
+- `metrics.py`: prequential log-loss, Brier, precision@0.5, ECE, rolling 200 and all-time, calibration curve.
+- `models.py`: one bundle (Hedge → Platt → prequential metrics) per pattern_type plus a global bundle; active only with ≥ 30 verdicts and ≥ 8 per class (config); when active, p = λ·pattern + (1−λ)·global with λ = n/(n+30). JSON state round-trip and replay are bit-identical. Tests: `tests/test_ai_phase4.py` (11).
+
 ### Build-prompt Phase 3 — features, verdicts, case memory (2026-11-29)
 - Tables `alert_features`, `verdicts` (append-only: ORM listeners raise `VerdictImmutable` on UPDATE/DELETE; corrections are new rows with `supersedes_verdict_id`), `cases` (derived, rebuilt from the log).
 - Feature schema v1 (`app/nirikshak_ai/schema.py`): the 20 detector features + rule score, severity, liquidity one-hot, DTE, session sin/cos, weekday, demo flag, **L1 peer residuals + CUSUM values and L3 anomaly score/z** of the instrument from the latest stored day strictly before the alert's event date (no look-ahead); the L3 winning channel/driver go in the snapshot context. Missing = NaN (null in JSON). `upgrade()` pads older schemas with NaN.
