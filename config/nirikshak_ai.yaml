@@ -7,3 +7,6 @@ reviewer_cap: 0.60          # no reviewer may hold more than this share of a pat
 cold_start:
   min_verdicts: 30          # a pattern's model is active only with ≥ 30 effective trainable verdicts ...
   min_per_class: 8          # ... and ≥ 8 of each class
+weak_labels:                # separate weak-label head (architecture L4): public signals, never verdicts
+  horizon_days: 30          # an alert is weak-positive if, within this many days after it, the scrip ...
+  weight: 0.3               # ... enters ASM/GSM or gets a price-band cut; default weights 0.2-0.5

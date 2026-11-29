@@ -25,6 +25,11 @@ DETECTOR_FEATURES = (
     "pinning_oi_dominance_norm", "num_detector_types_firing_norm", "max_single_score",
 )
 LIQUIDITY_BUCKETS = ("thin", "illiquid", "mid", "liquid")
+REAL_SOURCES = ("live_fyers", "eod_history")      # anything else (synthetic_demo, batch, tests) is demo data
+
+
+def is_demo_source(source) -> bool:
+    return source not in REAL_SOURCES
 SEVERITY = {"low": 0.25, "medium": 0.5, "high": 0.75, "critical": 1.0}
 # the detector-feature slot an alert's own score fills, by pattern_type
 PATTERN_SLOT = {"circular_trading": "circular_trading_score", "coordinated_pump": "pump_score",
@@ -76,7 +81,7 @@ def build_vector(pattern_type: str, score: float, severity: str, context: dict, 
         v["session_sin"], v["session_cos"] = math.sin(ang), math.cos(ang)
     if context.get("weekday") is not None:
         v["weekday_norm"] = float(context["weekday"]) / 4.0
-    v["is_demo"] = 1.0 if context.get("source") == "synthetic_demo" else 0.0
+    v["is_demo"] = 1.0 if is_demo_source(context.get("source")) else 0.0
     for f in L1_FEATURES:
         if f"{f}_pz" in l1:
             v[f"l1_{f}_pz"] = float(l1[f"{f}_pz"])

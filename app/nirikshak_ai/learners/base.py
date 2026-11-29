@@ -1,4 +1,4 @@
-"""OnlineLearner interface (build-prompt Phase 4). NumPy only; state is JSON-serialisable (no pickle)."""
+"""OnlineLearner interface (build-prompt Phase 4). NumPy only; state is a JSON-serialisable dict."""
 from __future__ import annotations
 
 import math

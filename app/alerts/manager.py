@@ -298,15 +298,19 @@ def create_or_update_alert(
         "Alert created: %s (tier=%d, score=%.3f, severity=%s) for %s/%s",
         alert.id, tier, score, severity, instrument.symbol, pattern_type
     )
-    _snapshot(db, alert, instrument)
+    _snapshot(db, alert, instrument, score=True)
     return alert, "created"
 
 
-def _snapshot(db, alert, instrument) -> None:
-    """Freeze the AI feature snapshot (first one kept; later ones go to its history). Never breaks alerting."""
+def _snapshot(db, alert, instrument, score: bool = False) -> None:
+    """Freeze the AI feature snapshot (first one kept; later ones go to its history) and, for a new alert,
+    store the AI assessment. Only AI columns are written; never breaks alerting."""
     try:
         from app.services.ai_snapshot import snapshot_alert
         snapshot_alert(db, alert, instrument)
+        if score:
+            from app.services import ai_service
+            ai_service.score_alert(db, alert.id)
     except Exception as e:  # the alert itself is already committed; learning simply lacks this snapshot
         db.rollback()
         logger.warning("Feature snapshot failed for alert %s: %s", getattr(alert, "id", "?"), e)

@@ -38,7 +38,7 @@ class VerdictError(ValueError):
 def record_verdict(db: Session, alert_id: str, label: str, source: str, reviewer: str, *, notes: str = "",
                    order_type: Optional[str] = None, sebi_order_ref=None, sebi_order_date=None, sebi_order_url=None,
                    supersedes_verdict_id: Optional[str] = None, weight: Optional[float] = None,
-                   rebuild: bool = True) -> Verdict:
+                   rebuild: bool = True, learn: bool = True) -> Verdict:
     if label not in LABELS:
         raise VerdictError(f"label must be one of {LABELS}")
     if source not in SOURCES:
@@ -62,16 +62,27 @@ def record_verdict(db: Session, alert_id: str, label: str, source: str, reviewer
     db.commit()
     if rebuild:
         rebuild_case(db, alert_id)
+    if learn:     # the verdict is already safely stored; a learning failure must not lose it
+        try:
+            from app.services import ai_service
+            ai_service.learn_from_verdict(db, v.id)
+        except Exception as e:
+            db.rollback()
+            logger.warning("Learning from verdict %s failed (stored; will be learned at next start): %s", v.id, e)
     return v
 
 
-def effective_verdict(db: Session, alert_id: str) -> Optional[Verdict]:
-    rows = db.query(Verdict).filter_by(alert_id=alert_id).order_by(Verdict.created_at, Verdict.id).all()
+def pick_effective(rows):
+    """rows in log order → the effective one: latest non-superseded, sebi_order overriding analyst."""
     superseded = {r.supersedes_verdict_id for r in rows if r.supersedes_verdict_id}
     live = [r for r in rows if r.id not in superseded]
     sebi = [r for r in live if r.source == "sebi_order"]
     pool = sebi or live
     return pool[-1] if pool else None
+
+
+def effective_verdict(db: Session, alert_id: str) -> Optional[Verdict]:
+    return pick_effective(db.query(Verdict).filter_by(alert_id=alert_id).order_by(Verdict.created_at, Verdict.id).all())
 
 
 def rebuild_case(db: Session, alert_id: str) -> Optional[Case]:
@@ -170,9 +181,9 @@ def import_sebi_orders(db: Session, csv_path: str, dry_run: bool = False) -> dic
 STATUS_NOTE = "from alert status event "
 
 
-def verdict_from_status_event(db: Session, ev) -> Verdict:
+def verdict_from_status_event(db: Session, ev, learn: bool = True) -> Verdict:
     return record_verdict(db, ev.alert_id, ev.outcome, "analyst", reviewer=ev.actor or "analyst",
-                          notes=f"{STATUS_NOTE}{ev.id}: {ev.reason}"[:4096])
+                          notes=f"{STATUS_NOTE}{ev.id}: {ev.reason}"[:4096], learn=learn)
 
 
 def migrate_status_outcomes(db: Session) -> int:
@@ -185,7 +196,7 @@ def migrate_status_outcomes(db: Session) -> int:
                .order_by(AlertStatusEvent.created_at).all()):
         if ev.id in done or ev.outcome not in LABELS:
             continue
-        verdict_from_status_event(db, ev)
+        verdict_from_status_event(db, ev, learn=False)
         n += 1
     if n:
         logger.info("Turned %d closed-alert outcome(s) into analyst verdicts.", n)
@@ -193,10 +204,16 @@ def migrate_status_outcomes(db: Session) -> int:
 
 
 def bootstrap(db: Session) -> int:
-    """Startup: existing closed-alert outcomes become verdicts so learning starts from what is there."""
+    """
+    Startup: existing closed-alert outcomes become verdicts so learning starts from what is there, then the
+    AI learns any verdict not learned yet (in log order) and scores open alerts. Never blocks startup.
+    """
     try:
-        return migrate_status_outcomes(db)
-    except Exception as e:      # never block startup on this
+        n = migrate_status_outcomes(db)
+        from app.services import ai_service
+        ai_service.catch_up(db)
+        return n
+    except Exception as e:
         db.rollback()
         logger.warning("Verdict bootstrap failed: %s", e)
         return 0

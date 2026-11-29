@@ -240,6 +240,12 @@ class Alert(Base):
     source = Column(String(32), nullable=False, server_default="live_fyers")
 
     detected_at = Column(DateTime, default=datetime.utcnow)
+    # Nirikshak AI assessment (build-prompt Phase 5); recomputed when the AI KB version changes
+    ai_probability = Column(Float, nullable=True)
+    ai_status = Column(String(32), nullable=True)
+    ai_kb_version = Column(Integer, nullable=True)
+    ai_explanation = Column(String(4096), nullable=True)
+    ai_scored_at = Column(DateTime, nullable=True)
     status = Column(String(16), default="open")  # open/investigating/escalated/closed
     escalated_to_sebi = Column(Boolean, default=False)
 
@@ -452,6 +458,21 @@ class Case(Base):
     instrument_id = Column(String(36), nullable=False)
     event_date = Column(Date, nullable=True)
     verdict_id = Column(String(36), nullable=False)
+
+
+class KbVersion(Base):
+    """AI knowledge-base event log (build-prompt Phases 5-6): one row per change, never edited."""
+
+    __tablename__ = "kb_versions"
+
+    version = Column(Integer, primary_key=True, autoincrement=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    event_type = Column(String(32), nullable=False, index=True)
+    actor = Column(String(128), nullable=False)
+    payload = Column(JSON, nullable=False, default=dict)
+    evidence = Column(JSON, nullable=False, default=list)       # verdict ids
+    metrics_before = Column(JSON, nullable=True)
+    metrics_after = Column(JSON, nullable=True)
 
 
 class VerdictImmutable(Exception):

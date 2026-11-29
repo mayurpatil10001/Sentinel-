@@ -31,13 +31,13 @@ def config() -> dict:
 
 
 def _verdict_count() -> int:
-    """Closed alerts with an analyst outcome (the future verdicts). 0 if the alerts DB isn't reachable."""
+    """Recorded verdicts (analyst / SEBI). 0 if the alerts DB isn't reachable."""
     try:
-        from app.db.models import AlertStatusEvent
+        from app.db.models import Verdict
         from app.db.session import SessionLocal
         db = SessionLocal()
         try:
-            return db.query(AlertStatusEvent).filter(AlertStatusEvent.outcome.isnot(None)).count()
+            return db.query(Verdict).count()
         finally:
             db.close()
     except Exception:
@@ -221,7 +221,23 @@ def run_daily_cycle(platform, day: Optional[date] = None, ingest=None, challenge
                 db.close()
     logger.info("Daily cycle %s: %s (%s); timing %s", day, out["decision"], "; ".join(out["reasons"]),
                 out.get("timing_s"))
+    out["weak_labels"] = _weak_labels(platform, day)
     return out
+
+
+def _weak_labels(platform, day) -> int:
+    from app.db.session import SessionLocal
+    """Separate weak-label head: alerts whose horizon passed get ASM/GSM / price-band labels. Never fails the cycle."""
+    try:
+        from app.services import ai_service
+        db = SessionLocal()
+        try:
+            return ai_service.learn_weak_labels(db, day, platform)
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning("Weak-label learning skipped for %s: %s", day, e)
+        return 0
 
 
 def scheduled_daily_cycle(platform=None, now_ist: Optional[datetime] = None) -> Optional[dict]:
