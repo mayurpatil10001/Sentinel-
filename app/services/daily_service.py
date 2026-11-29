@@ -73,11 +73,8 @@ def build_steps(platform, ingest: Optional[Callable[[date], None]] = None, verdi
             df = ms.read(normality_service.DATASET, date.fromisoformat(d), date.fromisoformat(d))
             if not df.empty:
                 from app.nirikshak_ai.anomaly.inputs import prepare
-                pz = df[[f + "_pz" for f in FEATURES]].to_numpy(float)
-                n_cols = [f + "_n" for f in FEATURES]
-                n_obs = (np.nan_to_num(df[n_cols].to_numpy(float), nan=0.0) if set(n_cols) <= set(df.columns)
-                         else np.full(pz.shape, np.inf))
-                out.append((prepare(df["symbol"].tolist(), pz, n_obs)[0], df["peer_group"].to_numpy()))
+                raw, n_obs = normality_service.l3_inputs(df)
+                out.append((prepare(df["symbol"].tolist(), raw, n_obs)[0], df["peer_group"].to_numpy()))
         return out
 
     def recent_inputs(day, n):

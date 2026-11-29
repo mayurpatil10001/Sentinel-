@@ -3,10 +3,10 @@ Benchmark on REAL days, in memory only (no KB, no replay outputs, no downloads).
 
     NIRIKSHAK_DATA_DIR=var/nirikshak python -m tools.benchmark_diagnosis OUT.json [n_days] [n_samples]
 
-Two models are stepped side by side through the first `n_days` gate-passed real days, identical except
-for the L3 score fusion: "mean_z" (the old plain average of the model z's) and "coverage_percentile"
-(daily percentile per model, weighted by the share of the instrument's observed features each model
-sees). On `n_samples` evenly spaced days after a 60-day warm-up, both run the same benchmark:
+Three models are stepped side by side through the first `n_days` gate-passed real days, identical in L1:
+"mean_z" (old: plain average of the model z's), "coverage_percentile" (daily percentile per model,
+coverage-weighted) and "coverage_robust_z" (new: daily robust z per model, coverage-weighted, max with the
+single-feature specialist, CUSUM persistence features in L3). On `n_samples` evenly spaced days after a 60-day warm-up, both run the same benchmark:
 single-day templates at weak / medium / strong (3σ / 5σ / 8σ of the real spread) and the multi-day
 templates injected into the 13 preceding real days. Injections are SYNTHETIC.
 """
@@ -26,7 +26,7 @@ from app.nirikshak_ai.daily_loop import Brain, _table
 from app.platform.profile import build_platform
 from app.services import normality_service
 
-FUSIONS = ("mean_z", "coverage_percentile")
+FUSIONS = ("mean_z", "coverage_percentile", "coverage_robust_z")
 HISTORY = 13
 
 

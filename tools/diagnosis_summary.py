@@ -10,7 +10,9 @@ import sys
 
 from app.nirikshak_ai.benchmark import MULTI, NOT_FOR_PROMOTION, SINGLE, STRENGTHS
 
-LABEL = {"mean_z": "before (mean of model z)", "coverage_percentile": "after (coverage-weighted percentile)"}
+LABEL = {"mean_z": "old: mean of model z", "coverage_percentile": "percentile",
+         "coverage_robust_z": "new: robust z + specialist + CUSUM"}
+FUSIONS = ("mean_z", "coverage_percentile", "coverage_robust_z")
 
 
 def med(xs):
@@ -27,8 +29,8 @@ def table(samples, kind: str, templates) -> list[str]:
          "|---|---|---|---|---|---|---|---|"]
     for t in templates:
         for s in STRENGTHS:
-            for fu in ("mean_z", "coverage_percentile"):
-                rows = [x[fu][kind].get(t, {}).get(s) for x in samples]
+            for fu in FUSIONS:
+                rows = [x[fu][kind].get(t, {}).get(s) for x in samples if fu in x]
                 rows = [r for r in rows if r]
                 if not rows:
                     continue
@@ -41,9 +43,11 @@ def table(samples, kind: str, templates) -> list[str]:
 
 def promotion(samples) -> list[str]:
     out = []
-    for fu in ("mean_z", "coverage_percentile"):
+    for fu in FUSIONS:
         vals = []
         for x in samples:
+            if fu not in x:
+                continue
             v = [x[fu]["single"][t]["medium"]["recall@100"] for t in SINGLE
                  if t not in NOT_FOR_PROMOTION and "medium" in x[fu]["single"].get(t, {})]
             if v:

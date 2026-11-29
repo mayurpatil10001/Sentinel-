@@ -21,12 +21,13 @@ import numpy as np
 
 from app.nirikshak_ai.normality.quarantine import SCALE_BIAS, Quarantine
 from app.nirikshak_ai.normality.baselines import RobustBaselines
+from app.nirikshak_ai.normality.cusum import Cusum
 from app.nirikshak_ai.normality.features import FEATURES, DayData, derive
 from app.nirikshak_ai.normality.peers import PeerGroups
 from app.nirikshak_ai.normality.regime import RegimeModel, market_features
 from app.nirikshak_ai.normality.seasonality import Seasonality
 
-STATE_VERSION = 4   # 4: cross-sectional scale floor (3: persistence quarantine + bias-corrected scale)
+STATE_VERSION = 5   # 5: CUSUM persistence state (4: cross-sectional scale floor)
 
 
 @dataclass
@@ -42,6 +43,8 @@ class DayResult:
     regime: str
     calendar_key: str
     n_obs: np.ndarray = None # (N, F) baseline observations BEFORE today (warm-up per feature, L3 masking)
+    cusum: np.ndarray = None # (N, 3) one-sided CUSUM after today (normality/cusum.py), NaN = residual missing
+    cusum_n: np.ndarray = None  # (N, 3) residuals the CUSUM had seen before today
 
 
 class NormalityEngine:
@@ -54,6 +57,7 @@ class NormalityEngine:
         self.seasonality = Seasonality(calendar)
         self.peers = PeerGroups(k=peer_k, seed=seed)
         self.regime = RegimeModel()
+        self.cusum = Cusum()
         self.last_close: dict[str, float] = {}
         self.last_day: Optional[date] = None
 
@@ -71,6 +75,7 @@ class NormalityEngine:
         z = self.seasonality.adjust(key, z_raw)
         pz = self.peers.residuals(pidx, z)
         groups = self.peers.group[pidx].copy()
+        cus, cus_n = self.cusum.update(dd.symbols, pz)          # persistence evidence (a statistic, not learned)
         mkt = market_features(X[:, FEATURES.index("log_return")], dd.turnover)
         regime = self.regime.label(mkt)
 
@@ -82,7 +87,7 @@ class NormalityEngine:
             if c > 0:
                 self.last_close[s] = float(c)
         self.last_day = dd.day
-        return DayResult(dd.day, list(dd.symbols), X, mu, scale, z, pz, groups, regime, key, n_obs)
+        return DayResult(dd.day, list(dd.symbols), X, mu, scale, z, pz, groups, regime, key, n_obs, cus, cus_n)
 
     def state_dict(self) -> dict:
         return {"version": STATE_VERSION, "features": list(FEATURES), "quarantine": self.quarantine_enabled,
@@ -90,6 +95,7 @@ class NormalityEngine:
                 "last_close": dict(sorted(self.last_close.items())),
                 "baselines": self.baselines.state_dict(), "seasonality": self.seasonality.state_dict(),
                 "peers": self.peers.state_dict(), "regime": self.regime.state_dict(),
+                "cusum": self.cusum.state_dict(),
                 "quarantine_state": self.quarantine.state_dict()}
 
     def load_state_dict(self, st: dict) -> None:
@@ -102,4 +108,5 @@ class NormalityEngine:
         self.seasonality.load_state_dict(st["seasonality"])
         self.peers.load_state_dict(st["peers"])
         self.regime.load_state_dict(st["regime"])
+        self.cusum.load_state_dict(st["cusum"])
         self.quarantine.load_state_dict(st["quarantine_state"])

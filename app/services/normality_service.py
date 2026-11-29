@@ -72,7 +72,25 @@ def residual_frame(res, close) -> pd.DataFrame:
         out[f + "_pz"] = res.peer_z[:, j]
         if res.n_obs is not None:
             out[f + "_n"] = res.n_obs[:, j]       # baseline observations before the day (L3 warm-up mask)
+    if res.cusum is not None:
+        from app.nirikshak_ai.normality.cusum import NAMES
+        for j, name in enumerate(NAMES):
+            out[name] = res.cusum[:, j]
+            out[name + "_n"] = res.cusum_n[:, j]
     return pd.DataFrame(out)
+
+
+def l3_inputs(df: pd.DataFrame):
+    """(x over L3_FEATURES, n_obs) from a stored residuals frame, for anomaly.inputs.prepare."""
+    from app.nirikshak_ai.anomaly.inputs import L3_FEATURES
+    from app.nirikshak_ai.normality.cusum import NAMES
+    cols = [f + "_pz" for f in FEATURES] + list(NAMES)
+    ncols = [f + "_n" for f in FEATURES] + [n + "_n" for n in NAMES]
+    x = np.column_stack([df[c].to_numpy(float) if c in df else np.full(len(df), np.nan) for c in cols])
+    n = np.column_stack([np.nan_to_num(df[c].to_numpy(float), nan=0.0) if c in df else np.zeros(len(df))
+                         for c in ncols])
+    assert x.shape[1] == len(L3_FEATURES)
+    return x, n
 
 
 def load_engine(model_store, quarantine: bool = True, data_dir=None) -> NormalityEngine:

@@ -93,8 +93,8 @@ def kb_dump(p) -> list:
 
 # ── acceptance: 60-day replay ─────────────────────────────────────────────────
 
-@pytest.mark.slow
-@pytest.mark.timeout(600)   # 60 (or 2×60) full daily cycles
+@pytest.mark.nightly
+@pytest.mark.timeout(1200)  # 60 (or 2×60) full daily cycles with the large benchmark
 def test_60_day_replay_completes_and_logs_each_step(tmp_path):
     p, ingest = make(tmp_path)
     briefs = [cycle(p, ingest, d) for d in DAYS]
@@ -114,8 +114,8 @@ def test_60_day_replay_completes_and_logs_each_step(tmp_path):
     p.job_runner.shutdown()
 
 
-@pytest.mark.slow
-@pytest.mark.timeout(600)   # 60 (or 2×60) full daily cycles
+@pytest.mark.nightly
+@pytest.mark.timeout(1200)  # 60 (or 2×60) full daily cycles with the large benchmark
 def test_replaying_the_same_60_days_twice_gives_identical_kb_versions(tmp_path):
     a, ia = make(tmp_path, "a")
     b, ib = make(tmp_path, "b")

@@ -40,7 +40,8 @@ def _history(ms, day: date, days_back: int) -> pd.DataFrame:
     cm["ret_pct"] = cm.groupby("symbol")["close"].pct_change() * 100.0
     res = ms.read("residuals", stored[0], day, columns=["symbol", "peer_group", "log_return_pz", "log_volume_pz",
                                                         "delivery_pct_pz", "delivery_pct", "delivery_pct_mu",
-                                                        "log_volume", "log_return"])
+                                                        "log_volume", "log_return", "cusum_volume_up",
+                                                        "cusum_return_up", "cusum_delivery_down"])
     out = cm.merge(res, on=["symbol", "date"], how="left") if not res.empty else cm
     out["day"] = out["date"]
     return out

@@ -25,6 +25,7 @@ from datetime import date
 
 from app.detection import threshold_registry as reg
 from app.detection.public_common import PUBLIC_DATA_NOTE, PublicSignal, clamp01, finite, is_upper_circuit, severity
+from app.nirikshak_ai.normality.cusum import H_DECISION
 
 NAME = "pump_lifecycle"
 STATES = ("dormant", "accumulation", "markup", "distribution", "collapse")
@@ -47,6 +48,7 @@ def step(symbol: str, st: dict, obs: dict, median_turnover_cr: float):
     st = {**st, "recent": (st.get("recent", []) + [{
         "day": obs["day"].isoformat(), "rz": _z(obs, "log_return_pz"), "vz": _z(obs, "log_volume_pz"),
         "dz": _z(obs, "delivery_pct_pz"),
+        "cv": _z(obs, "cusum_volume_up"), "cr": _z(obs, "cusum_return_up"),
         "uc": is_upper_circuit(obs.get("ret_pct"), obs.get("close"), obs.get("high"), obs.get("band_pct")),
         "lc": bool(finite(obs.get("ret_pct"), obs.get("close"), obs.get("low")) and obs["ret_pct"] < 0
                    and obs["close"] <= obs["low"] * (1 + 1e-6)
@@ -61,11 +63,13 @@ def step(symbol: str, st: dict, obs: dict, median_turnover_cr: float):
     nxt = state
     if state == "dormant":
         quiet = [r for r in rec if r["vz"] >= accum_z and r["dz"] >= 0 and abs(r["rz"]) < 2]
-        if len(quiet) >= reg.get("pump_accum_days"):
+        # CUSUM evidence: a persistent volume rise (fired) while the price is still quiet
+        persistent = today.get("cv", 0.0) >= H_DECISION and today.get("cr", 0.0) < H_DECISION and abs(today["rz"]) < 2
+        if len(quiet) >= reg.get("pump_accum_days") or persistent:
             nxt = "accumulation"
     elif state == "accumulation":
         if (sum(r["rz"] for r in rec) >= reg.get("pump_markup_return_z_sum")
-                or sum(r["uc"] for r in rec) >= 2) and today["vz"] >= vz_mark:
+                or sum(r["uc"] for r in rec) >= 2 or today.get("cr", 0.0) >= H_DECISION) and today["vz"] >= vz_mark:
             nxt = "markup"
     elif state == "markup":
         if today["rz"] <= reg.get("pump_collapse_return_z") or today["lc"]:
@@ -88,11 +92,14 @@ def step(symbol: str, st: dict, obs: dict, median_turnover_cr: float):
         score = clamp01(0.5 + 0.05 * max(0.0, rz_sum - reg.get("pump_markup_return_z_sum")) + 0.1 * ucs)
         expl = (f"{symbol}: pump lifecycle entered MARKUP on {today['day']} after {days} day(s) of accumulation "
                 f"(rising volume with delivery, quiet price). Last 5 days: return {rz_sum:+.1f}σ vs peers in "
-                f"total, {ucs} upper circuit(s), volume {today['vz']:.1f}σ above usual. Median turnover "
+                f"total, {ucs} upper circuit(s), volume {today['vz']:.1f}σ above usual; persistence (CUSUM) "
+                f"volume {today.get('cv', 0.0):.1f}, return {today.get('cr', 0.0):.1f} (fires at {H_DECISION:g}). "
+                f"Median turnover "
                 f"₹{median_turnover_cr:.2f} cr/day. Raised early, before any distribution. {PUBLIC_DATA_NOTE}")
         signal = PublicSignal(NAME, symbol, date.fromisoformat(today["day"]), score, severity(score), expl,
                               {"state": "markup", "previous_state": state, "previous_state_days": days,
-                               "return_z_sum_5d": rz_sum, "upper_circuits_5d": ucs})
+                               "return_z_sum_5d": rz_sum, "upper_circuits_5d": ucs,
+                               "cusum_volume_up": today.get("cv", 0.0), "cusum_return_up": today.get("cr", 0.0)})
     if nxt != state:
         return {"state": nxt, "since": today["day"], "days_in_state": 1, "recent": rec}, signal
     return {"state": state, "since": st.get("since"), "days_in_state": days, "recent": rec}, signal

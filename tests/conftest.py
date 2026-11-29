@@ -111,7 +111,7 @@ def pytest_collection_modifyitems(config, items):
     """tests/stress/ is slow. Live (network) tests count as slow too: `-m "not slow"` replaces the
     ini's `-m "not live"`, and the between-phase run must never call NSE."""
     for item in items:
-        if "stress" in item.path.parts or item.get_closest_marker("live"):
+        if "stress" in item.path.parts or item.get_closest_marker("live") or item.get_closest_marker("nightly"):
             item.add_marker(pytest.mark.slow)
 
 

@@ -33,19 +33,21 @@ def load_engine(model_store) -> AnomalyEngine:
 def anomaly_frame(res) -> pd.DataFrame:
     out = {"symbol": res.symbols, "hst": res.hst, "hst_z": res.hst_z, "maha_z": res.maha_z,
            "anomaly_score": res.anomaly_score, "anomaly_z": res.anomaly_z}
-    for j, f in enumerate(FEATURES):
+    from app.nirikshak_ai.anomaly.inputs import L3_FEATURES
+    for j, f in enumerate(L3_FEATURES):
         out["attr_" + f] = res.attribution[:, j]
-    top = [", ".join(FEATURES[k] for k in np.argsort(-row)[:3] if row[k] > 0) for row in res.attribution]
-    out["top_features"] = top
+    out["top_features"] = [", ".join(L3_FEATURES[k] for k in np.argsort(-row)[:3] if row[k] > 0)
+                           for row in res.attribution]
+    out["score_source"] = res.winner or [""] * len(res.symbols)
+    out["driver"] = res.driver or [""] * len(res.symbols)
     return pd.DataFrame(out)
 
 
 def step_day(engine, residuals: pd.DataFrame, day: date):
     from app.nirikshak_ai.anomaly.inputs import prepare
-    pz = residuals[[f + "_pz" for f in FEATURES]].to_numpy(float)
-    n_cols = [f + "_n" for f in FEATURES]
-    n = residuals[n_cols].to_numpy(float) if set(n_cols) <= set(residuals.columns) else np.full(pz.shape, np.inf)
-    x, _caps = prepare(residuals["symbol"].tolist(), pz, np.nan_to_num(n, nan=0.0))
+    from app.services.normality_service import l3_inputs
+    raw, n = l3_inputs(residuals)
+    x, _caps = prepare(residuals["symbol"].tolist(), raw, n)
     return engine.step(day, residuals["symbol"].tolist(), x, residuals["peer_group"].to_numpy())
 
 

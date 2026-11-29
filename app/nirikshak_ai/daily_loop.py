@@ -29,7 +29,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from app.nirikshak_ai.anomaly import AnomalyEngine
-from app.nirikshak_ai.anomaly.inputs import prepare
+from app.nirikshak_ai.anomaly.inputs import L3_FEATURES, prepare
 from app.nirikshak_ai.benchmark import NOT_FOR_PROMOTION, medium_recall, run_benchmark, run_multiday
 
 
@@ -52,13 +52,14 @@ DEFAULTS = {"analyst_budget": 20, "case_threshold": 3.0, "recall_tolerance": 0.0
 class Brain:
     """L1 + L3 together: one step = score with the current state, then learn."""
 
-    def __init__(self, calendar: Optional[dict] = None, fusion: str = "coverage_percentile"):
+    def __init__(self, calendar: Optional[dict] = None, fusion: str = "coverage_robust_z"):
         self.l1 = NormalityEngine(calendar=calendar)
         self.l3 = AnomalyEngine(fusion=fusion)
 
     def step(self, dd):
         r1 = self.l1.step(dd)
-        x, caps = prepare(r1.symbols, r1.peer_z, r1.n_obs)     # warm-up mask + ±10 cap, NaN stays NaN
+        # L1 residuals + CUSUM persistence; warm-up mask + ±10 cap, NaN stays NaN
+        x, caps = prepare(r1.symbols, np.hstack([r1.peer_z, r1.cusum]), np.hstack([r1.n_obs, r1.cusum_n]))
         r3 = self.l3.step(dd.day, r1.symbols, x, r1.peer_group)
         return _Step(r1, r3, caps)
 
@@ -220,7 +221,9 @@ class DailyLoop:
                         "anomaly_z": None if z is None else round(z, 3),
                         "detectors": [s["detector"] for s in sig],
                         "explanations": [s["explanation"] for s in sig],
-                        "top_features": [FEATURES[j] for j in top if res.l3.attribution[i][j] > 0],
+                        "top_features": [L3_FEATURES[j] for j in top if res.l3.attribution[i][j] > 0],
+                        "score_source": (res.l3.winner[i] if res.l3.winner else ""),
+                        "driver": (res.l3.driver[i] if res.l3.driver else ""),
                         "regime": res.l1.regime})
         out.sort(key=lambda c: (-c["case_priority"], c["symbol"]))
         return out[: self.cfg["analyst_budget"]]
