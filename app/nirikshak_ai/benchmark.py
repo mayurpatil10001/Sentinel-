@@ -121,21 +121,45 @@ def sized(brain, dd, rows, directions: dict, k, last_close):
 
 # ── scoring ───────────────────────────────────────────────────────────────────
 
-def _score_copy(brain, dd: DayData, last_close=None) -> np.ndarray:
+def _step_copy(brain, dd: DayData, last_close=None):
     clone = copy.deepcopy(brain)
     clone.l1.last_day = None       # scoring a copy of today again; the clone is thrown away
     clone.l3.last_day = None
     if last_close is not None:
         clone.l1.last_close = dict(last_close)
-    return clone.step(dd).anomaly_score
+    return clone.step(dd)
+
+
+def _score_copy(brain, dd: DayData, last_close=None) -> np.ndarray:
+    return _step_copy(brain, dd, last_close).anomaly_score
+
+
+def case_ranking(res, dd, case_signals=None, case_threshold: float = 3.0) -> np.ndarray:
+    """
+    What an analyst sees: members = instruments with anomaly z above the case threshold OR an L2 detector
+    signal; ordered by the interim priority (anomaly score + strongest detector score). Non-members get
+    −inf, so they never count as found.
+    """
+    a = np.nan_to_num(res.l3.anomaly_score, nan=0.0)
+    z = np.nan_to_num(res.l3.anomaly_z, nan=-np.inf)
+    det = np.zeros(len(a))
+    if case_signals is not None:
+        pos = {s: i for i, s in enumerate(res.l1.symbols)}
+        for sig in case_signals(dd, res.l1):
+            i = pos.get(sig["symbol"])
+            if i is not None:
+                det[i] = max(det[i], float(sig["score"]))
+    member = (z > case_threshold) | (det > 0)
+    return np.where(member, a + det, -np.inf)
 
 
 def _ranked(s: np.ndarray, rows: np.ndarray) -> dict:
-    s = np.nan_to_num(s, nan=-np.inf)
+    s = np.nan_to_num(s, nan=-np.inf, neginf=-np.inf)
+    found = np.isfinite(s[rows])
     order = np.argsort(-s, kind="stable")
     rank = np.empty(len(s), dtype=np.int64)
     rank[order] = np.arange(1, len(s) + 1)            # 1 = most anomalous
-    r = rank[rows]
+    r = np.where(found, rank[rows], len(s) + 1)          # not on the list → never found
     return {**{f"recall@{k}": float(np.mean(r <= k)) for k in KS}, "median_rank": float(np.median(r)),
             "ranks": r.tolist(), "rows": rows.tolist(), "n_instruments": len(s)}
 
@@ -146,7 +170,8 @@ def _pool(dd, quiet, template):
 
 
 def run_benchmark(brain, dd: DayData, quiet: np.ndarray, seed: int, strengths=tuple(STRENGTHS),
-                  n_per_template: int = 10, last_close=None, templates=tuple(SINGLE)) -> dict:
+                  n_per_template: int = 10, last_close=None, templates=tuple(SINGLE), case_signals=None,
+                  case_threshold: float = 3.0) -> dict:
     """Single-day templates on today's real data. quiet: rows eligible for injection."""
     rng = np.random.default_rng(seed)
     out = {}
@@ -159,14 +184,16 @@ def run_benchmark(brain, dd: DayData, quiet: np.ndarray, seed: int, strengths=tu
         out[t] = {}
         for name in strengths:
             inj, sig = sized(brain, dd, rows, SINGLE[t], STRENGTHS[name], last_close)
-            out[t][name] = {**_ranked(_score_copy(brain, inj, last_close), rows), "spread": sig}
+            res = _step_copy(brain, inj, last_close)
+            out[t][name] = {**_ranked(res.anomaly_score, rows), "spread": sig,
+                            "case": _ranked(case_ranking(res, inj, case_signals, case_threshold), rows)}
         if t in NOT_FOR_PROMOTION:
             out[t]["note"] = NOT_FOR_PROMOTION[t]
     return {"seed": seed, "templates": out, "synthetic": True}
 
 
 def run_multiday(start_brain, days: list, seed: int, strengths=tuple(STRENGTHS), n_per_template: int = 10,
-                 templates=tuple(MULTI)) -> dict:
+                 templates=tuple(MULTI), case_signals=None, case_threshold: float = 3.0) -> dict:
     """
     Multi-day templates. start_brain = the model as it was before days[0]; days = the real DayData of the
     following days, oldest first. The trajectory is injected into copies of the template's last days, a copy
@@ -199,12 +226,15 @@ def run_multiday(start_brain, days: list, seed: int, strengths=tuple(STRENGTHS),
                 inj, _ = sized(clone, d, use, spec["final"] if final else spec["build"], k, None)
                 res = clone.step(inj)
                 if i == n - 1:
-                    out[t][name] = _ranked(res.anomaly_score, use)
+                    out[t][name] = {**_ranked(res.anomaly_score, use),
+                                    "case": _ranked(case_ranking(res, inj, case_signals, case_threshold), use)}
     return {"seed": seed, "templates": out, "synthetic": True}
 
 
-def medium_recall(bench: dict, k: int = 100):
-    """Mean medium-strength recall@k over the templates used for promotion (pinning excluded)."""
-    vals = [v["medium"][f"recall@{k}"] for t, v in bench["templates"].items()
+def medium_recall(bench: dict, k: int = 100, on: str = "case"):
+    """Mean medium-strength recall@k over the templates used for promotion (pinning excluded).
+    on="case": on the case list analysts see (the promotion metric); on="l3": on the L3 ranking."""
+    pick = (lambda r: r["case"]) if on == "case" else (lambda r: r)
+    vals = [pick(v["medium"])[f"recall@{k}"] for t, v in bench["templates"].items()
             if t not in NOT_FOR_PROMOTION and isinstance(v, dict) and "medium" in v]
     return float(np.mean(vals)) if vals else None

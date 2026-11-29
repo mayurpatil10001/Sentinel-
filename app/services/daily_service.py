@@ -19,6 +19,7 @@ from app.ingest.state import IngestState
 from app.nirikshak_ai.daily_loop import BRIEFING, EVENTS, KB, LAB, DailyLoop, Steps
 from app.nirikshak_ai.normality import FEATURES
 from app.services import anomaly_service, normality_service
+from app.services.case_signals import make_case_signals
 
 logger = logging.getLogger(__name__)
 _CONFIG = Path(__file__).resolve().parents[2] / "config" / "daily_loop.yaml"
@@ -85,7 +86,8 @@ def build_steps(platform, ingest: Optional[Callable[[date], None]] = None, verdi
 
     return Steps(ingest=do_ingest, day_input=lambda d: normality_service.build_day_data(ms, d),
                  write_scores=write_scores, signals=signals, quiet_inputs=quiet_inputs, verdict_count=verdicts,
-                 recent_inputs=recent_inputs)
+                 recent_inputs=recent_inputs,
+                 case_signals=make_case_signals(normality_service.calendar_config(platform.data_dir)))
 
 
 CLAIM_TTL = timedelta(minutes=5)       # a running claim without a heartbeat this long = crashed

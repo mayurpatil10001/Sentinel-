@@ -40,7 +40,7 @@ def test_final_score_takes_the_specialist_and_names_it():
     from app.nirikshak_ai.daily_loop import Brain
     from tests.test_normality_phase_c import Market, trading_days
 
-    rng, mkt, brain = np.random.default_rng(0), Market(seed=3), Brain()
+    rng, mkt, brain = np.random.default_rng(0), Market(seed=3), Brain(fusion="coverage_robust_z")
     days = trading_days(date(2025, 1, 6), 70)
     fo = 20
     for d in days[:69]:
@@ -82,7 +82,7 @@ def test_cusum_features_reach_l3_after_warm_up():
     from app.nirikshak_ai.daily_loop import Brain
     from tests.test_normality_phase_c import Market, trading_days
 
-    mkt, brain = Market(seed=2), Brain()
+    mkt, brain = Market(seed=2), Brain(fusion="coverage_robust_z")
     cj = [L3_FEATURES.index(n) for n in NAMES]
     for k, d in enumerate(trading_days(date(2025, 1, 6), 45)):
         s = brain.step(mkt.day(d))

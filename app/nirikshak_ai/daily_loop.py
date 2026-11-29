@@ -29,6 +29,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from app.nirikshak_ai.anomaly import AnomalyEngine
+from app.nirikshak_ai.anomaly.engine import DEFAULT_FUSION
 from app.nirikshak_ai.anomaly.inputs import L3_FEATURES, prepare
 from app.nirikshak_ai.benchmark import NOT_FOR_PROMOTION, medium_recall, run_benchmark, run_multiday
 
@@ -37,7 +38,8 @@ def _table(templates: dict) -> dict:
     """Compact benchmark result: recall@20/50/100 and median rank per template and strength."""
     out = {}
     for t, v in templates.items():
-        out[t] = {s: {k: r[k] for k in ("recall@20", "recall@50", "recall@100", "median_rank")}
+        keys = ("recall@20", "recall@50", "recall@100", "median_rank")
+        out[t] = {s: {**{k: r[k] for k in keys}, **({"case": {k: r["case"][k] for k in keys}} if "case" in r else {})}
                   for s, r in v.items() if isinstance(r, dict)}
         if "note" in v:
             out[t]["note"] = v["note"]
@@ -52,7 +54,7 @@ DEFAULTS = {"analyst_budget": 20, "case_threshold": 3.0, "recall_tolerance": 0.0
 class Brain:
     """L1 + L3 together: one step = score with the current state, then learn."""
 
-    def __init__(self, calendar: Optional[dict] = None, fusion: str = "coverage_robust_z"):
+    def __init__(self, calendar: Optional[dict] = None, fusion: str = DEFAULT_FUSION):
         self.l1 = NormalityEngine(calendar=calendar)
         self.l3 = AnomalyEngine(fusion=fusion)
 
@@ -91,6 +93,7 @@ class Steps:
     quiet_inputs: Callable[[list], list]             # [(peer_z, groups)] for stored quiet days
     verdict_count: Callable[[], int]
     recent_inputs: Callable[[date, int], list] = lambda day, n: []   # DayData of the n learnable days before day
+    case_signals: Optional[Callable] = None          # (DayData, L1 result) → L2 signals computable on EOD data
 
 
 def _state_ok(brain: Brain) -> bool:
@@ -110,7 +113,7 @@ class DailyLoop:
 
     # ── KB ───────────────────────────────────────────────────────────────────
     def champion(self) -> tuple[Brain, Optional[dict]]:
-        brain = Brain(self.calendar)
+        brain = Brain(self.calendar, fusion=self.cfg.get("l3_fusion", DEFAULT_FUSION))
         kb = self.ms.load(KB)
         if kb is not None:
             brain.load_state_dict(kb["brain"])
@@ -152,7 +155,12 @@ class DailyLoop:
         res = challenger.step(dd)
         self.steps.write_scores(day, res.l1, res.l3)
         lap("score")
-        signals = self.steps.signals(day)
+        signals = list(self.steps.signals(day))
+        if self.steps.case_signals is not None:            # EOD rule checks (e.g. basis_distortion) on today's data
+            seen = {(s["symbol"], s["detector"]) for s in signals}
+            for s in self.steps.case_signals(dd, res.l1):
+                if (s["symbol"], s["detector"]) not in seen:
+                    signals.append({**s, "explanation": s.get("explanation", f"{s['detector']} rule fired")})
         cases = self._cases(res, signals)
         scored = np.isfinite(res.l3.anomaly_z)
         # Volume check counts every instrument over the threshold (the case list is capped at the budget),
@@ -182,7 +190,7 @@ class DailyLoop:
                               "history": new_hist}, meta={"day": day.isoformat(), "decision": "promoted"})
             self.event("challenger_promoted", day, metrics=verdict["metrics"])
         else:
-            base = champion.state_dict() if kb is not None else Brain(self.calendar).state_dict()
+            base = champion.state_dict() if kb is not None else Brain(self.calendar, fusion=self.cfg.get("l3_fusion", DEFAULT_FUSION)).state_dict()
             # keep the champion's knowledge; only advance the day and the history
             self.ms.save(KB, {"day": day.isoformat(), "brain": base, "benchmark_seed": seed, "history": new_hist},
                          meta={"day": day.isoformat(), "decision": "rejected"})
@@ -237,23 +245,29 @@ class DailyLoop:
             return {"decision": "rejected", "reasons": ["challenger state is corrupted (non-finite values)"],
                     "metrics": {"state_ok": False}, "benchmark": {"seed": seed}}
         prev = champion.l1.last_close    # both score the same injected day against yesterday's closes
-        b_champ = run_benchmark(champion, dd, quiet_rows, seed, strengths=("medium",), last_close=prev)
-        b_chal = run_benchmark(challenger, dd, quiet_rows, seed, last_close=prev)       # weak/medium/strong
+        kw = {"case_signals": self.steps.case_signals, "case_threshold": cfg["case_threshold"], "last_close": prev}
+        b_champ = run_benchmark(champion, dd, quiet_rows, seed, strengths=("medium",), **kw)
+        b_chal = run_benchmark(challenger, dd, quiet_rows, seed, **kw)                 # weak/medium/strong
         rc, rh = medium_recall(b_champ), medium_recall(b_chal)
-        metrics.update({"recall_champion": rc, "recall_challenger": rh, "recall_metric": "medium recall@100",
+        metrics.update({"recall_champion": rc, "recall_challenger": rh,
+                        "recall_metric": "medium recall@100 on the case list",
+                        "recall_l3_champion": medium_recall(b_champ, on="l3"),
+                        "recall_l3_challenger": medium_recall(b_chal, on="l3"),
                         "benchmark": _table(b_chal["templates"]), "benchmark_champion": _table(b_champ["templates"])})
         if rc is not None and rh is not None and rh < rc - cfg["recall_tolerance"]:
-            reasons.append(f"benchmark medium-strength recall@100 fell {rc:.2f} → {rh:.2f} "
+            reasons.append(f"benchmark medium-strength recall@100 (case list) fell {rc:.2f} → {rh:.2f} "
                            f"(tolerance {cfg['recall_tolerance']:.2f})")
         every = int(cfg.get("multiday_every", 5))
         lineage = self._history(kb).get("lineage", [])
         if every and len(self.ms.versions(KB)) % every == 0 and len(lineage) >= 13:
             start_day, start_v = lineage[-13]
-            start = Brain(self.calendar)
+            start = Brain(self.calendar, fusion=self.cfg.get("l3_fusion", DEFAULT_FUSION))
             start.load_state_dict(self.ms.load(KB, start_v)["brain"])
             past = self.steps.recent_inputs(day, 12)
             if len(past) == 12:
-                metrics["benchmark_multiday"] = _table(run_multiday(start, past + [dd], seed)["templates"])
+                metrics["benchmark_multiday"] = _table(run_multiday(
+                    start, past + [dd], seed, case_signals=self.steps.case_signals,
+                    case_threshold=cfg["case_threshold"])["templates"])
                 metrics["benchmark_multiday_note"] = (f"reported, not used for promotion; trajectory injected into the "
                                                       f"real days after {start_day} with the champion lineage")
         nv = self.steps.verdict_count()

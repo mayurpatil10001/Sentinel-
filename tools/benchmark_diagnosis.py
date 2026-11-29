@@ -26,7 +26,7 @@ from app.nirikshak_ai.daily_loop import Brain, _table
 from app.platform.profile import build_platform
 from app.services import normality_service
 
-FUSIONS = ("mean_z", "coverage_percentile", "coverage_robust_z")
+FUSIONS = ("mean_z", "coverage_percentile", "coverage_robust_z", "empirical")   # simplest first
 HISTORY = 13
 
 
@@ -42,6 +42,9 @@ def main():
     snap_at = {i - HISTORY: i for i in sample_idx}               # model state before the 13-day trajectory
     cal = normality_service.calendar_config(p.data_dir)
     brains = {f: Brain(cal, fusion=f) for f in FUSIONS}
+    from app.services.case_signals import make_case_signals
+    signals = make_case_signals(cal)
+    thr = 3.0
     snaps: dict = {}
     recent: deque = deque(maxlen=HISTORY - 1)
     report = []
@@ -57,8 +60,8 @@ def main():
                 prev = dict(b.l1.last_close)
                 z = np.nan_to_num(_score_copy(b, dd, prev), nan=0.0)
                 quiet = np.where(z <= np.median(z))[0]
-                single = run_benchmark(b, dd, quiet, seed, last_close=prev)
-                multi = (run_multiday(snaps[i][f], list(recent) + [dd], seed)
+                single = run_benchmark(b, dd, quiet, seed, last_close=prev, case_signals=signals, case_threshold=thr)
+                multi = (run_multiday(snaps[i][f], list(recent) + [dd], seed, case_signals=signals, case_threshold=thr)
                          if i in snaps and len(recent) == HISTORY - 1 else {"templates": {}})
                 row[f] = {"single": _table(single["templates"]), "multi": _table(multi["templates"])}
             snaps.pop(i, None)

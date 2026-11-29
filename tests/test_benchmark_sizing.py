@@ -48,7 +48,10 @@ def test_strength_ordering_and_promotion_metric(warmed):
     assert r["templates"]["pinning"]["note"] == NOT_FOR_PROMOTION["pinning"]
     used = [r["templates"][t]["medium"]["recall@100"] for t in r["templates"]
             if t not in NOT_FOR_PROMOTION and "medium" in r["templates"][t]]
-    assert medium_recall(r) == pytest.approx(np.mean(used))            # pinning excluded
+    assert medium_recall(r, on="l3") == pytest.approx(np.mean(used))   # pinning excluded
+    case = [r["templates"][t]["medium"]["case"]["recall@100"] for t in r["templates"]
+            if t not in NOT_FOR_PROMOTION and "medium" in r["templates"][t]]
+    assert medium_recall(r) == pytest.approx(np.mean(case))            # promotion metric: the case list
 
 
 def test_multiday_templates_are_injected_into_history_and_scored_on_the_last_day(warmed):
