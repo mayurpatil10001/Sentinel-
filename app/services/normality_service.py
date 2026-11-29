@@ -70,6 +70,8 @@ def residual_frame(res, close) -> pd.DataFrame:
         out[f + "_scale"] = res.scale[:, j]
         out[f + "_z"] = res.z[:, j]
         out[f + "_pz"] = res.peer_z[:, j]
+        if res.n_obs is not None:
+            out[f + "_n"] = res.n_obs[:, j]       # baseline observations before the day (L3 warm-up mask)
     return pd.DataFrame(out)
 
 

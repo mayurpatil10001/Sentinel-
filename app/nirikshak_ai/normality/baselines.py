@@ -5,12 +5,15 @@ most `huber_c` scales). Observation weights come from the quarantine.
 """
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 
 from app.nirikshak_ai.normality.features import FEATURES, SCALE_FLOOR
 
 # The baseline tracks the MEAN absolute deviation: σ = √(π/2) × E|x − μ| for normal data.
 MEAN_ABS_TO_SIGMA = float(np.sqrt(np.pi / 2.0))
+CROSS_SECTION_FLOOR = 0.10
 
 
 class RobustBaselines:
@@ -46,8 +49,16 @@ class RobustBaselines:
         return np.maximum(MEAN_ABS_TO_SIGMA * self.mad[idx] / correction / self.scale_bias, self.floor)
 
     def score(self, idx: np.ndarray, X: np.ndarray):
-        """(z, mu, scale) for today's values, using the baseline BEFORE today is learned."""
+        """(z, mu, scale) for today's values, using the baseline BEFORE today is learned.
+
+        Scale floor from the cross-section: at least CROSS_SECTION_FLOOR × the median scale of that
+        feature across today's warmed-up instruments, so a near-constant history can't make huge z."""
         mu, s = self.mu[idx].copy(), self.scale(idx)
+        warm = self.n[idx] >= self.min_obs
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)          # a feature nobody has yet → no floor
+            cs = np.nanmedian(np.where(warm, s, np.nan), axis=0)
+        s = np.maximum(s, np.nan_to_num(CROSS_SECTION_FLOOR * cs, nan=0.0))
         z = (X - mu) / s
         z[(self.n[idx] < self.min_obs) | np.isnan(X)] = np.nan
         return z, mu, s

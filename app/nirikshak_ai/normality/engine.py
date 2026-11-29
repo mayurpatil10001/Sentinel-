@@ -26,7 +26,7 @@ from app.nirikshak_ai.normality.peers import PeerGroups
 from app.nirikshak_ai.normality.regime import RegimeModel, market_features
 from app.nirikshak_ai.normality.seasonality import Seasonality
 
-STATE_VERSION = 3   # 3: persistence quarantine + bias-corrected scale
+STATE_VERSION = 4   # 4: cross-sectional scale floor (3: persistence quarantine + bias-corrected scale)
 
 
 @dataclass
@@ -41,6 +41,7 @@ class DayResult:
     peer_group: np.ndarray   # (N,) -1 = whole market
     regime: str
     calendar_key: str
+    n_obs: np.ndarray = None # (N, F) baseline observations BEFORE today (warm-up per feature, L3 masking)
 
 
 class NormalityEngine:
@@ -64,6 +65,7 @@ class NormalityEngine:
         idx = self.baselines.ensure(dd.symbols)
         pidx = self.peers.ensure(dd.symbols, dd.sector)
 
+        n_obs = self.baselines.n[idx].copy()
         z_raw, mu, scale = self.baselines.score(idx, X)
         key = self.seasonality.key(dd.day)
         z = self.seasonality.adjust(key, z_raw)
@@ -80,7 +82,7 @@ class NormalityEngine:
             if c > 0:
                 self.last_close[s] = float(c)
         self.last_day = dd.day
-        return DayResult(dd.day, list(dd.symbols), X, mu, scale, z, pz, groups, regime, key)
+        return DayResult(dd.day, list(dd.symbols), X, mu, scale, z, pz, groups, regime, key, n_obs)
 
     def state_dict(self) -> dict:
         return {"version": STATE_VERSION, "features": list(FEATURES), "quarantine": self.quarantine_enabled,

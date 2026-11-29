@@ -80,13 +80,17 @@ def run_benchmark(brain, dd: DayData, quiet: np.ndarray, seed: int, k: int = 20,
             continue
         rows = np.sort(rng.choice(pool, n_per_template, replace=False))
         s = np.nan_to_num(_score_copy(brain, inject(dd, rows, t), last_close), nan=-np.inf)
-        top = set(np.argsort(-s, kind="stable")[:k].tolist())
+        order = np.argsort(-s, kind="stable")
+        rank = np.empty(len(s), dtype=np.int64)
+        rank[order] = np.arange(1, len(s) + 1)            # 1 = most anomalous
+        top = set(order[:k].tolist())
         rest = np.setdiff1d(np.arange(len(s)), rows)
         finite = s[rest][np.isfinite(s[rest])]
         sd = float(np.std(finite)) if len(finite) > 1 else 0.0
         inj = s[rows][np.isfinite(s[rows])]
         out[t] = {"recall_at_k": len(top & set(rows.tolist())) / n_per_template,
-                  "separation": (float(np.mean(inj) - np.mean(finite)) / sd) if sd > 0 and len(inj) else None}
+                  "separation": (float(np.mean(inj) - np.mean(finite)) / sd) if sd > 0 and len(inj) else None,
+                  "ranks": rank[rows].tolist(), "rows": rows.tolist(), "n_instruments": len(s)}
     recalls = [v["recall_at_k"] for v in out.values() if v["recall_at_k"] is not None]
     return {"k": k, "seed": seed, "templates": out, "mean_recall_at_k": float(np.mean(recalls)) if recalls else None,
             "synthetic": True}

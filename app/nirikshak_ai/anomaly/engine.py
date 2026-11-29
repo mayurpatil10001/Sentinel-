@@ -3,6 +3,9 @@ L3 anomaly engine: one call per day on the L1 peer residuals.
 
     result = engine.step(day, symbols, peer_z (N, F), peer_group (N,))
 
+Inputs: L1 peer residuals already prepared by anomaly.inputs.prepare (warm-up masked, capped at ±10).
+Missing features are NaN and stay masked — never 0.
+
 Scores BEFORE learning (as L1 does). anomaly_score = mean of the available
 model z-scores: Half-Space Trees (anomaly standardised by its own running
 mean / std) and peer Mahalanobis (Wilson–Hilferty z). Attribution: share of
@@ -21,7 +24,10 @@ from app.nirikshak_ai.anomaly.half_space_trees import HalfSpaceTrees
 from app.nirikshak_ai.anomaly.mahalanobis import PeerMahalanobis
 from app.nirikshak_ai.normality.features import FEATURES
 
-STATE_VERSION = 1
+STATE_VERSION = 2   # 2: masked inputs (no NaN→0), HST on CM features only
+# HST needs every input feature; F&O features (OI change, basis) exist for few instruments → Mahalanobis only.
+CORE_FEATURES = ("log_return", "log_volume", "delivery_pct", "log_turnover", "range")
+CORE_IDX = [FEATURES.index(f) for f in CORE_FEATURES]
 HST_MIN_POINTS = 100
 HST_MIN_SD = 0.01
 
@@ -40,7 +46,7 @@ class AnomalyResult:
 class AnomalyEngine:
     def __init__(self, seed: int = 7, quarantine_z: float = 3.0):
         F = len(FEATURES)
-        self.hst = HalfSpaceTrees(F, seed=seed)
+        self.hst = HalfSpaceTrees(len(CORE_FEATURES), seed=seed)
         self.maha = PeerMahalanobis(F)
         self.quarantine_z = quarantine_z
         self.hst_mean, self.hst_m2, self.hst_n = 0.0, 0.0, 0
@@ -59,11 +65,16 @@ class AnomalyEngine:
         return self._score(peer_z, groups)[3]
 
     def _score(self, peer_z, groups):
-        raw = np.asarray(peer_z, dtype=float)
-        ready = ~np.isnan(raw).all(axis=1)          # L1 still warming up → nothing to score or learn
-        X = np.nan_to_num(raw, nan=0.0)
+        # Missing is not zero: NaN features stay NaN. HST runs on the CM features only and scores only rows
+        # that have all of them; Mahalanobis masks per row. Nothing is filled with 0.
+        X = np.asarray(peer_z, dtype=float)
         groups = np.asarray(groups, dtype=np.int64)
-        h = self.hst.anomaly(X)
+        ready = np.isfinite(X).any(axis=1)          # nothing usable yet → not scored, not learned
+        Xc = X[:, CORE_IDX]
+        hst_ok = np.isfinite(Xc).all(axis=1)
+        h = np.full(len(X), np.nan)
+        if hst_ok.any():
+            h[hst_ok] = self.hst.anomaly(Xc[hst_ok])
         # No HST z until its anomaly spread is known (else z explodes, quarantine blocks all learning
         # and the spread never grows); floor the spread for the same reason.
         sd = max(np.sqrt(self.hst_m2 / max(self.hst_n - 1, 1)), HST_MIN_SD)
@@ -73,11 +84,12 @@ class AnomalyEngine:
             stacked = np.vstack([hz, mz])
             n_ok = np.sum(~np.isnan(stacked), axis=0)
             score = np.where((n_ok > 0) & ready, np.nansum(stacked, axis=0) / np.maximum(n_ok, 1), np.nan)
-        h, hz, mz = (np.where(ready, v, np.nan) for v in (h, hz, mz))
         attr = np.abs(mattr)
-        need = attr.sum(axis=1) <= 0
+        need = (attr.sum(axis=1) <= 0) & hst_ok
         if need.any() and self.hst.windows:
-            attr[need] = np.maximum(self.hst.attribution(X[need]), 0.0)
+            a = np.zeros((int(need.sum()), X.shape[1]))
+            a[:, CORE_IDX] = np.maximum(self.hst.attribution(Xc[need]), 0.0)
+            attr[need] = a
         tot = attr.sum(axis=1, keepdims=True)
         attr = np.where(tot > 0, attr / np.where(tot > 0, tot, 1.0), 0.0)
         return h, hz, mz, score, attr, X, groups, ready
@@ -85,7 +97,8 @@ class AnomalyEngine:
     def _learn(self, X, groups, h, score, ready) -> None:
         # quarantine: clear anomalies don't shape "normal"
         w = np.where((np.nan_to_num(score, nan=0.0) > self.quarantine_z) | ~ready, 0.0, 1.0)
-        self.hst.update(X[w > 0])
+        core_ok = np.isfinite(X[:, CORE_IDX]).all(axis=1) & (w > 0)
+        self.hst.update(X[core_ok][:, CORE_IDX])
         if (w > 0).any():
             self.maha.update(X[w > 0], groups[w > 0])
         hv = h[~np.isnan(h) & (w > 0)]

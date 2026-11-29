@@ -41,8 +41,12 @@ def anomaly_frame(res) -> pd.DataFrame:
 
 
 def step_day(engine, residuals: pd.DataFrame, day: date):
+    from app.nirikshak_ai.anomaly.inputs import prepare
     pz = residuals[[f + "_pz" for f in FEATURES]].to_numpy(float)
-    return engine.step(day, residuals["symbol"].tolist(), pz, residuals["peer_group"].to_numpy())
+    n_cols = [f + "_n" for f in FEATURES]
+    n = residuals[n_cols].to_numpy(float) if set(n_cols) <= set(residuals.columns) else np.full(pz.shape, np.inf)
+    x, _caps = prepare(residuals["symbol"].tolist(), pz, np.nan_to_num(n, nan=0.0))
+    return engine.step(day, residuals["symbol"].tolist(), x, residuals["peer_group"].to_numpy())
 
 
 def run_anomaly(platform, start: date, end: date) -> dict:

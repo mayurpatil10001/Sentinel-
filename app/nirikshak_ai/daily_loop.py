@@ -29,6 +29,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from app.nirikshak_ai.anomaly import AnomalyEngine
+from app.nirikshak_ai.anomaly.inputs import prepare
 from app.nirikshak_ai.benchmark import run_benchmark
 from app.nirikshak_ai.normality import FEATURES, NormalityEngine
 
@@ -46,8 +47,9 @@ class Brain:
 
     def step(self, dd):
         r1 = self.l1.step(dd)
-        r3 = self.l3.step(dd.day, r1.symbols, r1.peer_z, r1.peer_group)
-        return _Step(r1, r3)
+        x, caps = prepare(r1.symbols, r1.peer_z, r1.n_obs)     # warm-up mask + ±10 cap, NaN stays NaN
+        r3 = self.l3.step(dd.day, r1.symbols, x, r1.peer_group)
+        return _Step(r1, r3, caps)
 
     def state_dict(self) -> dict:
         return {"l1": self.l1.state_dict(), "l3": self.l3.state_dict()}
@@ -61,6 +63,7 @@ class Brain:
 class _Step:
     l1: object
     l3: object
+    caps: list = None
 
     @property
     def anomaly_score(self):
@@ -191,11 +194,13 @@ class DailyLoop:
             a = res.l3.anomaly_score[i]
             sig = by_sym.get(sym, [])
             det = max((s["score"] for s in sig), default=0.0)
-            a = 0.0 if a is None or not np.isfinite(a) else float(a)
-            if a < self.cfg["case_threshold"] and not sig:
+            scored = a is not None and bool(np.isfinite(a))       # no score is "no score", not 0
+            if (not scored or a < self.cfg["case_threshold"]) and not sig:
                 continue
+            a = float(a) if scored else None
             top = np.argsort(-res.l3.attribution[i])[:3]
-            out.append({"symbol": sym, "case_priority": round(a + 2.0 * det, 4), "anomaly_score": round(a, 4),
+            out.append({"symbol": sym, "case_priority": round((a or 0.0) + 2.0 * det, 4),
+                        "anomaly_score": None if a is None else round(a, 4),
                         "detectors": [s["detector"] for s in sig],
                         "explanations": [s["explanation"] for s in sig],
                         "top_features": [FEATURES[j] for j in top if res.l3.attribution[i][j] > 0],
@@ -247,6 +252,7 @@ class DailyLoop:
         drift = {}
         if res is not None:
             drift = {"regime": res.l1.regime, "calendar_key": res.l1.calendar_key,
+                     "z_caps": len(res.caps or []), "z_caps_sample": (res.caps or [])[:20],
                      "instruments_scored": int(np.isfinite(res.l3.anomaly_score).sum()),
                      "instruments": len(res.l1.symbols)}
         brief = {"day": day.isoformat(), "generated_at": self.clock.now().isoformat(),
