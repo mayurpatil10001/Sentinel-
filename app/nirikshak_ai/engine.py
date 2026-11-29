@@ -77,6 +77,8 @@ class NirikshakEngine:
         self.n_demo, self.n_learned, self.n_weak = 0, 0, 0
         self.kb_version = 0
         self.frozen = False          # set by the service from freeze / unfreeze KB events
+        self.frozen_thresholds = False
+        self.ll_hist: list = []      # [kb version of the learned verdict, global rolling log-loss over last 50]
         self.lock = threading.RLock()
 
     # -- helpers ------------------------------------------------------------------------------------------
@@ -91,7 +93,7 @@ class NirikshakEngine:
         return self.drift[pattern]
 
     # -- learning -----------------------------------------------------------------------------------------
-    def learn(self, rec: dict) -> dict:
+    def learn(self, rec: dict, version: int = 0) -> dict:
         with self.lock:
             x = np.array([np.nan if v is None else float(v) for v in rec["features"]], dtype=float)
             pattern, events = rec["pattern_type"], []
@@ -101,6 +103,7 @@ class NirikshakEngine:
             if y is not None:
                 w = self.cap.weight(pattern, rec["reviewer"], float(rec["weight"]))
                 p = self.models.update(self._std(x), y, w, pattern)["pattern"]
+                self.ll_hist.append([int(version), self.models.bundles[GLOBAL].metrics.rolling_log_loss(50)])
                 self.n_learned += 1
                 self.n_demo += bool(rec.get("is_demo"))
                 d = self._drift(pattern)
@@ -125,6 +128,17 @@ class NirikshakEngine:
             x = np.array([np.nan if v is None else float(v) for v in rec["features"]], dtype=float)
             self.weak.update(self._std(x), int(rec["y"]), float(rec["weight"]), rec["pattern_type"])
             self.n_weak += 1
+
+    def safety_target(self, window: int = 50, worsen_pct: float = 25.0):
+        """Version to roll back to if the global rolling log-loss over the last `window` verdicts is more than
+        worsen_pct % worse than `window` updates earlier (needs 2 × window learned verdicts), else None."""
+        if len(self.ll_hist) < 2 * window:
+            return None
+        then_v, then_ll = self.ll_hist[-1 - window]
+        now_ll = self.ll_hist[-1][1]
+        if then_ll and now_ll > then_ll * (1 + worsen_pct / 100.0):
+            return {"to_version": then_v, "log_loss_then": then_ll, "log_loss_now": now_ll}
+        return None
 
     # -- scoring ------------------------------------------------------------------------------------------
     def score(self, features, pattern: str, alert_id=None) -> dict:
@@ -178,7 +192,7 @@ class NirikshakEngine:
                                   "boost_left": v["boost_left"], "events": v["events"], "last": v["last"]}
                               for k, v in self.drift.items()},
                     "n_demo": self.n_demo, "n_learned": self.n_learned, "n_weak": self.n_weak,
-                    "kb_version": self.kb_version}
+                    "kb_version": self.kb_version, "ll_hist": [list(r) for r in self.ll_hist]}
 
     def load_state_dict(self, st: dict) -> None:
         with self.lock:
@@ -191,3 +205,4 @@ class NirikshakEngine:
                 d.update(boost_left=v["boost_left"], events=v["events"], last=v["last"])
             self.n_demo, self.n_learned, self.n_weak = st["n_demo"], st["n_learned"], st["n_weak"]
             self.kb_version = st["kb_version"]
+            self.ll_hist = [list(r) for r in st.get("ll_hist", [])]

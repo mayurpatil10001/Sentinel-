@@ -10,3 +10,13 @@ cold_start:
 weak_labels:                # separate weak-label head (architecture L4): public signals, never verdicts
   horizon_days: 30          # an alert is weak-positive if, within this many days after it, the scrip ...
   weight: 0.3               # ... enters ASM/GSM or gets a price-band cut; default weights 0.2-0.5
+thresholds:                 # adaptive thresholds (build-prompt Phase 6)
+  mode: suggest             # suggest: a human approves each proposal in the UI; auto: applied at once
+  target_precision: 0.5     # raise when the 90 % upper bound of precision is below this ...
+  min_samples: 20           # ... with >= 20 reviewed alerts; no change ever with fewer reviewed samples
+  min_near_miss_confirmed: 3   # lower when >= 3 reviewed near-misses in the unit were confirmed
+  cooldown_days: 7          # at most one change per (threshold, segment) per 7 days
+safety:
+  window: 50                # auto rollback if the global rolling log-loss over the last 50 verdicts ...
+  worsen_pct: 25            # ... is > 25 % worse than 50 updates earlier
+snapshot_every: 50          # full engine-state snapshot every N KB versions

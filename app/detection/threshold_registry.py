@@ -330,12 +330,78 @@ THRESHOLDS: Dict[str, Dict[str, Any]] = {
 }
 
 # ---------------------------------------------------------------------------
+# Adaptation limits (build-prompt Phase 6). Only each live detector's firing threshold may adapt, per
+# segment (liquidity bucket | instrument type), within [min, max] and at most max_step_pct per change; the
+# bounds keep it below its next severity tier. UNVALIDATED_HEURISTIC like the values themselves. Every other
+# threshold gets min = max = value (it cannot move). The engine never edits this file: adapted values live
+# in the DB (KB events) and are pushed in with set_adapted().
+# ---------------------------------------------------------------------------
+
+ADAPTABLE: Dict[str, str] = {        # pattern_type → its firing threshold
+    "volume_spike": "volume_spike_medium_x",
+    "price_anomaly": "zscore_medium",
+    "thin_volume_pump": "thin_vol_price_pct",
+    "momentum_reversal": "pump_runup_3d_pct",
+    "oi_concentration": "oi_conc_medium",
+    "sustained_volume": "sustained_vol_ratio",
+}
+_LIMITS = {
+    "volume_spike_medium_x": (2.0, 4.5),   # high tier is 5.0
+    "zscore_medium": (3.0, 5.0),           # high tier is 5.5
+    "thin_vol_price_pct": (1.5, 4.0),
+    "pump_runup_3d_pct": (3.5, 10.0),
+    "oi_conc_medium": (0.5, 0.75),         # high tier is 0.8
+    "sustained_vol_ratio": (1.5, 3.0),
+}
+for _name, _e in THRESHOLDS.items():
+    _lo, _hi = _LIMITS.get(_name, (_e["value"], _e["value"]))
+    _e.setdefault("min", _lo)
+    _e.setdefault("max", _hi)
+    _e.setdefault("max_step_pct", 10.0)
+
+# ---------------------------------------------------------------------------
 # Convenience accessors
 # ---------------------------------------------------------------------------
 
-def get(name: str) -> Any:
-    """Return threshold value by name. Raises KeyError if not found."""
+import contextvars as _cv  # noqa: E402
+from contextlib import contextmanager as _contextmanager  # noqa: E402
+
+_current_segment = _cv.ContextVar("threshold_segment", default=None)
+_ADAPTED: Dict[tuple, float] = {}
+
+
+def base(name: str) -> Any:
+    """The base value from this file."""
     return THRESHOLDS[name]["value"]
+
+
+def get(name: str, segment: str = None) -> Any:
+    """Threshold value by name: the active adapted value for the segment (explicit, or the scan's current
+    segment) if a human-approved / auto-applied one exists, otherwise the base value. KeyError if unknown."""
+    base_value = THRESHOLDS[name]["value"]
+    seg = segment if segment is not None else _current_segment.get()
+    if seg is not None:
+        return _ADAPTED.get((name, seg), base_value)
+    return base_value
+
+
+def set_adapted(mapping: Dict[tuple, float]) -> None:
+    """Replace the active adapted values {(name, segment): value} (called by the threshold service)."""
+    global _ADAPTED
+    _ADAPTED = dict(mapping)
+
+
+def adapted() -> Dict[tuple, float]:
+    return dict(_ADAPTED)
+
+
+@_contextmanager
+def segment_context(segment):
+    tok = _current_segment.set(segment)
+    try:
+        yield
+    finally:
+        _current_segment.reset(tok)
 
 
 def get_entry(name: str) -> Dict[str, Any]:

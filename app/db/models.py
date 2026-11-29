@@ -475,6 +475,43 @@ class KbVersion(Base):
     metrics_after = Column(JSON, nullable=True)
 
 
+class KbSnapshot(Base):
+    """Full JSON engine state every 50 KB versions, to speed up rebuild (never needed for correctness)."""
+
+    __tablename__ = "kb_snapshots"
+
+    version = Column(Integer, primary_key=True, autoincrement=False)
+    state = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class DetectorCandidate(Base):
+    """
+    Near-miss (build-prompt Phase 6): a detector check whose key value reached >= 70 % of its threshold but
+    did not fire. NOT an alert and never shown as one. Analysts may review a random sample; a review is
+    written once and never changed. This is how the engine can learn a threshold is too strict.
+    """
+
+    __tablename__ = "detector_candidates"
+    __table_args__ = (UniqueConstraint("instrument_id", "threshold_name", "event_date", name="uq_candidate_day"),)
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    instrument_id = Column(String(36), ForeignKey("instruments.id"), nullable=False, index=True)
+    pattern_type = Column(String(64), nullable=False)
+    threshold_name = Column(String(64), nullable=False)
+    segment = Column(String(64), nullable=False)
+    value = Column(Float, nullable=False)
+    threshold_value = Column(Float, nullable=False)
+    event_date = Column(Date, nullable=False)
+    evidence = Column(JSON, nullable=False, default=dict)
+    source = Column(String(32), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    review_label = Column(String(32), nullable=True)     # confirmed_manipulation | false_positive | inconclusive
+    reviewer = Column(String(128), nullable=True)
+    review_notes = Column(String(4096), nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+
+
 class VerdictImmutable(Exception):
     pass
 

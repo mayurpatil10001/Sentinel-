@@ -19,7 +19,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.models import Alert, AlertFeatures, Instrument, KbVersion, Verdict
+from app.db.models import Alert, AlertFeatures, Instrument, KbSnapshot, KbVersion, Verdict
 from app.nirikshak_ai.engine import NirikshakEngine
 from app.nirikshak_ai.schema import SCHEMA_VERSION, is_demo_source, upgrade
 from app.services import verdict_service as vs
@@ -35,18 +35,41 @@ def current_version(db: Session) -> int:
     return db.query(func.max(KbVersion.version)).scalar() or 0
 
 
+NON_STATE = ("threshold_proposed", "threshold_applied", "threshold_rejected", "drift_detected", "freeze", "unfreeze")
+
+
 def write_event(db: Session, event_type: str, actor: str = "engine", payload=None, evidence=None,
-                metrics_before=None, metrics_after=None) -> KbVersion:
+                metrics_before=None, metrics_after=None, at: Optional[datetime] = None) -> KbVersion:
     for _ in range(5):
         row = KbVersion(version=current_version(db) + 1, event_type=event_type, actor=actor, payload=payload or {},
-                        evidence=evidence or [], metrics_before=metrics_before, metrics_after=metrics_after)
+                        evidence=evidence or [], metrics_before=metrics_before, metrics_after=metrics_after,
+                        created_at=at or datetime.utcnow())
         db.add(row)
         try:
             db.commit()
-            return row
         except IntegrityError:        # another process took this version number
             db.rollback()
+            continue
+        _follow(db, row)
+        return row
     raise RuntimeError("could not allocate a KB version")
+
+
+def _follow(db: Session, row: KbVersion) -> None:
+    """An event that doesn't change learned state: the cached engine just moves to its version."""
+    if row.event_type not in NON_STATE:
+        return
+    with _lock:
+        eng = _engines.get(id(db.get_bind()))
+        if eng is None or eng.kb_version != row.version - 1:
+            return
+        if row.event_type in ("freeze", "unfreeze"):
+            scope = (row.payload or {}).get("scope", "all")
+            if scope in ("all", "learning"):
+                eng.frozen = row.event_type == "freeze"
+            if scope in ("all", "thresholds"):
+                eng.frozen_thresholds = row.event_type == "freeze"
+        eng.kb_version = row.version
 
 
 def events(db: Session, up_to: Optional[int] = None) -> list:
@@ -58,26 +81,39 @@ def events(db: Session, up_to: Optional[int] = None) -> list:
 
 def derive(evs: list) -> dict:
     """
-    Walk the event log: the learned items [(version, kind, data)], frozen flag, and the threshold events
-    (Phase 6). rollback(to_version) resets the learned items to those at that version.
+    Walk the event log in order:
+      items       learned [(version, kind, data)] — verdict ids and weak labels
+      thresholds  active adapted values {(name, segment): value} from threshold_applied
+      frozen      {"learning": bool, "thresholds": bool} from freeze / unfreeze (payload scope)
+    rollback(to_version, scope) resets items (scope learners|all) and thresholds (scope all) to version V.
     """
     targets = {e.payload.get("to_version") for e in evs if e.event_type == "rollback"}
-    items, at, frozen = [], {0: []}, False
+    items, thr, at = [], {}, {0: ([], {})}
+    frozen = {"learning": False, "thresholds": False}
     for e in evs:
-        if e.event_type == "verdict_learned":
+        t, p = e.event_type, e.payload or {}
+        if t == "verdict_learned":
             items.append((e.version, "verdict", e.evidence[0]))
-        elif e.event_type == "weak_label_learned":
-            items.extend((e.version, "weak", lab) for lab in e.payload["labels"])
-        elif e.event_type == "rollback":
-            v = e.payload["to_version"]
-            items = list(at.get(v, []))
-        elif e.event_type == "freeze":
-            frozen = True
-        elif e.event_type == "unfreeze":
-            frozen = False
+        elif t == "weak_label_learned":
+            items.extend((e.version, "weak", lab) for lab in p["labels"])
+        elif t == "threshold_applied":
+            thr[(p["threshold_name"], p["segment"])] = p["new"]
+        elif t == "rollback":
+            old_items, old_thr = at.get(p["to_version"], ([], {}))
+            items = list(old_items)
+            if p.get("scope", "all") == "all":
+                thr = dict(old_thr)
+        elif t in ("freeze", "unfreeze"):
+            for k in (("learning", "thresholds") if p.get("scope", "all") == "all" else (p["scope"],)):
+                frozen[k] = t == "freeze"
         if e.version in targets:
-            at[e.version] = list(items)
-    return {"items": items, "frozen": frozen}
+            at[e.version] = (list(items), dict(thr))
+    return {"items": items, "thresholds": thr, "frozen": frozen}
+
+
+def ever_learned(evs: list) -> set:
+    """Verdicts that had a verdict_learned event at any time (a rollback drops them; they are not re-learned)."""
+    return {e.evidence[0] for e in evs if e.event_type == "verdict_learned"}
 
 
 # -- records --------------------------------------------------------------------------------------------
@@ -99,20 +135,21 @@ def _record(db: Session, v: Verdict) -> dict:
 
 
 def _effective_sequence(db: Session, items: list) -> list:
-    """Learned items → what to replay: each alert's effective learned verdict at its learned position, weak labels."""
+    """Learned items → what to replay, as (version, kind, data): each alert's effective learned verdict at its
+    learned position, and the weak labels."""
     vids = [d for _, k, d in items if k == "verdict"]
     rows = {r.id: r for r in db.query(Verdict).filter(Verdict.id.in_(vids)).all()} if vids else {}
     by_alert: dict = {}
     for vid in vids:
         by_alert.setdefault(rows[vid].alert_id, []).append(rows[vid])
-    eff = {aid: vs.pick_effective(sorted(rs, key=lambda r: (r.created_at, r.id))) for aid, rs in by_alert.items()}
-    pos = {e.id: None for e in eff.values() if e is not None}
+    eff = {e.id for e in (vs.pick_effective(sorted(rs, key=lambda r: (r.created_at, r.id)))
+                          for rs in by_alert.values()) if e is not None}
     seq = []
-    for _, kind, data in items:
-        if kind == "verdict" and data in pos:
-            seq.append(("verdict", rows[data]))
+    for ver, kind, data in items:
+        if kind == "verdict" and data in eff:
+            seq.append((ver, "verdict", rows[data]))
         elif kind == "weak":
-            seq.append(("weak", data))
+            seq.append((ver, "weak", data))
     return seq
 
 
@@ -121,21 +158,43 @@ def _new_engine() -> NirikshakEngine:
     return NirikshakEngine(vs.config())
 
 
-def rebuild(db: Session, up_to_version: Optional[int] = None) -> NirikshakEngine:
-    """Replay the knowledge from empty state (deterministic: same log → same state)."""
+def _usable_snapshot(db: Session, evs: list):
+    """Latest snapshot S such that every event after S only appended (no rollback, no correction rebuild)."""
+    last = len(evs)
+    for i in range(len(evs) - 1, -1, -1):
+        e = evs[i]
+        if e.event_type == "rollback" or (e.event_type == "verdict_learned" and (e.payload or {}).get("rebuilt")):
+            break
+        last = i
+    floor = evs[last - 1].version if last > 0 else 0       # snapshots at or after this version are usable
+    up_to = evs[-1].version if evs else 0
+    return (db.query(KbSnapshot).filter(KbSnapshot.version >= floor, KbSnapshot.version <= up_to)
+            .order_by(KbSnapshot.version.desc()).first())
+
+
+def rebuild(db: Session, up_to_version: Optional[int] = None, use_snapshots: bool = True) -> NirikshakEngine:
+    """Replay the knowledge from empty state (deterministic: same log → same state). Snapshots only shortcut it."""
     evs = events(db, up_to_version)
     st = derive(evs)
     eng = _new_engine()
-    for kind, data in _effective_sequence(db, st["items"]):
+    start = 0
+    snap = _usable_snapshot(db, evs) if use_snapshots and evs else None
+    if snap is not None:
+        eng.load_state_dict(snap.state)
+        start = snap.version
+    for ver, kind, data in _effective_sequence(db, st["items"]):
+        if ver <= start:
+            continue
         if kind == "verdict":
-            eng.learn(_record(db, data))
+            eng.learn(_record(db, data), version=ver)
         else:
             a = db.get(Alert, data["alert_id"])
             if a is not None:
                 eng.learn_weak({"features": _features(db, a), "pattern_type": a.pattern_type, "y": data["y"],
                                 "weight": data["weight"]})
     eng.kb_version = evs[-1].version if evs else 0
-    eng.frozen = st["frozen"]
+    eng.frozen = st["frozen"]["learning"]
+    eng.frozen_thresholds = st["frozen"]["thresholds"]
     return eng
 
 
@@ -159,6 +218,19 @@ def reset_cache() -> None:
         _engines.clear()
 
 
+def _maybe_snapshot(db: Session, eng: NirikshakEngine) -> None:
+    every = int(vs.config().get("snapshot_every", 50))
+    if eng.kb_version and eng.kb_version % every == 0 and db.get(KbSnapshot, eng.kb_version) is None:
+        db.add(KbSnapshot(version=eng.kb_version, state=eng.state_dict()))
+        db.commit()
+
+
+def _advance(db: Session, eng: NirikshakEngine) -> None:
+    """The in-memory engine now matches the log: record its version, snapshot when due."""
+    eng.kb_version = current_version(db)
+    _maybe_snapshot(db, eng)
+
+
 # -- learning -------------------------------------------------------------------------------------------
 def learn_from_verdict(db: Session, verdict_id: str, rescore: bool = True) -> dict:
     try:
@@ -171,15 +243,15 @@ def learn_from_verdict(db: Session, verdict_id: str, rescore: bool = True) -> di
 def _learn(db: Session, verdict_id: str, rescore: bool) -> dict:
     with _lock:
         eng = get_engine(db)
-        if getattr(eng, "frozen", False):
+        if eng.frozen:
             return {"learned": False, "reason": "knowledge base frozen: verdict recorded, not learned"}
         v = db.get(Verdict, verdict_id)
         if v is None:
             raise vs.VerdictError(f"verdict {verdict_id} not found")
-        st = derive(events(db))
-        learned = [d for _, k, d in st["items"] if k == "verdict"]
-        if verdict_id in learned:
+        evs = events(db)
+        if verdict_id in ever_learned(evs):
             return {"learned": False, "reason": "already learned"}
+        learned = {d for _, k, d in derive(evs)["items"] if k == "verdict"}
         same = [r for r in db.query(Verdict).filter(Verdict.alert_id == v.alert_id).all() if r.id in learned]
         order = lambda rs: sorted(rs, key=lambda r: (r.created_at, r.id))
         prior = vs.pick_effective(order(same))
@@ -187,9 +259,10 @@ def _learn(db: Session, verdict_id: str, rescore: bool) -> dict:
         a = db.get(Alert, v.alert_id)
         before = eng.models.bundles.get(a.pattern_type)
         mb = before.metrics.rolling() if before else None
+        version = current_version(db) + 1          # the version this verdict_learned event will get
         out = {"events": []}
         if prior is None:
-            out = eng.learn(_record(db, v))
+            out = eng.learn(_record(db, v), version=version)
         elif new.id != prior.id:
             out = None                       # correction of a learned alert: rebuild after the event is written
         payload = {"alert_id": v.alert_id, "label": v.label, "source": v.source, "pattern_type": a.pattern_type,
@@ -202,26 +275,151 @@ def _learn(db: Session, verdict_id: str, rescore: bool) -> dict:
             after = eng.models.bundles.get(a.pattern_type)
             ev = write_event(db, "verdict_learned", actor=v.reviewer, payload=payload, evidence=[v.id],
                              metrics_before=mb, metrics_after=after.metrics.rolling() if after else None)
+            if ev.version != version:        # another process wrote in between: replay to stay exact
+                eng = rebuild(db)
+                _set_engine(db, eng)
             for e in out["events"]:
                 write_event(db, e["event_type"], payload=e, evidence=[v.id])
-            eng.kb_version = current_version(db)
+            _advance(db, eng)
+        safety = _safety_check(db, eng)
+        if safety is None and out is not None:
+            from app.services import threshold_service
+            threshold_service.after_verdict(db, v)
         if rescore:
             rescore_open(db)
-        return {"learned": True, "kb_version": eng.kb_version, "drift": [e for e in (out or {}).get("events", [])],
-                "version": ev.version}
+        return {"learned": True, "kb_version": get_engine(db).kb_version, "version": ev.version,
+                "drift": list((out or {}).get("events", [])), "safety_rollback": safety}
+
+
+def _safety_check(db: Session, eng: NirikshakEngine):
+    """Automatic safety rollback (Phase 6): learners back to the version 50 updates earlier, thresholds frozen."""
+    sc = vs.config().get("safety", {})
+    hit = eng.safety_target(int(sc.get("window", 50)), float(sc.get("worsen_pct", 25)))
+    if hit is None:
+        return None
+    reason = (f"automatic safety rollback: rolling log-loss over the last {sc.get('window', 50)} verdicts "
+              f"{hit['log_loss_now']:.3f} is more than {sc.get('worsen_pct', 25)} % worse than "
+              f"{hit['log_loss_then']:.3f} at version {hit['to_version']}")
+    rollback(db, hit["to_version"], actor="engine", scope="learners", reason=reason, automatic=True)
+    if not get_engine(db).frozen_thresholds:
+        freeze(db, actor="engine", scope="thresholds", reason="threshold adaptation frozen after the safety rollback")
+    logger.warning(reason)
+    return {**hit, "reason": reason}
 
 
 def catch_up(db: Session) -> int:
-    """Learn every verdict not learned yet, in log order (startup; also after unfreeze)."""
+    """Learn every verdict never learned yet, in log order (startup; also after unfreeze). Verdicts a rollback
+    dropped are not re-learned."""
     eng = get_engine(db)
-    if getattr(eng, "frozen", False):
+    if eng.frozen:
         return 0
-    learned = {d for _, k, d in derive(events(db))["items"] if k == "verdict"}
-    todo = [v.id for v in db.query(Verdict).order_by(Verdict.created_at, Verdict.id).all() if v.id not in learned]
+    done = ever_learned(events(db))
+    todo = [v.id for v in db.query(Verdict).order_by(Verdict.created_at, Verdict.id).all() if v.id not in done]
     for vid in todo:
         learn_from_verdict(db, vid, rescore=False)
     rescore_open(db)
     return len(todo)
+
+
+# -- knowledge-base operations (Phase 6) ------------------------------------------------------------------
+def rollback(db: Session, to_version: int, actor: str, scope: str = "all", reason: str = "",
+             automatic: bool = False) -> NirikshakEngine:
+    """Restore the state of `to_version` (learners; and thresholds when scope='all'). History is kept."""
+    if scope not in ("all", "learners"):
+        raise ValueError("scope must be 'all' or 'learners'")
+    if not 0 <= to_version <= current_version(db):
+        raise ValueError(f"no KB version {to_version}")
+    write_event(db, "rollback", actor=actor, payload={"to_version": int(to_version), "scope": scope,
+                                                       "reason": reason, "automatic": automatic})
+    eng = rebuild(db)
+    _set_engine(db, eng)
+    _refresh_thresholds(db)
+    rescore_open(db)
+    return eng
+
+
+def freeze(db: Session, actor: str, scope: str = "all", reason: str = "") -> None:
+    """Frozen: verdicts are still recorded, but no learning (scope learning/all) and no threshold changes
+    (scope thresholds/all)."""
+    if scope not in ("all", "learning", "thresholds"):
+        raise ValueError("scope must be all, learning or thresholds")
+    write_event(db, "freeze", actor=actor, payload={"scope": scope, "reason": reason})
+    get_engine(db)
+
+
+def unfreeze(db: Session, actor: str, scope: str = "all", reason: str = "") -> int:
+    """Unfreeze; verdicts recorded while learning was frozen are learned now (in log order)."""
+    if scope not in ("all", "learning", "thresholds"):
+        raise ValueError("scope must be all, learning or thresholds")
+    write_event(db, "unfreeze", actor=actor, payload={"scope": scope, "reason": reason})
+    return catch_up(db)
+
+
+def diff(db: Session, v1: int, v2: int) -> dict:
+    from app.nirikshak_ai.knowledge_base import diff as state_diff
+    s1, s2 = rebuild(db, v1).state_dict(), rebuild(db, v2).state_dict()
+    t1, t2 = derive(events(db, v1))["thresholds"], derive(events(db, v2))["thresholds"]
+    lo, hi = sorted((v1, v2))
+    between = [{"version": e.version, "event_type": e.event_type, "actor": e.actor}
+               for e in events(db, hi) if e.version > lo]
+    return {"v1": v1, "v2": v2, "events_between": between, "state": state_diff(s1, s2),
+            "thresholds": {f"{k[0]} @ {k[1]}": {"v1": t1.get(k), "v2": t2.get(k)}
+                           for k in sorted(set(t1) | set(t2)) if t1.get(k) != t2.get(k)}}
+
+
+def _row(o, cols) -> dict:
+    out = {}
+    for c in cols:
+        v = getattr(o, c)
+        out[c] = v.isoformat() if isinstance(v, (datetime, date)) else v
+    return out
+
+
+VERDICT_COLS = ("id", "alert_id", "label", "source", "reviewer", "weight", "sebi_order_ref", "sebi_order_date",
+                "sebi_order_url", "notes", "created_at", "supersedes_verdict_id")
+KB_COLS = ("version", "created_at", "event_type", "actor", "payload", "evidence", "metrics_before", "metrics_after")
+
+
+def export_kb(db: Session, path: str) -> dict:
+    """Audit export (JSON): the verdict log, the KB event log and the current state."""
+    import json
+    doc = {"exported_at": datetime.utcnow().isoformat(), "schema_version": SCHEMA_VERSION,
+           "verdicts": [_row(v, VERDICT_COLS) for v in db.query(Verdict).order_by(Verdict.created_at, Verdict.id)],
+           "kb_versions": [_row(e, KB_COLS) for e in events(db)], "state": get_engine(db).state_dict()}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, sort_keys=True)
+    return {"verdicts": len(doc["verdicts"]), "kb_versions": len(doc["kb_versions"]), "path": path}
+
+
+def import_kb(db: Session, path: str) -> dict:
+    """Load an export into a database with no verdicts / KB events yet (alerts must exist). The state is then
+    rebuilt from the imported logs and must equal the exported state."""
+    import json
+    if db.query(Verdict).count() or db.query(KbVersion).count():
+        raise ValueError("import needs a database without verdicts or KB events")
+    doc = json.load(open(path, encoding="utf-8"))
+    missing = [v["alert_id"] for v in doc["verdicts"] if db.get(Alert, v["alert_id"]) is None]
+    if missing:
+        raise ValueError(f"{len(missing)} verdict(s) refer to alerts not in this database")
+    parse = lambda s: datetime.fromisoformat(s) if s else None
+    for v in doc["verdicts"]:
+        db.add(Verdict(**{**v, "created_at": parse(v["created_at"]),
+                          "sebi_order_date": date.fromisoformat(v["sebi_order_date"]) if v["sebi_order_date"] else None}))
+    for e in doc["kb_versions"]:
+        db.add(KbVersion(**{**e, "created_at": parse(e["created_at"])}))
+    db.commit()
+    vs.rebuild_cases(db)
+    reset_cache()
+    eng = get_engine(db)
+    import json as _j
+    same = _j.dumps(eng.state_dict(), sort_keys=True) == _j.dumps(doc["state"], sort_keys=True)
+    _refresh_thresholds(db)
+    return {"verdicts": len(doc["verdicts"]), "kb_versions": len(doc["kb_versions"]), "state_matches": same}
+
+
+def _refresh_thresholds(db: Session) -> None:
+    from app.services import threshold_service
+    threshold_service.refresh(db)
 
 
 # -- scoring --------------------------------------------------------------------------------------------
@@ -257,8 +455,14 @@ def rescore_open(db: Session) -> int:
 def status(db: Session) -> dict:
     eng = get_engine(db)
     st = eng.status()
-    st["frozen"] = bool(getattr(eng, "frozen", False))
+    st["frozen"] = {"learning": bool(eng.frozen), "thresholds": bool(getattr(eng, "frozen_thresholds", False))}
     st["verdicts_recorded"] = db.query(Verdict).count()
+    auto = (db.query(KbVersion).filter(KbVersion.event_type == "rollback").order_by(KbVersion.version.desc()).first())
+    st["safety_rollback"] = ({"version": auto.version, **auto.payload}
+                             if auto is not None and (auto.payload or {}).get("automatic") else None)
+    drift = (db.query(KbVersion).filter(KbVersion.event_type == "drift_detected").order_by(KbVersion.version.desc())
+             .limit(20).all())
+    st["drift_events"] = [{"version": e.version, **e.payload} for e in drift]
     return st
 
 
@@ -287,7 +491,7 @@ def _weak_y(ms, symbol: str, lo: date, hi: date) -> Optional[int]:
 def learn_weak_labels(db: Session, as_of: date, platform=None) -> int:
     """Alerts whose weak-label horizon has passed get a public weak label (one KB event per batch)."""
     eng = get_engine(db)
-    if getattr(eng, "frozen", False):
+    if eng.frozen:
         return 0
     cfg = vs.config()["weak_labels"]
     h = timedelta(days=int(cfg["horizon_days"]))

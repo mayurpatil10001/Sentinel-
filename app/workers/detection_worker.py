@@ -57,9 +57,36 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pytz
 
-from app.detection.threshold_registry import get as _t
+from app.detection.threshold_registry import get as _t   # segment-aware resolver (base value unless adapted)
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Near-misses (build-prompt Phase 6): a check whose key value reached >= 70 % of its threshold but did not
+# fire. Recorded only while a capture is active (scan_service), never an alert; detection is unchanged.
+# ---------------------------------------------------------------------------
+import contextvars
+from contextlib import contextmanager
+
+NEAR_MISS_FRACTION = 0.7
+_near_buffer = contextvars.ContextVar("near_misses", default=None)
+
+
+@contextmanager
+def capture_near_misses():
+    buf: List[Dict] = []
+    tok = _near_buffer.set(buf)
+    try:
+        yield buf
+    finally:
+        _near_buffer.reset(tok)
+
+
+def _near(pattern: str, threshold: str, value: float, thr: float, event_date, evidence: Dict) -> None:
+    buf = _near_buffer.get()
+    if buf is not None and thr and abs(value) >= NEAR_MISS_FRACTION * abs(thr):
+        buf.append({"pattern_type": pattern, "threshold_name": threshold, "value": float(value),
+                    "threshold_value": float(thr), "event_date": event_date, "evidence": evidence})
 
 # ---------------------------------------------------------------------------
 # Config
@@ -125,6 +152,8 @@ def detect_volume_spike(
     high   = _t("volume_spike_high_x")
     crit   = _t("volume_spike_critical_x")
     if ratio < medium:
+        _near("volume_spike", "volume_spike_medium_x", ratio, medium, event_date,
+              {"session_volume": int(session_vol), "baseline_avg_volume": int(baseline_avg_vol)})
         return None
 
     if ratio >= crit:
@@ -192,6 +221,8 @@ def detect_price_zscore(
     high   = _t("zscore_high")
     crit   = _t("zscore_critical")
     if az < medium:
+        _near("price_anomaly", "zscore_medium", az, medium, event_date,
+              {"session_return_pct": round(session_return_pct, 3), "z": round(z, 3)})
         return None
 
     if az >= crit:
@@ -246,6 +277,9 @@ def detect_thin_volume_pump(
     price_thr = _t("thin_vol_price_pct")
     vol_thr   = _t("thin_vol_ratio")
     if abs(session_return_pct) < price_thr or vol_ratio > vol_thr:
+        if vol_ratio <= vol_thr:
+            _near("thin_volume_pump", "thin_vol_price_pct", abs(session_return_pct), price_thr, event_date,
+                  {"session_return_pct": round(session_return_pct, 3), "volume_ratio": round(vol_ratio, 3)})
         return None
     score = min(0.75, 0.40 + abs(session_return_pct) * 0.04)
     return {
@@ -297,6 +331,9 @@ def detect_momentum_reversal(
     runup_thr = _t("pump_runup_3d_pct")
     dump_thr  = _t("dump_reversal_pct")
     if runup < runup_thr or reversal > -dump_thr:
+        if -reversal >= NEAR_MISS_FRACTION * dump_thr:
+            _near("momentum_reversal", "pump_runup_3d_pct", runup, runup_thr, event_date,
+                  {"run_up_pct": round(runup, 2), "reversal_pct": round(reversal, 2)})
         return None
     score = min(0.85, 0.50 + runup * 0.02 + abs(reversal) * 0.01)
     return {
@@ -344,6 +381,7 @@ def detect_oi_concentration(
     medium = _t("oi_conc_medium")
     high   = _t("oi_conc_high")
     if ratio < medium:
+        _near("oi_concentration", "oi_conc_medium", ratio, medium, event_date, {"top3_oi_ratio": round(ratio, 4)})
         return None
     score = (
         0.65 + (ratio - medium) / (1 - medium) * 0.25
@@ -395,6 +433,7 @@ def detect_sustained_volume(
     # covering the LOOKBACK window (last LOOKBACK_SESSIONS bars).
     # We only report on the most recent qualifying run to avoid duplicate events.
     n = len(bars)
+    latest = None
     for end_idx in range(n - 1, min_sessions + MIN_HISTORY_DAYS - 2, -1):
         # Candidate run: bars[end_idx - min_sessions + 1 .. end_idx]
         run_bars   = bars[end_idx - min_sessions + 1 : end_idx + 1]
@@ -405,6 +444,8 @@ def detect_sustained_volume(
         if avg_vol <= 0:
             continue
         ratios = [(b.get("volume", 0) or 0) / avg_vol for b in run_bars]
+        if latest is None:
+            latest = ratios
         if all(r >= vol_ratio_thr for r in ratios):
             avg_ratio = sum(ratios) / len(ratios)
             score = min(0.80, 0.50 + (avg_ratio - vol_ratio_thr) * 0.10)
@@ -430,6 +471,9 @@ def detect_sustained_volume(
                     "event_date": str(event_date),
                 },
             }
+    if latest:
+        _near("sustained_volume", "sustained_vol_ratio", min(latest), vol_ratio_thr, event_date,
+              {"volume_ratios": [round(r, 2) for r in latest]})
     return None
 
 

@@ -59,6 +59,26 @@ SCAN_WATCHLIST = [
 ]
 
 
+
+def _detect(db, inst, source, *args, **kwargs):
+    """
+    Run the detectors for one instrument with its threshold segment (adapted thresholds apply only after
+    human approval, or in auto mode) and store any near-misses (never alerts). Detection is otherwise unchanged.
+    """
+    from app.detection.threshold_registry import segment_context
+    from app.services import threshold_service
+    from app.workers.detection_worker import capture_near_misses
+    seg = threshold_service.segment_of(inst)
+    with segment_context(seg), capture_near_misses() as near:
+        out = run_detection_for_symbol(*args, **kwargs)
+    if near:
+        try:
+            threshold_service.log_near_misses(db, inst, near, source)
+        except Exception as e:      # near-miss logging must never break a scan
+            db.rollback()
+            logger.warning("Near-miss logging failed for %s: %s", inst.symbol, e)
+    return out
+
 def _get_adapter():
     try:
         from data.ingest.fyers_stream import FyersMarketDataAdapter
@@ -168,6 +188,12 @@ def _run_scan(
         db.commit()
     except Exception:
         db.rollback()
+    try:      # approved adapted thresholds (another process may have approved one)
+        from app.services import threshold_service
+        threshold_service.refresh(db)
+    except Exception as e:
+        db.rollback()
+        logger.warning("Adapted thresholds not refreshed (base values stay in use): %s", e)
 
     adapter = _get_adapter()
     if not adapter:
@@ -222,10 +248,7 @@ def _run_scan(
             continue
 
         try:
-            dets, skip_reason = run_detection_for_symbol(
-                sym, fsym, adapter, itype,
-                cached_quote=quote_map.get(fsym),
-            )
+            dets, skip_reason = _detect(db, inst, source, sym, fsym, adapter, itype, cached_quote=quote_map.get(fsym))
             scanned += 1
 
             if skip_reason:
@@ -494,7 +517,7 @@ def scan_symbol(db: Session, symbol: str) -> Dict:
         return {"error": "Fyers adapter unavailable"}
 
     try:
-        dets, skip_reason = run_detection_for_symbol(symbol, fsym, adapter, itype)
+        dets, skip_reason = _detect(db, inst, "live_fyers", symbol, fsym, adapter, itype)
         if skip_reason:
             return {"symbol": symbol, "skipped": True, "reason": skip_reason}
 

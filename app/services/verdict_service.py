@@ -210,8 +210,9 @@ def bootstrap(db: Session) -> int:
     """
     try:
         n = migrate_status_outcomes(db)
-        from app.services import ai_service
+        from app.services import ai_service, threshold_service
         ai_service.catch_up(db)
+        threshold_service.refresh(db)
         return n
     except Exception as e:
         db.rollback()
