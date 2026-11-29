@@ -250,7 +250,7 @@ def test_status_dialog_validates_reason_and_outcome(qtbot):
     assert ok.isEnabled() and dlg.outcome() == "inconclusive" and dlg.reason() == "a reason that is long enough"
 
 
-def test_sar_export_txt_and_pdf_carry_draft_notice(tmp_path, seeded):
+def test_sar_export_txt_and_pdf_carry_draft_notice(tmp_path, seeded, qtbot):   # qtbot: QFont/QPdfWriter need a QApplication
     from app.alerts.sebi_report import DRAFT_NOTICE
     from app.services import alerts_service
     from desktop.dialogs.sar_dialog import pdf_document, save_sar_pdf, save_sar_txt

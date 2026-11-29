@@ -77,11 +77,12 @@ class PeerMahalanobis:
         known = market["n"] >= self.min_obs
         return int(g) if known.any() and bool(np.all(st["n"][known] >= self.min_obs)) else -1
 
-    def score(self, X: np.ndarray, groups: np.ndarray):
-        """(z, attribution (N, F)). NaN z where a row has no usable feature."""
+    def score(self, X: np.ndarray, groups: np.ndarray, with_k: bool = False):
+        """(z, attribution (N, F)[, k = features used per row]). NaN z where a row has no usable feature."""
         X = np.asarray(X, dtype=float)
         z = np.full(len(X), np.nan)
         attr = np.zeros_like(X)
+        k_used = np.zeros(len(X), dtype=np.int64)
         models = np.array([self._model_for(g) for g in groups], dtype=np.int64) if len(groups) else groups
         for g in np.unique(models):
             rows = np.where(models == g)[0]
@@ -91,7 +92,8 @@ class PeerMahalanobis:
             ok = k > 0
             z[rows[ok]] = chi2_to_z(d2[ok], k[ok])
             attr[rows] = a
-        return z, attr
+            k_used[rows] = k
+        return (z, attr, k_used) if with_k else (z, attr)
 
     def update(self, X: np.ndarray, groups: np.ndarray, weights=None) -> None:
         X = np.asarray(X, dtype=float)

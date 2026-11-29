@@ -80,8 +80,15 @@ def build_steps(platform, ingest: Optional[Callable[[date], None]] = None, verdi
                 out.append((prepare(df["symbol"].tolist(), pz, n_obs)[0], df["peer_group"].to_numpy()))
         return out
 
+    def recent_inputs(day, n):
+        st = IngestState(platform.data_dir)
+        prior = [d for d in learnable_days(st, date(1900, 1, 1), day) if d < day][-n:]
+        out = [normality_service.build_day_data(ms, d) for d in prior]
+        return [x for x in out if x is not None]
+
     return Steps(ingest=do_ingest, day_input=lambda d: normality_service.build_day_data(ms, d),
-                 write_scores=write_scores, signals=signals, quiet_inputs=quiet_inputs, verdict_count=verdicts)
+                 write_scores=write_scores, signals=signals, quiet_inputs=quiet_inputs, verdict_count=verdicts,
+                 recent_inputs=recent_inputs)
 
 
 CLAIM_TTL = timedelta(minutes=5)       # a running claim without a heartbeat this long = crashed

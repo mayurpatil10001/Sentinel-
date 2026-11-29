@@ -30,20 +30,31 @@ import numpy as np
 
 from app.nirikshak_ai.anomaly import AnomalyEngine
 from app.nirikshak_ai.anomaly.inputs import prepare
-from app.nirikshak_ai.benchmark import run_benchmark
+from app.nirikshak_ai.benchmark import NOT_FOR_PROMOTION, medium_recall, run_benchmark, run_multiday
+
+
+def _table(templates: dict) -> dict:
+    """Compact benchmark result: recall@20/50/100 and median rank per template and strength."""
+    out = {}
+    for t, v in templates.items():
+        out[t] = {s: {k: r[k] for k in ("recall@20", "recall@50", "recall@100", "median_rank")}
+                  for s, r in v.items() if isinstance(r, dict)}
+        if "note" in v:
+            out[t]["note"] = v["note"]
+    return out
 from app.nirikshak_ai.normality import FEATURES, NormalityEngine
 
 KB, EVENTS, BRIEFING, LAB = "kb", "kb_events", "daily_briefing", "model_lab"
-DEFAULTS = {"analyst_budget": 20, "case_threshold": 3.0, "recall_tolerance": 0.10,
+DEFAULTS = {"analyst_budget": 20, "case_threshold": 3.0, "recall_tolerance": 0.05, "multiday_every": 5,
             "false_alert_tolerance": 0.01, "volume_factor": 3.0, "min_verdicts": 30, "quiet_days": 10}
 
 
 class Brain:
     """L1 + L3 together: one step = score with the current state, then learn."""
 
-    def __init__(self, calendar: Optional[dict] = None):
+    def __init__(self, calendar: Optional[dict] = None, fusion: str = "coverage_percentile"):
         self.l1 = NormalityEngine(calendar=calendar)
-        self.l3 = AnomalyEngine()
+        self.l3 = AnomalyEngine(fusion=fusion)
 
     def step(self, dd):
         r1 = self.l1.step(dd)
@@ -78,6 +89,7 @@ class Steps:
     signals: Callable[[date], list]                  # public-detector signals (dicts) for the day
     quiet_inputs: Callable[[list], list]             # [(peer_z, groups)] for stored quiet days
     verdict_count: Callable[[], int]
+    recent_inputs: Callable[[date, int], list] = lambda day, n: []   # DayData of the n learnable days before day
 
 
 def _state_ok(brain: Brain) -> bool:
@@ -141,10 +153,10 @@ class DailyLoop:
         lap("score")
         signals = self.steps.signals(day)
         cases = self._cases(res, signals)
-        scored = np.isfinite(res.l3.anomaly_score)
+        scored = np.isfinite(res.l3.anomaly_z)
         # Volume check counts every instrument over the threshold (the case list is capped at the budget),
         # and only days on which L3 actually scored count as history (warm-up zeros would freeze the champion).
-        n_cases = int(np.sum(np.nan_to_num(res.l3.anomaly_score, nan=0.0) > self.cfg["case_threshold"]))
+        n_cases = int(np.sum(np.nan_to_num(res.l3.anomaly_z, nan=0.0) > self.cfg["case_threshold"]))
         if self.challenger_hook:
             self.challenger_hook(challenger)
         lap("adapt")
@@ -162,7 +174,8 @@ class DailyLoop:
         else:
             counts, quiet = hist["case_counts"], hist["quiet_days"]
         seed = verdict["benchmark"]["seed"]
-        new_hist = {"case_counts": counts, "quiet_days": quiet}
+        lineage = (self._history(kb).get("lineage", []) + [[day.isoformat(), len(self.ms.versions(KB)) + 1]])[-20:]
+        new_hist = {"case_counts": counts, "quiet_days": quiet, "lineage": lineage}
         if verdict["decision"] == "promoted":
             self.ms.save(KB, {"day": day.isoformat(), "brain": challenger.state_dict(), "benchmark_seed": seed,
                               "history": new_hist}, meta={"day": day.isoformat(), "decision": "promoted"})
@@ -185,22 +198,26 @@ class DailyLoop:
         return out
 
     def _cases(self, res, signals: list) -> list:
-        """Interim transparent priority (Phase G replaces it): anomaly z + 2 × strongest detector score."""
+        """
+        A case = coverage-weighted anomaly z above case_threshold, or a public-data detector hit.
+        Interim transparent priority (Phase G replaces it): fused daily percentile (0..1) + strongest detector score.
+        """
         by_sym: dict = {}
         for s in signals:
             by_sym.setdefault(s["symbol"], []).append(s)
         out = []
         for i, sym in enumerate(res.l1.symbols):
-            a = res.l3.anomaly_score[i]
+            a, z = res.l3.anomaly_score[i], res.l3.anomaly_z[i]
             sig = by_sym.get(sym, [])
             det = max((s["score"] for s in sig), default=0.0)
-            scored = a is not None and bool(np.isfinite(a))       # no score is "no score", not 0
-            if (not scored or a < self.cfg["case_threshold"]) and not sig:
+            scored = bool(np.isfinite(a)) and bool(np.isfinite(z))   # no score is "no score", not 0
+            if (not scored or z <= self.cfg["case_threshold"]) and not sig:
                 continue
-            a = float(a) if scored else None
+            a, z = (float(a), float(z)) if scored else (None, None)
             top = np.argsort(-res.l3.attribution[i])[:3]
-            out.append({"symbol": sym, "case_priority": round((a or 0.0) + 2.0 * det, 4),
+            out.append({"symbol": sym, "case_priority": round((a or 0.0) + det, 4),
                         "anomaly_score": None if a is None else round(a, 4),
+                        "anomaly_z": None if z is None else round(z, 3),
                         "detectors": [s["detector"] for s in sig],
                         "explanations": [s["explanation"] for s in sig],
                         "top_features": [FEATURES[j] for j in top if res.l3.attribution[i][j] > 0],
@@ -211,19 +228,31 @@ class DailyLoop:
     def _evaluate(self, day, dd, res, champion, challenger, kb, n_cases) -> dict:
         cfg, reasons, metrics = self.cfg, [], {}
         seed = int(day.strftime("%Y%m%d")) * 1000 + len(self.ms.versions(KB))
-        scores = np.nan_to_num(res.l3.anomaly_score, nan=0.0)
+        scores = np.nan_to_num(res.l3.anomaly_z, nan=0.0)
         quiet_rows = np.where(scores <= np.median(scores))[0]
         if not _state_ok(challenger):
             return {"decision": "rejected", "reasons": ["challenger state is corrupted (non-finite values)"],
                     "metrics": {"state_ok": False}, "benchmark": {"seed": seed}}
         prev = champion.l1.last_close    # both score the same injected day against yesterday's closes
-        b_champ = run_benchmark(champion, dd, quiet_rows, seed, cfg["analyst_budget"], last_close=prev)
-        b_chal = run_benchmark(challenger, dd, quiet_rows, seed, cfg["analyst_budget"], last_close=prev)
-        rc, rh = b_champ["mean_recall_at_k"], b_chal["mean_recall_at_k"]
-        metrics.update({"recall_champion": rc, "recall_challenger": rh, "benchmark_templates": b_chal["templates"]})
+        b_champ = run_benchmark(champion, dd, quiet_rows, seed, strengths=("medium",), last_close=prev)
+        b_chal = run_benchmark(challenger, dd, quiet_rows, seed, last_close=prev)       # weak/medium/strong
+        rc, rh = medium_recall(b_champ), medium_recall(b_chal)
+        metrics.update({"recall_champion": rc, "recall_challenger": rh, "recall_metric": "medium recall@100",
+                        "benchmark": _table(b_chal["templates"]), "benchmark_champion": _table(b_champ["templates"])})
         if rc is not None and rh is not None and rh < rc - cfg["recall_tolerance"]:
-            reasons.append(f"benchmark recall@{cfg['analyst_budget']} fell {rc:.2f} → {rh:.2f} "
+            reasons.append(f"benchmark medium-strength recall@100 fell {rc:.2f} → {rh:.2f} "
                            f"(tolerance {cfg['recall_tolerance']:.2f})")
+        every = int(cfg.get("multiday_every", 5))
+        lineage = self._history(kb).get("lineage", [])
+        if every and len(self.ms.versions(KB)) % every == 0 and len(lineage) >= 13:
+            start_day, start_v = lineage[-13]
+            start = Brain(self.calendar)
+            start.load_state_dict(self.ms.load(KB, start_v)["brain"])
+            past = self.steps.recent_inputs(day, 12)
+            if len(past) == 12:
+                metrics["benchmark_multiday"] = _table(run_multiday(start, past + [dd], seed)["templates"])
+                metrics["benchmark_multiday_note"] = (f"reported, not used for promotion; trajectory injected into the "
+                                                      f"real days after {start_day} with the champion lineage")
         nv = self.steps.verdict_count()
         metrics["verdicts"] = nv
         metrics["verdict_check"] = ("not applicable: no verdict head yet (build-prompt Phases 3–7)"

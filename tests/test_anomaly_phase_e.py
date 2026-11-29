@@ -145,7 +145,8 @@ def test_engine_flags_an_injected_outlier_day():
     vol[p] = np.log(6.0)                           # 6× volume on one instrument
     r = l1.step(mkt.day(days[79], vol_logadd=vol))
     res = l3.step(days[79], r.symbols, r.peer_z, r.peer_group)
-    assert int(np.argmax(res.anomaly_score)) == p
+    assert int(np.argmax(res.anomaly_z)) == p                       # most anomalous by coverage-weighted z
+    assert p in np.argsort(-res.anomaly_score)[:3]                  # and near the top of the daily percentile rank
     assert FEATURES[int(np.argmax(res.attribution[p]))] in ("log_volume", "log_turnover")
 
 

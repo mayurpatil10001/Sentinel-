@@ -12,22 +12,25 @@ from desktop.widgets.common import StatTile, make_table
 CASE_COLUMNS = [
     ("symbol", "Instrument", "text"),
     ("case_priority", "Case priority", "float"),
-    ("anomaly_score", "Anomaly z (L3)", "float"),
+    ("anomaly_score", "Anomaly rank score (0–1)", "float"),
+    ("anomaly_z", "Anomaly z (L3)", "float"),
     ("detectors", "Public-data detectors", "text"),
     ("top_features", "Most unusual features", "text"),
 ]
 LAB_COLUMNS = [
     ("day", "Day", "text"),
     ("decision", "Decision", "text"),
-    ("recall_champion", "Benchmark recall@K champion", "float"),
+    ("recall_champion", "Medium recall@100 champion", "float"),
     ("recall_challenger", "challenger", "float"),
     ("false_alert_champion", "Quiet-day false alerts champion", "float"),
     ("false_alert_challenger", "challenger", "float"),
     ("cases_today", "Cases", "int"),
     ("reasons", "Why", "text"),
 ]
-SYNTHETIC_NOTE = ("Benchmark numbers come from synthetic injections into real data (SYNTHETIC): a daily "
-                  "regression test of the models, not a measure of real-world accuracy.")
+SYNTHETIC_NOTE = ("Benchmark numbers come from synthetic injections into real data (SYNTHETIC), sized at 3σ / 5σ / "
+                  "8σ of each feature's real spread that day: a daily regression test of the models, not a measure "
+                  "of real-world accuracy. Promotion uses medium (5σ) recall@100 only. Pinning is an EOD "
+                  "approximation of intraday pinning: reported, not used for promotion.")
 
 
 def _platform():
@@ -78,7 +81,8 @@ class BriefingView(BaseView):
         self.reasons.setWordWrap(True)
         self.table, self.model, _ = make_table(CASE_COLUMNS)
         self.note = QLabel(SYNTHETIC_NOTE + " Case priority is an interim transparent formula "
-                           "(anomaly z + 2 × strongest detector score); public-data cases are patterns, not proof.")
+                           "(coverage-weighted daily percentile of the anomaly models + strongest detector score); "
+                           "public-data cases are patterns, not proof.")
         self.note.setWordWrap(True)
         layout = QVBoxLayout(self)
         layout.addLayout(head)
@@ -143,7 +147,8 @@ class ModelLabView(BaseView):
         head.addStretch(1)
         head.addWidget(refresh)
         self.plot = pg.PlotWidget(background="#14171c")
-        self.plot.setTitle("Benchmark recall@K (SYNTHETIC): champion (grey) vs challenger (blue)", color="#c9d1d9")
+        self.plot.setTitle("Medium-strength recall@100 (SYNTHETIC): champion (grey) vs challenger (blue)",
+                           color="#c9d1d9")
         self.plot.setMinimumHeight(160)
         self.summary = QLabel("")
         self.summary.setWordWrap(True)

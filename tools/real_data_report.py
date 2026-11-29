@@ -163,12 +163,13 @@ def main(argv=None) -> int:
                                      "circuit_streak", "pre_announcement")) - set(det_total)):
         w(f"| `{k}` | 0 | 0 |")
     w(f"\n## Top 20 cases of the last 5 replayed days ({last5[0]['day']} → {last5[-1]['day']})\n")
-    w("Ranked by the interim case priority (anomaly z + 2 × strongest detector score). Unreviewed.\n")
+    w("Ranked by the interim case priority (coverage-weighted daily percentile of the anomaly models + strongest "
+      "detector score). Unreviewed.\n")
     for i, (d, c) in enumerate(top, 1):
         expl = " ".join(c.get("explanations") or []) or _anomaly_text(p, date.fromisoformat(d), c["symbol"],
                                                                       c.get("top_features") or [])
         dets = ", ".join(c.get("detectors") or []) or "none (statistical anomaly only)"
-        w(f"{i}. **{c['symbol']}** — {d} — priority {c['case_priority']:.2f}, anomaly z {c['anomaly_score']:.2f}; "
+        w(f"{i}. **{c['symbol']}** — {d} — priority {c['case_priority']:.2f}, anomaly z {_fmt(c.get('anomaly_z', c.get('anomaly_score')))}; "
           f"detectors: {dets}.  \n   {expl}")
     w("\n## Reading this honestly\n")
     w("- No case here has been reviewed; none is a finding. Most statistical outliers in EOD data have ordinary "

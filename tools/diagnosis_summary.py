@@ -1,15 +1,16 @@
 """
-Summarise tools/benchmark_diagnosis.py output(s) as Markdown tables.
+Markdown tables from tools/benchmark_diagnosis.py output: per template and strength, recall@20/50/100 and
+median rank (median over the sample days), before (mean_z fusion) vs after (coverage_percentile fusion).
 
-    python -m tools.diagnosis_summary var/diag_before.json var/diag_after.json
+    python -m tools.diagnosis_summary var/diag_v2.json
 """
 import json
 import statistics
 import sys
 
-from app.nirikshak_ai.benchmark import TEMPLATES
+from app.nirikshak_ai.benchmark import MULTI, NOT_FOR_PROMOTION, SINGLE, STRENGTHS
 
-KS = (20, 50, 100)
+LABEL = {"mean_z": "before (mean of model z)", "coverage_percentile": "after (coverage-weighted percentile)"}
 
 
 def med(xs):
@@ -21,44 +22,48 @@ def f(x, nd=2):
     return "—" if x is None else f"{x:.{nd}f}"
 
 
-def summarise(path: str, label: str) -> list[str]:
-    d = json.load(open(path, encoding="utf-8"))
-    S = d["samples"]
-    L = [f"### {label} — {len(S)} sample days {S[0]['day']} → {S[-1]['day']} "
-         f"({sum(s['fo_instruments'] > 0 for s in S)} with F&O data)\n",
-         "Median over the sample days. Recall = share of the 10 injected instruments ranked in the top K.\n",
-         "| Template | recall@20 | recall@50 | recall@100 | median rank | — without OI/basis: recall@20 | recall@100 | median rank |",
+def table(samples, kind: str, templates) -> list[str]:
+    L = ["| Template | Strength | Fusion | days | recall@20 | recall@50 | recall@100 | median rank |",
          "|---|---|---|---|---|---|---|---|"]
-    for t in TEMPLATES:
-        a = [s["with_fo"].get(t) for s in S if s["with_fo"].get(t)]
-        b = [s["without_oi_basis"].get(t) for s in S if s["without_oi_basis"].get(t)]
-        g = lambda rows, k: med([r[k] for r in rows])
-        L.append(f"| {t} (n={len(a)}) | {f(g(a, 'recall@20'))} | {f(g(a, 'recall@50'))} | {f(g(a, 'recall@100'))} | "
-                 f"{f(g(a, 'median_rank'), 0)} | {f(g(b, 'recall@20'))} | {f(g(b, 'recall@100'))} | "
-                 f"{f(g(b, 'median_rank'), 0)} |")
-    n_inst = med([s["instruments"] for s in S])
-    L.append(f"\nInstruments ranked per day: median {n_inst:.0f}. Real top-5 anomaly scores, median of the daily "
-             f"maximum: {f(med([s['real_top5_scores'][0] for s in S]))}; of the 5th: "
-             f"{f(med([s['real_top5_scores'][-1] for s in S]))}.\n")
-    L.append("Injection size vs the feature's real spread (peer z; median over sample days):\n")
-    L.append("| Template | feature | injected median z | real median abs(z) | real p99 abs(z) |\n|---|---|---|---|---|")
-    for t in TEMPLATES:
-        feats = sorted({k for s in S for k in s["injection_size"].get(t, {})})
-        for ft in feats:
-            rows = [s["injection_size"][t][ft] for s in S if ft in s["injection_size"].get(t, {})]
-            L.append(f"| {t} | {ft} | {f(med([r['injected_median_pz'] for r in rows]), 1)} | "
-                     f"{f(med([r['real_median_abs_pz'] for r in rows]), 2)} | "
-                     f"{f(med([r['real_p99_abs_pz'] for r in rows]), 1)} |")
+    for t in templates:
+        for s in STRENGTHS:
+            for fu in ("mean_z", "coverage_percentile"):
+                rows = [x[fu][kind].get(t, {}).get(s) for x in samples]
+                rows = [r for r in rows if r]
+                if not rows:
+                    continue
+                note = " ¹" if t in NOT_FOR_PROMOTION else ""
+                L.append(f"| {t}{note} | {s} | {LABEL[fu]} | {len(rows)} | {f(med([r['recall@20'] for r in rows]))} | "
+                         f"{f(med([r['recall@50'] for r in rows]))} | {f(med([r['recall@100'] for r in rows]))} | "
+                         f"{f(med([r['median_rank'] for r in rows]), 0)} |")
     return L
 
 
-def main():
+def promotion(samples) -> list[str]:
     out = []
-    labels = sys.argv[sys.argv.index("--labels") + 1].split(",") if "--labels" in sys.argv else ["Before fixes 1–3", "After fixes 1–3"]
-    paths = [a for a in sys.argv[1:] if a.endswith(".json")]
-    for path, label in zip(paths, labels):
-        out += summarise(path, label) + [""]
-    print("\n".join(out))
+    for fu in ("mean_z", "coverage_percentile"):
+        vals = []
+        for x in samples:
+            v = [x[fu]["single"][t]["medium"]["recall@100"] for t in SINGLE
+                 if t not in NOT_FOR_PROMOTION and "medium" in x[fu]["single"].get(t, {})]
+            if v:
+                vals.append(sum(v) / len(v))
+        out.append(f"- Promotion metric (medium-strength recall@100, mean over pump, volume_delivery, oi_concentration, "
+                   f"basis_distortion), {LABEL[fu]}: median {f(med(vals))} over {len(vals)} days.")
+    return out
+
+
+def main():
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+    S = d["samples"]
+    L = [f"Sample days: {len(S)} ({S[0]['day']} → {S[-1]['day']}), {sum(x['fo_instruments'] > 0 for x in S)} with "
+         f"F&O data; median {statistics.median(x['instruments'] for x in S):.0f} instruments ranked per day. "
+         "Values are medians over the sample days.\n",
+         "### Single-day templates\n"] + table(S, "single", SINGLE) + [
+         "\n¹ Pinning: EOD approximation of intraday pinning — reported, not used for promotion.\n",
+         "### Multi-day templates (injected into the 13 preceding real days, scored on the final day)\n"] + \
+        table(S, "multi", MULTI) + ["", "### Promotion metric\n"] + promotion(S)
+    print("\n".join(L))
 
 
 if __name__ == "__main__":

@@ -216,7 +216,7 @@ def test_same_day_twice_is_skipped(warmed):
 
 
 def test_benchmark_is_seeded_and_finds_injections(warmed):
-    from app.nirikshak_ai.benchmark import TEMPLATES, run_benchmark
+    from app.nirikshak_ai.benchmark import SINGLE, medium_recall, run_benchmark
     from app.nirikshak_ai.daily_loop import Brain
     from app.services import normality_service
 
@@ -228,11 +228,15 @@ def test_benchmark_is_seeded_and_finds_injections(warmed):
     quiet = np.arange(20, 60)
     r1 = run_benchmark(brain, dd, np.arange(60), 123)
     r2 = run_benchmark(brain, dd, np.arange(60), 123)
-    assert r1 == r2 and set(r1["templates"]) == set(TEMPLATES) and r1["synthetic"]
-    assert r1["templates"]["pump"]["recall_at_k"] >= 0.8
-    assert r1["mean_recall_at_k"] > 0.5
+    assert r1 == r2 and set(r1["templates"]) == set(SINGLE) and r1["synthetic"]
+    pump = r1["templates"]["pump"]
+    assert set(pump) == {"weak", "medium", "strong"}
+    assert pump["strong"]["recall@100"] >= pump["weak"]["recall@100"]
+    assert pump["strong"]["recall@20"] >= 0.8                       # 8σ of the real spread stands out
+    assert r1["templates"]["pinning"]["note"] == "EOD approximation, not used for promotion"
+    assert medium_recall(r1) is not None
     r3 = run_benchmark(brain, dd, quiet, 123)          # no F&O instruments in the pool
-    assert r3["templates"]["basis_distortion"]["recall_at_k"] is None
+    assert "not enough eligible" in r3["templates"]["basis_distortion"]["note"]
 
 
 # ── scheduler entry ───────────────────────────────────────────────────────────

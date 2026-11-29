@@ -1,7 +1,9 @@
 # Daily self-adaptation loop (app/nirikshak_ai/daily_loop.py). Changing these is a human decision.
 analyst_budget: 20            # K: cases an analyst reviews per day (Daily Case List length, recall@K)
 case_threshold: 3.0           # anomaly z above which an instrument becomes a case
-recall_tolerance: 0.10        # challenger may not lose more benchmark recall@K than this
+recall_tolerance: 0.05        # reject if medium-strength (5σ) recall@100 falls more than this below the champion's
+                              # (pinning excluded: EOD approximation; weak/strong and multi-day only reported)
+multiday_every: 5             # run the multi-day templates every N-th cycle (reported, not used for promotion)
 false_alert_tolerance: 0.01   # ... nor raise the quiet-day false-alert rate by more than this
 volume_factor: 3.0            # today's case count must stay within this × its 20-day median
 min_verdicts: 30              # verdict metrics only from this many verdicts

@@ -1,4 +1,102 @@
-# Synthetic benchmark on real data: diagnosis (before / after fixes 1–3)
+# Synthetic benchmark on real data
+
+## Spread-sized templates and coverage-weighted fusion (2026-11-29)
+
+> Generated from `var/diag_v2.json` by `tools/benchmark_diagnosis.py` and `tools/diagnosis_summary.py`:
+> 200 real trading days from 2024-01-01, 20 sample days after a 60-day warm-up, in memory only (no KB,
+> replay output or download touched). Injections are **SYNTHETIC**. Each injected feature is moved to
+> k × that feature's real cross-sectional spread that day (spread = 1.4826 · MAD of the day's real peer z):
+> weak k = 3, medium 5, strong 8. Two models are stepped side by side, identical except the L3 fusion:
+> **before** = plain mean of the model z's, **after** = each model's daily percentile rank, weighted by the
+> share of the instrument's observed features the model can see. Detector thresholds were not touched.
+
+Sample days: 20 (2024-04-01 → 2024-10-15), 10 with F&O data; median 1890 instruments ranked per day. Values are medians over the sample days.
+
+### Single-day templates
+
+| Template | Strength | Fusion | days | recall@20 | recall@50 | recall@100 | median rank |
+|---|---|---|---|---|---|---|---|
+| pump | weak | before (mean of model z) | 20 | 0.00 | 0.00 | 0.60 | 93 |
+| pump | weak | after (coverage-weighted percentile) | 20 | 0.00 | 0.30 | 0.85 | 62 |
+| pump | medium | before (mean of model z) | 20 | 0.40 | 0.90 | 1.00 | 24 |
+| pump | medium | after (coverage-weighted percentile) | 20 | 0.65 | 0.90 | 1.00 | 11 |
+| pump | strong | before (mean of model z) | 20 | 1.00 | 1.00 | 1.00 | 8 |
+| pump | strong | after (coverage-weighted percentile) | 20 | 0.80 | 1.00 | 1.00 | 6 |
+| volume_delivery | weak | before (mean of model z) | 20 | 0.00 | 0.00 | 0.20 | 131 |
+| volume_delivery | weak | after (coverage-weighted percentile) | 20 | 0.00 | 0.15 | 0.50 | 101 |
+| volume_delivery | medium | before (mean of model z) | 20 | 0.00 | 0.60 | 1.00 | 46 |
+| volume_delivery | medium | after (coverage-weighted percentile) | 20 | 0.20 | 0.45 | 0.80 | 57 |
+| volume_delivery | strong | before (mean of model z) | 20 | 0.65 | 1.00 | 1.00 | 17 |
+| volume_delivery | strong | after (coverage-weighted percentile) | 20 | 0.35 | 0.60 | 0.85 | 42 |
+| oi_concentration | weak | before (mean of model z) | 10 | 0.00 | 0.00 | 0.00 | 1160 |
+| oi_concentration | weak | after (coverage-weighted percentile) | 10 | 0.00 | 0.00 | 0.00 | 1339 |
+| oi_concentration | medium | before (mean of model z) | 10 | 0.00 | 0.00 | 0.00 | 1156 |
+| oi_concentration | medium | after (coverage-weighted percentile) | 10 | 0.00 | 0.00 | 0.00 | 1234 |
+| oi_concentration | strong | before (mean of model z) | 10 | 0.00 | 0.00 | 0.00 | 1097 |
+| oi_concentration | strong | after (coverage-weighted percentile) | 10 | 0.00 | 0.00 | 0.00 | 1011 |
+| basis_distortion | weak | before (mean of model z) | 10 | 0.00 | 0.00 | 0.00 | 1173 |
+| basis_distortion | weak | after (coverage-weighted percentile) | 10 | 0.00 | 0.00 | 0.00 | 1110 |
+| basis_distortion | medium | before (mean of model z) | 10 | 0.00 | 0.00 | 0.00 | 867 |
+| basis_distortion | medium | after (coverage-weighted percentile) | 10 | 0.00 | 0.00 | 0.00 | 886 |
+| basis_distortion | strong | before (mean of model z) | 10 | 0.00 | 0.00 | 0.00 | 488 |
+| basis_distortion | strong | after (coverage-weighted percentile) | 10 | 0.00 | 0.00 | 0.00 | 737 |
+| pinning ¹ | weak | before (mean of model z) | 20 | 0.00 | 0.05 | 0.50 | 96 |
+| pinning ¹ | weak | after (coverage-weighted percentile) | 20 | 0.00 | 0.30 | 0.60 | 82 |
+| pinning ¹ | medium | before (mean of model z) | 20 | 0.20 | 0.85 | 1.00 | 34 |
+| pinning ¹ | medium | after (coverage-weighted percentile) | 20 | 0.25 | 0.50 | 0.80 | 54 |
+| pinning ¹ | strong | before (mean of model z) | 20 | 1.00 | 1.00 | 1.00 | 8 |
+| pinning ¹ | strong | after (coverage-weighted percentile) | 20 | 0.30 | 0.60 | 0.90 | 40 |
+
+¹ Pinning: EOD approximation of intraday pinning — reported, not used for promotion.
+
+### Multi-day templates (injected into the 13 preceding real days, scored on the final day)
+
+| Template | Strength | Fusion | days | recall@20 | recall@50 | recall@100 | median rank |
+|---|---|---|---|---|---|---|---|
+| pump_multiday | weak | before (mean of model z) | 20 | 0.00 | 0.00 | 0.10 | 153 |
+| pump_multiday | weak | after (coverage-weighted percentile) | 20 | 0.00 | 0.11 | 0.42 | 112 |
+| pump_multiday | medium | before (mean of model z) | 20 | 0.00 | 0.60 | 1.00 | 48 |
+| pump_multiday | medium | after (coverage-weighted percentile) | 20 | 0.30 | 0.60 | 0.90 | 46 |
+| pump_multiday | strong | before (mean of model z) | 20 | 1.00 | 1.00 | 1.00 | 12 |
+| pump_multiday | strong | after (coverage-weighted percentile) | 20 | 0.50 | 0.70 | 1.00 | 24 |
+| vdd_multiday | weak | before (mean of model z) | 20 | 0.00 | 0.00 | 0.15 | 132 |
+| vdd_multiday | weak | after (coverage-weighted percentile) | 20 | 0.00 | 0.10 | 0.40 | 111 |
+| vdd_multiday | medium | before (mean of model z) | 20 | 0.00 | 0.45 | 1.00 | 54 |
+| vdd_multiday | medium | after (coverage-weighted percentile) | 20 | 0.10 | 0.40 | 0.70 | 61 |
+| vdd_multiday | strong | before (mean of model z) | 20 | 0.50 | 1.00 | 1.00 | 19 |
+| vdd_multiday | strong | after (coverage-weighted percentile) | 20 | 0.30 | 0.55 | 0.80 | 42 |
+
+### Promotion metric
+
+- Promotion metric (medium-strength recall@100, mean over pump, volume_delivery, oi_concentration, basis_distortion), before (mean of model z): median 0.59 over 20 days.
+- Promotion metric (medium-strength recall@100, mean over pump, volume_delivery, oi_concentration, basis_distortion), after (coverage-weighted percentile): median 0.47 over 20 days.
+
+
+### What the numbers say (written by Claude from the tables; not tuned)
+
+- **Weak (3σ) is poor, as expected** (recall@20 = 0.00 for every template under both fusions).
+- **Medium and strong single-day pump / volume–delivery are found** (recall@100 0.80–1.00); multi-day
+  templates behave like their single-day counterparts at the same final-day strength — the final day carries
+  the signal; the 1.5–3σ build-up days don't add detectable persistence in this L3 (it scores one day at a time).
+- **OI concentration and basis distortion are not found at any strength, with either fusion** (recall@100 = 0,
+  median rank ~500–1,300 of ~1,890). Checked on 2024-09-13: the injection is correct (basis peer z moves
+  exactly to 8 × 0.62 = 4.9), but (a) the real spread of these features is narrow (σ ≈ 0.6), so "8σ" is only z ≈ 5;
+  (b) Mahalanobis treats it as one deviation among 7 features (D² ≈ 16–34 with 7 degrees of freedom → z ≈ 2–4);
+  (c) Half-Space Trees cannot see F&O features and scores these instruments as ordinary (z −2 … +0.8). The
+  combined anomaly z of the injected instruments was 0.3–2.3 vs a real 99th percentile of 4.3. A one-feature
+  F&O move is diluted in a 7-feature joint score, by either fusion.
+- **The coverage-weighted percentile fusion ranks injected cases lower than the old mean of z's** on most
+  templates at medium/strong (e.g. volume–delivery medium recall@100 1.00 → 0.80, strong pinning median rank
+  8 → 40; promotion metric median 0.59 → 0.47). Likely cause: percentiles cap every model at "rank 1" — an
+  extreme deviation in one model and a top-1 % in the other average to less than a real instrument that is
+  merely high in both; the old z mean kept the size of the deviation. It does help weak injections slightly
+  (pump weak recall@100 0.60 → 0.85).
+- Neither the fusion choice nor the F&O dilution was changed — both are decisions. Pinning (EOD approximation)
+  is reported, not used for promotion.
+
+---
+
+## Earlier diagnosis (fixed-multiplier templates, before / after fixes 1–3)
 
 > Generated from `var/diag_before.json` / `var/diag_after.json` by `tools/benchmark_diagnosis.py` (200 real
 > trading days from 2024-01-01; 20 sample days after a 60-day warm-up) and `tools/diagnosis_summary.py`.

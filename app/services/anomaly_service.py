@@ -32,7 +32,7 @@ def load_engine(model_store) -> AnomalyEngine:
 
 def anomaly_frame(res) -> pd.DataFrame:
     out = {"symbol": res.symbols, "hst": res.hst, "hst_z": res.hst_z, "maha_z": res.maha_z,
-           "anomaly_score": res.anomaly_score}
+           "anomaly_score": res.anomaly_score, "anomaly_z": res.anomaly_z}
     for j, f in enumerate(FEATURES):
         out["attr_" + f] = res.attribution[:, j]
     top = [", ".join(FEATURES[k] for k in np.argsort(-row)[:3] if row[k] > 0) for row in res.attribution]
