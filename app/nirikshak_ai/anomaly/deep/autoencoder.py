@@ -2,7 +2,7 @@
 Optional deep autoencoder (architecture L3) — the ONLY place PyTorch is allowed.
 
 Off unless ENABLE_DEEP=true AND PyTorch is installed. Trains from random
-initialisation on local data only (no pretrained weights), uses the GPU when
+initialisation on local data only (no weights from elsewhere), uses the GPU when
 available. Input: 20-day windows of L1 residual features, flattened;
 reconstruction error is the anomaly score, per-feature error the attribution.
 Weights are kept as JSON lists (state_dict), never a binary checkpoint.
