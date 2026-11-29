@@ -246,6 +246,7 @@ class Alert(Base):
     ai_kb_version = Column(Integer, nullable=True)
     ai_explanation = Column(String(4096), nullable=True)
     ai_scored_at = Column(DateTime, nullable=True)
+    ai_trained_n = Column(Integer, nullable=True)        # verdicts the pattern's model had learned from
     status = Column(String(16), default="open")  # open/investigating/escalated/closed
     escalated_to_sebi = Column(Boolean, default=False)
 

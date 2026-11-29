@@ -39,6 +39,8 @@ class SettingsDialog(QDialog):
         self.autostart.setChecked(settings.auto_start_scheduler)
         self.sound = QCheckBox("Play a sound when a scan creates a new high or critical alert")
         self.sound.setChecked(settings.alert_sound)
+        self.reviewer = QLineEdit(settings.reviewer_name)
+        self.reviewer.setPlaceholderText("your name, recorded on each verdict")
 
         form = QFormLayout(self)
         form.addRow("Database file", db_row)
@@ -48,6 +50,7 @@ class SettingsDialog(QDialog):
         form.addRow("Fyers redirect URI", self.redirect)
         form.addRow("Auto-start scheduler", self.autostart)
         form.addRow("Alert sound", self.sound)
+        form.addRow("Reviewer name", self.reviewer)
         note = QLabel(
             "The Fyers secret is read from .env only. It is never shown or saved here.\n"
             "Database file and mode take effect after restarting the app."
@@ -73,6 +76,7 @@ class SettingsDialog(QDialog):
             mode=self.mode.currentText(),
             fyers_app_id=self.app_id.text().strip(),
             fyers_redirect_uri=self.redirect.text().strip(),
+            reviewer_name=self.reviewer.text().strip(),
             auto_start_scheduler=self.autostart.isChecked(),
             alert_sound=self.sound.isChecked(),
         )

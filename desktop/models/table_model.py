@@ -84,6 +84,8 @@ class DictTableModel(QAbstractTableModel):
                 except (TypeError, ValueError):
                     return float("-inf")
             return "" if value is None else str(value).lower()
+        if role == Qt.ToolTipRole:
+            return row.get(f"_tip_{key}")
         if role == Qt.FontRole and kind in NUMERIC:
             return _MONO
         if role == Qt.TextAlignmentRole and kind in NUMERIC:

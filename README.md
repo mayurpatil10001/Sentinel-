@@ -557,11 +557,18 @@ Pinning signal = short_distance AND near_expiry AND (high_OI_strike ≠ Max-Pain
 
 ## 6. Machine Learning Layer
 
-**There is no machine-learning model in NIRIKSHAK today.** Alert scores come only from the rule detectors: every alert has `score_method = "rule_only"` and `ml_anomaly_score = None`, and the UI shows "—" for the ML column.
+**Alert scores still come only from the rule detectors** (`score_method = "rule_only"`, `ml_anomaly_score = None`, "—" in the ML column). The earlier Isolation Forest and stage-2 classifier were removed (audit findings E10/E11) because they were trained on the detectors' own outputs.
 
-The earlier Isolation Forest and stage-2 classifier were removed (audit findings E10/E11), because they were trained on the detectors' own outputs. They could not flag anything the rules missed, and the classifier's "probability" leaked its own labels.
+What exists instead is **Nirikshak AI's verdict learning** (build prompt Phases 3–7), written from scratch in NumPy (no ML libraries, no LLMs, no pickle):
 
-They will be replaced by **Nirikshak AI**, built from scratch in NumPy and learning from human/SEBI verdicts (build prompt Phases 3–7, architecture spec Phases A–I). This section will describe exactly what was built once it exists.
+- **Labels come only from people and SEBI.** Analyst verdicts (Review Queue, or closing an alert with an outcome) and imported SEBI order outcomes go into an append-only `verdicts` table. The engine's own scores are never used as labels.
+- **Features are frozen when the alert is created** (`alert_features`): the detector features, context (liquidity, expiry distance, session time, demo flag), and the instrument's L1 peer residuals, CUSUM values and L3 anomaly score from the day before.
+- **The learners:** online logistic regression (AdaGrad) and Gaussian Naive Bayes, combined by a Hedge ensemble with Platt calibration. There is one set per pattern plus a global set, evaluated prequentially (each verdict is predicted before it is learned). A separate weak-label head learns from exchange surveillance lists and price-band cuts; it never counts as a verdict.
+- **The output is an "estimated probability an analyst/SEBI would confirm"**, with its top features, similar past cases, the knowledge-base version and the number of verdicts it learned from. A pattern shows "insufficient evidence" until it has 30 verdicts with at least 8 of each outcome. It is not a legal determination.
+- **Every change is a versioned knowledge-base event:** a verdict learned, drift detected, a threshold proposed, applied or rejected, a rollback, a freeze. The state can be rebuilt by replaying the log. A rollback writes a new event and keeps the history, and an automatic safety rollback fires if the log-loss degrades.
+- **Adaptive thresholds only propose changes.** They are based on reviewed alerts and reviewed near-misses, per liquidity/instrument segment, within fixed limits, at most 10 % per change and once a week. By default a human approves each one. Adapted values stay `UNVALIDATED_HEURISTIC`.
+
+**Status:** everything above is tested only on **synthetic verdicts**. No real analyst or SEBI verdicts have been learned yet, so there is no measured real-world performance. Whenever any learned verdict came from demo data, the UI says "Trained on synthetic/demo verdicts".
 
 ---
 

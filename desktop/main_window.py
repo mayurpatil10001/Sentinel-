@@ -74,7 +74,11 @@ def _real_views() -> dict:
     from desktop.views.sources import AuditView, SourcesView
     from desktop.views.system import SystemView
     from desktop.views.watchlist import WatchlistView
+    from desktop.views.ai import (AiHealthView, AiKnowledgeView, NearMissView, ReviewQueueView, SebiImportView,
+                                  ThresholdProposalsView)
     return {
+        "review": ReviewQueueView, "nearmiss": NearMissView, "sebi": SebiImportView, "aiknowledge": AiKnowledgeView,
+        "thresholds": ThresholdProposalsView, "aihealth": AiHealthView,
         "home": HomeView, "alerts": AlertsView, "watchlist": WatchlistView,
         "instruments": InstrumentsView, "detectors": DetectorsView, "backtest": BacktestView,
         "sources": SourcesView, "audit": AuditView, "system": SystemView, "normality": NormalityView,

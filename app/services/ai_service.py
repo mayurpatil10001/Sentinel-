@@ -323,7 +323,7 @@ def catch_up(db: Session) -> int:
 
 # -- knowledge-base operations (Phase 6) ------------------------------------------------------------------
 def rollback(db: Session, to_version: int, actor: str, scope: str = "all", reason: str = "",
-             automatic: bool = False) -> NirikshakEngine:
+             automatic: bool = False) -> dict:
     """Restore the state of `to_version` (learners; and thresholds when scope='all'). History is kept."""
     if scope not in ("all", "learners"):
         raise ValueError("scope must be 'all' or 'learners'")
@@ -335,7 +335,7 @@ def rollback(db: Session, to_version: int, actor: str, scope: str = "all", reaso
     _set_engine(db, eng)
     _refresh_thresholds(db)
     rescore_open(db)
-    return eng
+    return {"kb_version": eng.kb_version, "to_version": int(to_version), "scope": scope}
 
 
 def freeze(db: Session, actor: str, scope: str = "all", reason: str = "") -> None:
@@ -439,6 +439,7 @@ def score_alert(db: Session, alert_id: str) -> dict:
     a.ai_kb_version = res["kb_version"]
     a.ai_explanation = res["explanation"][:4096]
     a.ai_scored_at = datetime.utcnow()
+    a.ai_trained_n = res["trained_on_n"]
     db.commit()
     return res
 
@@ -517,3 +518,72 @@ def learn_weak_labels(db: Session, as_of: date, platform=None) -> int:
                                                    "source": "ASM/GSM lists, price-band cuts"})
     eng.kb_version = current_version(db)
     return len(labels)
+
+
+# -- desktop-facing helpers (Phase 7) -------------------------------------------------------------------
+SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+TOOLTIP = "Learned from {n} human/SEBI verdicts. Not a legal determination."
+
+
+def ai_label(probability, status, trained_n, kb_version, needed: int = 30) -> str:
+    """The Alerts view 'AI' cell: '62% (n=140, kb v318)' or '— (12/30 verdicts)'."""
+    if status == "active" and probability is not None:
+        return f"{probability:.0%} (n={trained_n}, kb v{kb_version})"
+    return f"— ({trained_n or 0}/{needed} verdicts)"
+
+
+def review_queue(db: Session, limit: int = 200) -> dict:
+    """
+    Open alerts without an effective verdict, most uncertain first (AI probability closest to 0.5; a pattern
+    the AI isn't trained for counts as fully uncertain), then by severity.
+    """
+    eng = get_engine(db)
+    rescore_open(db)
+    done = {r[0] for r in db.query(Verdict.alert_id).distinct()}
+    rows = []
+    for a in db.query(Alert).filter(Alert.status != "closed").all():
+        if a.id in done:
+            continue
+        p = a.ai_probability if a.ai_status == "active" else None
+        unc = 0.0 if p is None else abs(p - 0.5)
+        inst = db.get(Instrument, a.instrument_id)
+        rows.append({"id": a.id, "symbol": inst.symbol if inst else "?", "pattern_type": a.pattern_type,
+                     "severity": a.severity, "score": a.score, "event_date": a.event_date.isoformat() if a.event_date else "",
+                     "ai_probability": p, "ai_status": a.ai_status, "ai_trained_n": a.ai_trained_n,
+                     "ai": ai_label(p, a.ai_status, a.ai_trained_n, a.ai_kb_version, eng.models.min_verdicts),
+                     "source": a.source, "uncertainty": round(unc, 4),
+                     "_rank": (unc, SEVERITY_RANK.get(a.severity, 9), -(a.score or 0), a.id)})
+    rows.sort(key=lambda r: r.pop("_rank"))
+    st = eng.status()
+    return {"rows": rows[:limit], "total": len(rows), "learned": st["learned"], "learned_demo": st["learned_demo"],
+            "kb_version": eng.kb_version, "frozen": bool(eng.frozen)}
+
+
+def review_detail(db: Session, alert_id: str) -> dict:
+    a = db.get(Alert, alert_id)
+    res = assess(db, alert_id)
+    return {"alert_id": alert_id, "explanation": a.explanation, "score": a.score, "severity": a.severity,
+            "pattern_type": a.pattern_type, "source": a.source, "assessment": res}
+
+
+def submit_review(db: Session, alert_id: str, label: str, reviewer: str, notes: str = "") -> dict:
+    """Write an analyst verdict (append-only) — the engine learns from it right away."""
+    if not (reviewer or "").strip():
+        raise vs.VerdictError("Set your reviewer name in Settings before writing verdicts.")
+    v = vs.record_verdict(db, alert_id, label, "analyst", reviewer, notes=notes)
+    return {"verdict_id": v.id, "kb_version": get_engine(db).kb_version, "status": status(db)}
+
+
+def kb_timeline(db: Session, event_type: Optional[str] = None, limit: int = 1000) -> list:
+    q = db.query(KbVersion).order_by(KbVersion.version.desc())
+    if event_type:
+        q = q.filter(KbVersion.event_type == event_type)
+    out = []
+    for e in q.limit(limit).all():
+        p = e.payload or {}
+        what = (p.get("reason") or (f"{p.get('label')} on {p.get('pattern_type')}" if e.event_type == "verdict_learned"
+                                    else ", ".join(f"{k}={v}" for k, v in p.items() if not isinstance(v, (dict, list)))))
+        out.append({"version": e.version, "created_at": e.created_at.isoformat(timespec="seconds"),
+                    "event_type": e.event_type, "actor": e.actor, "summary": str(what)[:300],
+                    "evidence_n": len(e.evidence or [])})
+    return out

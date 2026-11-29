@@ -19,6 +19,12 @@ VIEWS = [
     ("normality", "Normality", "Per-instrument baselines, peer group and today's residuals (L1)."),
     ("briefing", "Daily Briefing", "Today's ranked case list, regime, data quality, model update."),
     ("modellab", "Model Lab", "Champion vs challenger metrics over time; shadow learned baselines."),
+    ("review", "Review Queue", "Open alerts to review, most uncertain first; write verdicts the AI learns from."),
+    ("nearmiss", "Near-misses", "Random sample of near-misses (checks that almost fired) to review."),
+    ("sebi", "SEBI Import", "Import SEBI order outcomes as verdicts; preview matches and unmatched rows."),
+    ("aiknowledge", "AI Knowledge", "Knowledge-base timeline, diff, rollback, freeze and export."),
+    ("thresholds", "Threshold Proposals", "Pending threshold changes with evidence; approve or reject."),
+    ("aihealth", "AI Health", "Verdicts per pattern, active models, ensemble weights, metrics, drift."),
 ]
 
 

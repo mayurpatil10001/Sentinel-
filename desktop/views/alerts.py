@@ -17,10 +17,13 @@ from PySide6.QtWidgets import (
 
 from app.alerts.manager import allowed_transitions
 from app.services import alerts_service
+from app.services.ai_service import TOOLTIP as AI_TOOLTIP, ai_label
+from app.services.verdict_service import config as _ai_config
 from desktop.views.base import BaseView
 from desktop.widgets.common import Banner, make_table
 
 ASSESSMENT = "Statistical outlier — not a finding of manipulation"
+_MIN_VERDICTS = _ai_config()["cold_start"]["min_verdicts"]
 
 COLUMNS = [
     ("instrument_symbol", "Scrip", "text"),
@@ -28,6 +31,7 @@ COLUMNS = [
     ("severity", "Severity", "severity"),
     ("score", "Rule Score", "float3"),
     ("ml_anomaly_score", "ML score", "float3"),
+    ("ai_label", "AI", "text"),
     ("status", "Status", "text"),
     ("event_date", "Event date", "text"),
     ("accounts_n", "Accounts", "int"),
@@ -47,6 +51,12 @@ def _prepare(item: dict) -> dict:
         row["pattern_label"] += f"  ({item['occurrences']}×)"
     row["assessment"] = ASSESSMENT
     row["accounts_n"] = len(item.get("accounts_involved") or [])
+    row["ai_label"] = ai_label(item.get("ai_probability"), item.get("ai_status"), item.get("ai_trained_n"),
+                               item.get("ai_kb_version"), _MIN_VERDICTS)
+    tip = AI_TOOLTIP.format(n=item.get("ai_trained_n") or 0)
+    if "synthetic/demo" in (item.get("ai_explanation") or ""):
+        tip += " Trained on synthetic/demo verdicts."
+    row["_tip_ai_label"] = tip + " AI = estimated probability an analyst/SEBI would confirm."
     return row
 
 

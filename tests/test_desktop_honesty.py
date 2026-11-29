@@ -157,3 +157,34 @@ def test_dropped_fabrications(ui_text, fabricated):
 
 def test_no_hardcoded_rupee_crore_figures(ui_text):
     assert not re.search(r"₹\s*\d[\d.,]*\s*Cr", ui_text)
+
+
+# ── build-prompt Phase 7: AI text honesty ─────────────────────────────────────
+
+def test_ai_accuracy_never_without_verdict_count_and_window():
+    for s in _strings(DESKTOP / "views" / "ai.py"):
+        if re.search(r"accuracy", s, re.I):
+            assert re.search(r"verdicts", s, re.I) and re.search(r"window|last \d+", s, re.I), s
+
+
+def test_ai_probability_wording(ui_text):
+    assert "estimated probability an analyst/SEBI would confirm" in ui_text
+    for bad in ("probability of manipulation", "probability a crime", "crime occurred", "likelihood of guilt",
+                "is manipulation"):
+        assert bad not in ui_text.lower(), bad
+
+
+def test_ai_demo_training_is_labelled(ui_text, source):
+    assert "Trained on synthetic/demo verdicts" in ui_text
+    assert "learned_demo" in source                        # shown from the engine's count of demo verdicts
+    from app.nirikshak_ai.explain import explain
+    a = {"status": "active", "probability": 0.6, "trained_on_n": 40, "kb_version": 7, "top_features": [],
+         "similar_cases": {"cases": [], "reason": ""}, "trained_on_demo": 3}
+    assert "Trained on synthetic/demo verdicts." in explain(a) and "Not a legal determination." in explain(a)
+
+
+def test_ai_column_tooltip():
+    from app.services.ai_service import TOOLTIP, ai_label
+    assert TOOLTIP.format(n=140) == "Learned from 140 human/SEBI verdicts. Not a legal determination."
+    assert ai_label(0.62, "active", 140, 318) == "62% (n=140, kb v318)"
+    assert ai_label(None, "insufficient_evidence", 12, 5) == "— (12/30 verdicts)"

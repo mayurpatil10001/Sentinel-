@@ -71,7 +71,7 @@ def sample_candidates(db: Session, n: int = 20, seed: Optional[int] = None) -> l
 
 
 def review_candidate(db: Session, cand_id: str, label: str, reviewer: str, notes: str = "",
-                     now: Optional[datetime] = None) -> DetectorCandidate:
+                     now: Optional[datetime] = None) -> dict:
     if label not in vs.LABELS:
         raise vs.VerdictError(f"label must be one of {vs.LABELS}")
     if not (reviewer or "").strip():
@@ -85,7 +85,7 @@ def review_candidate(db: Session, cand_id: str, label: str, reviewer: str, notes
     c.reviewed_at = now or datetime.utcnow()
     db.commit()
     evaluate(db, c.threshold_name, c.segment, now=now)
-    return c
+    return {"id": c.id, "review_label": c.review_label, "reviewer": c.reviewer}
 
 
 # -- state ----------------------------------------------------------------------------------------------
@@ -182,7 +182,7 @@ def after_verdict(db: Session, verdict) -> None:
         evaluate(db, name, segment_of(db.get(Instrument, a.instrument_id)))
 
 
-def approve(db: Session, proposal_version: int, actor: str, now: Optional[datetime] = None) -> KbVersion:
+def approve(db: Session, proposal_version: int, actor: str, now: Optional[datetime] = None) -> dict:
     now = now or datetime.utcnow()
     prop = next((p for p in pending(db) if p.version == proposal_version), None)
     if prop is None:
@@ -201,10 +201,10 @@ def approve(db: Session, proposal_version: int, actor: str, now: Optional[dateti
                                           "proposal_version": proposal_version, "reason": p["reason"]},
                                  evidence=prop.evidence, at=now)
     refresh(db)
-    return row
+    return {"version": row.version, **row.payload}
 
 
-def reject(db: Session, proposal_version: int, actor: str, reason: str = "") -> KbVersion:
+def reject(db: Session, proposal_version: int, actor: str, reason: str = "") -> dict:
     prop = next((p for p in pending(db) if p.version == proposal_version), None)
     if prop is None:
         raise ValueError(f"no pending proposal {proposal_version}")
@@ -212,7 +212,7 @@ def reject(db: Session, proposal_version: int, actor: str, reason: str = "") -> 
                                  payload={"threshold_name": prop.payload["threshold_name"],
                                           "segment": prop.payload["segment"], "proposal_version": proposal_version,
                                           "reason": reason}, evidence=prop.evidence)
-    return row
+    return {"version": row.version, **row.payload}
 
 
 def overview(db: Session) -> list:
@@ -222,8 +222,51 @@ def overview(db: Session) -> list:
     for pattern, name in registry.ADAPTABLE.items():
         e = registry.get_entry(name)
         segs = sorted({s for (n, s) in active if n == name})
+        adapted = []
+        for s in segs:
+            last = _last_applied(db, name, s)
+            n_ev = len(last.evidence or []) if last else 0
+            adapted.append({"segment": s, "value": active[(name, s)], "evidence_n": n_ev,
+                            "basis": f"UNVALIDATED_HEURISTIC (adapted from {n_ev} verdicts)"})
         out.append({"threshold_name": name, "pattern_type": pattern, "base": e["value"], "min": e["min"],
-                    "max": e["max"], "max_step_pct": e["max_step_pct"],
-                    "adapted": [{"segment": s, "value": active[(name, s)]} for s in segs],
+                    "max": e["max"], "max_step_pct": e["max_step_pct"], "adapted": adapted,
                     "basis": "UNVALIDATED_HEURISTIC"})
+    return out
+
+
+def overview_rows(db: Session) -> list:
+    """Flat rows for the desktop: one per threshold (base) and per adapted segment."""
+    rows = []
+    for o in overview(db):
+        rows.append({"threshold_name": o["threshold_name"], "pattern_type": o["pattern_type"], "segment": "all (base)",
+                     "value": o["base"], "limits": f"{o['min']} – {o['max']}, ≤ {o['max_step_pct']:g} % per change",
+                     "basis": o["basis"]})
+        for a in o["adapted"]:
+            rows.append({"threshold_name": o["threshold_name"], "pattern_type": o["pattern_type"],
+                         "segment": a["segment"], "value": a["value"], "limits": "", "basis": a["basis"]})
+    return rows
+
+
+def pending_rows(db: Session) -> list:
+    out = []
+    for p in pending(db):
+        d = p.payload
+        out.append({"version": p.version, "threshold_name": d["threshold_name"], "segment": d["segment"],
+                    "old": d["old"], "new": d["new"], "direction": d["direction"],
+                    "reviewed_alerts": d["reviewed_alerts"], "confirmed": d["confirmed"],
+                    "false_positive": d["false_positive"], "near_miss_confirmed": d["near_miss_confirmed"],
+                    "precision_upper_90": d["posterior"]["precision_upper_90"], "reason": d["reason"],
+                    "evidence_n": len(p.evidence or []), "created_at": p.created_at.isoformat(timespec="seconds")})
+    return out
+
+
+def sample_rows(db: Session, n: int = 20, seed: Optional[int] = None) -> list:
+    out = []
+    for c in sample_candidates(db, n, seed):
+        inst = db.get(Instrument, c.instrument_id)
+        out.append({"id": c.id, "symbol": inst.symbol if inst else "?", "pattern_type": c.pattern_type,
+                    "threshold_name": c.threshold_name, "value": c.value, "threshold_value": c.threshold_value,
+                    "share_of_threshold": c.value / c.threshold_value if c.threshold_value else None,
+                    "segment": c.segment, "event_date": c.event_date.isoformat(), "source": c.source,
+                    "evidence": c.evidence})
     return out

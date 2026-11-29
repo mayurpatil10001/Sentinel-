@@ -32,6 +32,13 @@ class AlertOut(BaseModel):
     last_seen_at: Optional[datetime] = None
     # UI badge: "SAMPLE DATA" if source == "synthetic_demo"
     is_sample_data: bool = False
+    # Nirikshak AI (verdict learning): estimated probability an analyst/SEBI would confirm, or None while the
+    # pattern has too few verdicts (ai_status "insufficient_evidence").
+    ai_probability: Optional[float] = None
+    ai_status: Optional[str] = None
+    ai_kb_version: Optional[int] = None
+    ai_trained_n: Optional[int] = None
+    ai_explanation: Optional[str] = None
 
     class Config:
         from_attributes = True

@@ -67,6 +67,11 @@ def alert_to_out(a: Alert) -> AlertOut:
         occurrences=getattr(a, "occurrences", 1) or 1,
         last_seen_at=getattr(a, "last_seen_at", None),
         is_sample_data=(source == "synthetic_demo"),
+        ai_probability=getattr(a, "ai_probability", None),
+        ai_status=getattr(a, "ai_status", None),
+        ai_kb_version=getattr(a, "ai_kb_version", None),
+        ai_trained_n=getattr(a, "ai_trained_n", None),
+        ai_explanation=getattr(a, "ai_explanation", None),
     )
 
 

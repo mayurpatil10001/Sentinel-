@@ -28,6 +28,8 @@ class Settings:
     alert_sound: bool = False
     # Set once the first-launch "import ./sentinel_dev.db?" question was asked.
     legacy_import_offered: bool = False
+    # Name recorded on every verdict written in the Review Queue / near-miss sampler.
+    reviewer_name: str = ""
 
 
 def _known(d: dict) -> dict:

@@ -87,7 +87,8 @@ def _safe_migrate_columns(bind=None):
             if "score_method" not in alert_cols:
                 conn.execute(text("ALTER TABLE alerts ADD COLUMN score_method VARCHAR(32)"))
             for col, typ in (("ai_probability", "FLOAT"), ("ai_status", "VARCHAR(32)"), ("ai_kb_version", "INTEGER"),
-                             ("ai_explanation", "VARCHAR(4096)"), ("ai_scored_at", "DATETIME")):
+                             ("ai_explanation", "VARCHAR(4096)"), ("ai_scored_at", "DATETIME"),
+                             ("ai_trained_n", "INTEGER")):
                 if col not in alert_cols:
                     conn.execute(text(f"ALTER TABLE alerts ADD COLUMN {col} {typ}"))
             conn.commit()
