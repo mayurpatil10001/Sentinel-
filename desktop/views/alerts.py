@@ -10,9 +10,9 @@ Honesty rules (ported from the HTML dashboard):
 import json
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
-    QSplitter, QTabWidget, QVBoxLayout, QWidget,
+    QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSplitter, QVBoxLayout, QWidget,
 )
 
 from app.alerts.manager import allowed_transitions
@@ -20,7 +20,9 @@ from app.services import alerts_service
 from app.services.ai_service import TOOLTIP as AI_TOOLTIP, ai_label
 from app.services.verdict_service import config as _ai_config
 from desktop.views.base import BaseView
-from desktop.widgets.common import Banner, make_table
+from desktop.views.investigation import InvestigationPanel
+from desktop.widgets.common import make_table
+from desktop.widgets.components import InfoBanner
 
 ASSESSMENT = "Statistical outlier — not a finding of manipulation"
 _MIN_VERDICTS = _ai_config()["cold_start"]["min_verdicts"]
@@ -65,153 +67,62 @@ def _sample_badge(row: dict, key: str):
     return "SAMPLE DATA" if key == "instrument_symbol" and row.get("is_sample_data") else None
 
 
-class AlertDetail(QWidget):
+WHY_DISABLED = {
+    "investigating": "Only from 'open' (or 'closed' → reopen first).",
+    "escalated": "Only from 'investigating' — mark it under investigation first.",
+    "closed": "Already closed.",
+    "open": "Only a closed alert can be reopened.",
+}
+
+
+class AlertDetail(InvestigationPanel):
+    """The investigation page with the alert workflow as a sticky action bar."""
+
     def __init__(self, view, parent=None):
-        super().__init__(parent)
-        self.view = view
-        self.alert = None
-
-        self.title = QLabel("Select an alert")
-        self.title.setObjectName("detailTitle")
-        self.sample = Banner("SAMPLE DATA — synthetic demo row, not a real detection.", kind="sample")
-        self.sample.hide()
-        self.meta = QLabel("")
-        self.meta.setWordWrap(True)
-        self.scores = QLabel("")
-        self.scores.setObjectName("scores")
-        self.scores.setTextFormat(Qt.PlainText)
-        note = Banner(
-            "This alert is a statistical outlier flag. It is not a finding of manipulation. "
-            "SEBI PFUTP regulation references appear only in the draft SAR export, labelled "
-            "informational and unverified.", kind="info",
-        )
-        self.explanation = QPlainTextEdit()
-        self.explanation.setReadOnly(True)
-
-        self.btn_investigate = QPushButton("Mark under investigation…")
-        self.btn_escalate = QPushButton("Mark escalated to SEBI…")
-        self.btn_escalate.setToolTip("Only from 'investigating'. Records the escalation; nothing is sent.")
-        self.btn_close = QPushButton("Close…")
+        self.btn_investigate = QPushButton("Mark under investigation…  I")
+        self.btn_close = QPushButton("Close…  C")
         self.btn_close.setToolTip("Asks for the outcome: confirmed manipulation / false positive / inconclusive.")
-        self.btn_reopen = QPushButton("Reopen…")
-        self.btn_sar = QPushButton("Generate draft SAR")
+        self.btn_sar = QPushButton("Generate draft SAR  G")
         self.btn_sar.setToolTip("View, copy or save a draft. Does not change the alert.")
-        self.btn_investigate.clicked.connect(lambda: self.view.change_status("investigating"))
-        self.btn_escalate.clicked.connect(lambda: self.view.change_status("escalated"))
-        self.btn_close.clicked.connect(lambda: self.view.change_status("closed"))
-        self.btn_reopen.clicked.connect(lambda: self.view.change_status("open"))
-        self.btn_sar.clicked.connect(self.view.draft_sar)
+        self.btn_escalate = QPushButton("Escalate…  E")
+        self.btn_reopen = QPushButton("Reopen…  R")
+        self.btn_investigate.setObjectName("primary")
+        self.btn_investigate.clicked.connect(lambda: view.change_status("investigating"))
+        self.btn_escalate.clicked.connect(lambda: view.change_status("escalated"))
+        self.btn_close.clicked.connect(lambda: view.change_status("closed"))
+        self.btn_reopen.clicked.connect(lambda: view.change_status("open"))
+        self.btn_sar.clicked.connect(view.draft_sar)
         self.status_buttons = {"investigating": self.btn_investigate, "escalated": self.btn_escalate,
                                "closed": self.btn_close, "open": self.btn_reopen}
-        actions = QHBoxLayout()
-        for b in (*self.status_buttons.values(), self.btn_sar):
-            actions.addWidget(b)
+        bar = QFrame()
+        bar.setObjectName("card")
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(12, 8, 12, 8)
+        for b in (self.btn_investigate, self.btn_close, self.btn_sar, self.btn_escalate, self.btn_reopen):
+            bl.addWidget(b)
+        bl.addStretch(1)
         self.workflow = QLabel("Every status change needs a reason (≥ 20 characters); closing needs an outcome.")
-        self.workflow.setWordWrap(True)
-
-        summary = QWidget()
-        s = QVBoxLayout(summary)
-        for w in (self.sample, self.meta, self.scores, note, QLabel("Why it was flagged"),
-                  self.explanation, self.workflow):
-            s.addWidget(w)
-        s.addLayout(actions)
-
-        self.evidence_info = QLabel(
-            "The evidence log lists the exact order records behind this alert. "
-            "Opening it is recorded in the evidence-access audit log."
-        )
-        self.evidence_info.setWordWrap(True)
+        self.workflow.setObjectName("muted")
+        bl.addWidget(self.workflow)
+        super().__init__(view, bar, parent)
         self.btn_evidence = QPushButton("Load evidence log")
-        self.btn_evidence.clicked.connect(self.view.load_evidence)
-        self.evidence = QPlainTextEdit()
-        self.evidence.setReadOnly(True)
-        ev = QWidget()
-        e = QVBoxLayout(ev)
-        e.addWidget(self.evidence_info)
-        e.addWidget(self.btn_evidence)
-        e.addWidget(self.evidence, 1)
-
-        self.raw = QPlainTextEdit()
-        self.raw.setReadOnly(True)
-
-        self.history = QPlainTextEdit()
-        self.history.setReadOnly(True)
-
-        self.tabs = QTabWidget()
-        self.tabs.addTab(summary, "Summary")
-        self.tabs.addTab(self.history, "Status history")
-        self.tabs.addTab(ev, "Evidence log")
-        self.tabs.addTab(self.raw, "Raw record")
-
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.title)
-        layout.addWidget(self.tabs, 1)
+        self.btn_evidence.clicked.connect(view.load_evidence)
+        self.evidence_row.addWidget(self.btn_evidence)
+        self.evidence_row.addStretch(1)
+        self.raw = QPlainTextEdit()          # kept for the raw record (not shown; exported with the row)
         self.set_alert(None)
 
     def set_alert(self, alert) -> None:
-        same = bool(alert and self.alert and alert["id"] == self.alert["id"])
-        self.alert = alert
-        enabled = alert is not None
+        super().set_alert(alert)
+        if not hasattr(self, "btn_evidence"):
+            return
         allowed = allowed_transitions(alert.get("status")) if alert else ()
         for status, b in self.status_buttons.items():
             b.setEnabled(status in allowed)
+            b.setToolTip("" if status in allowed or not alert else WHY_DISABLED[status])
         for b in (self.btn_sar, self.btn_evidence):
-            b.setEnabled(enabled)
-        if not same:  # a refresh of the same alert keeps its loaded history / evidence
-            self.evidence.clear()
-            self.history.clear()
-        if not alert:
-            self.title.setText("Select an alert")
-            self.sample.hide()
-            for w in (self.meta, self.scores):
-                w.setText("")
-            self.explanation.clear()
-            self.raw.clear()
-            return
-        self.title.setText(f"{alert['instrument_symbol']} — {alert['pattern_type'].replace('_', ' ')}")
-        self.sample.setVisible(bool(alert.get("is_sample_data")))
-        self.meta.setText(
-            f"Severity: {alert['severity'].upper()}   ·   Status: {alert['status']}   ·   "
-            f"Event date: {alert.get('event_date') or '—'}   ·   Seen {alert.get('occurrences') or 1}×   ·   "
-            f"Source: {alert.get('source')}"
-        )
-        ml = alert.get("ml_anomaly_score")
-        ml_note = "removed legacy model" if alert.get("legacy_ml_score") else "rule only — no ML model"
-        self.scores.setText(
-            f"Rule Score: {alert['score']:.4f}  (statistical heuristic — not a manipulation probability)\n"
-            f"ML score: {'—' if ml is None else f'{ml:.4f}'}  ({ml_note})"
-        )
-        self.explanation.setPlainText(alert.get("explanation") or "")
-        self.raw.setPlainText(json.dumps(alert, indent=2, default=str))
-
-    def set_history(self, events: list) -> None:
-        if not events:
-            self.history.setPlainText("No status changes recorded yet.")
-            return
-        lines = []
-        for e in events:
-            when = (e.get("created_at") or "")[:19].replace("T", " ")
-            if e["kind"] == "legacy_note":
-                lines.append(f"[{when} UTC] note (moved from an older version): {e['reason']}")
-            else:
-                outcome = f"  outcome: {e['outcome']}" if e.get("outcome") else ""
-                lines.append(f"[{when} UTC] {e['from_status']} → {e['to_status']} by {e['actor']}{outcome}\n"
-                             f"    {e['reason']}")
-        self.history.setPlainText("\n".join(lines))
-
-    def set_evidence(self, ev: dict) -> None:
-        rows = ev.get("rows") or []
-        if not rows:
-            self.evidence.setPlainText("No order-level records are linked to this alert.")
-            return
-        lines = [f"{len(rows)} order records (account IDs as stored; hashed when configured)", ""]
-        for r in rows:
-            lines.append(
-                f"[{r['timestamp']}] {r['account_id']} | {r['side']} | {r['status']} | "
-                f"qty {r['quantity']} @ {r['price']} | order {r['exchange_order_id']}"
-            )
-        lines += ["", ev.get("disclaimer", "")]
-        self.evidence.setPlainText("\n".join(lines))
+            b.setEnabled(alert is not None)
+        self.raw.setPlainText(json.dumps(alert, indent=2, default=str) if alert else "")
 
 
 class AlertsView(BaseView):
@@ -224,6 +135,7 @@ class AlertsView(BaseView):
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search scrip, pattern or alert ID")
+        self.crumb = ""
         self.pattern = QComboBox()
         self.pattern.setMinimumWidth(170)
         self.severity = QComboBox()
@@ -241,37 +153,51 @@ class AlertsView(BaseView):
             w.currentIndexChanged.connect(self.apply_filters)
 
         bar = QHBoxLayout()
+        bar.setSpacing(8)
         bar.addWidget(self.search, 2)
         for w in (self.pattern, self.severity, self.status, self.source, self.sync):
             bar.addWidget(w)
+        self.active_chips = QHBoxLayout()           # active filters as removable chips
+        self.active_chips.setSpacing(6)
 
-        intro = Banner(
+        intro = InfoBanner(
             "Unusual-activity flags from OHLCV and option-chain scans. NIRIKSHAK detects "
             "statistical outliers only — it cannot detect order-book layering, circular trading "
             "or spoofing on real data without order/account-level data for all participants."
         )
         self.count_label = QLabel("")
+        self.count_label.setObjectName("muted")
 
-        self.table, self.model, self.proxy = make_table(COLUMNS, decorate=_sample_badge)
+        self.table, self.model, self.proxy = make_table(COLUMNS, decorate=_sample_badge,
+                                                        empty_text="No alerts match these filters.")
         self.table.selectionModel().selectionChanged.connect(self._selected)
         self.table.sortByColumn(EVENT_DATE_COLUMN, Qt.DescendingOrder)
         self.detail = AlertDetail(self)
         self.tables = [("Alerts", self.table)]
 
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.addWidget(self.count_label)
+        ll.addWidget(self.table, 1)
         split = QSplitter()
-        split.addWidget(self.table)
+        split.addWidget(left)
         split.addWidget(self.detail)
-        split.setStretchFactor(0, 3)
-        split.setStretchFactor(1, 2)
+        split.setStretchFactor(0, 4)                 # table 40 %, investigation page 60 %
+        split.setStretchFactor(1, 6)
+        split.setSizes([400, 600])
 
         layout = QVBoxLayout(self)
-        title = QLabel("Alerts")
-        title.setObjectName("viewTitle")
-        layout.addWidget(title)
+        layout.setContentsMargins(24, 16, 24, 12)
+        layout.setSpacing(10)
         layout.addWidget(intro)
         layout.addLayout(bar)
-        layout.addWidget(self.count_label)
+        layout.addLayout(self.active_chips)
         layout.addWidget(split, 1)
+        for key, status in (("I", "investigating"), ("C", "closed"), ("E", "escalated"), ("R", "open")):
+            QShortcut(QKeySequence(key), self.detail, activated=lambda s=status: self.change_status(s),
+                      context=Qt.WidgetWithChildrenShortcut)
+        QShortcut(QKeySequence("G"), self.detail, activated=self.draft_sar, context=Qt.WidgetWithChildrenShortcut)
 
     # ── data ─────────────────────────────────────────────────────────────────
     def refresh(self) -> None:
@@ -331,16 +257,37 @@ class AlertsView(BaseView):
                     and (not src or r["source"] == src))
 
         self.proxy.set_predicate(keep)
+        self._chips([(self.pattern, pat), (self.severity, sev), (self.status, st), (self.source, src),
+                     (self.search, q)])
         shown, total = self.proxy.rowCount(), self.model.rowCount()
         self.count_label.setText(
             f"{shown} of {total} alerts" + ("  ·  demo mode: synthetic rows included and labelled SAMPLE DATA"
                                             if self.demo else "")
         )
 
+    def _chips(self, active) -> None:
+        while self.active_chips.count():
+            w = self.active_chips.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        for widget, value in active:
+            if not value:
+                continue
+            b = QPushButton(f"{value}  ✕")
+            b.setObjectName("chip")
+            b.setToolTip("Remove this filter")
+            b.clicked.connect(lambda _=False, wd=widget: wd.clear() if isinstance(wd, QLineEdit)
+                              else wd.setCurrentIndex(0))
+            self.active_chips.addWidget(b)
+        self.active_chips.addStretch(1)
+
     def _selected(self, *_):
         rows = self.table.selectionModel().selectedRows()
         alert = self.proxy.source_row(rows[0].row()) if rows else None
         self.detail.set_alert(alert)
+        if hasattr(self.ctx, "set_crumb"):
+            self.ctx.set_crumb(self, f"Alerts › {alert['instrument_symbol']} · "
+                                     f"{alert['pattern_type'].replace('_', ' ')}" if alert else "")
         if alert:
             self.load_history(alert["id"])
 

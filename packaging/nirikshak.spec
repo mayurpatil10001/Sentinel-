@@ -20,7 +20,8 @@ datas = [
     (str(ROOT / "backtest" / "results" / "*.json"), "backtest/results"),
     (str(ROOT / "backtest" / "REPORT.md"), "backtest"),
     (str(ROOT / "dashboard" / "data" / "*.json"), "dashboard/data"),
-    (str(ROOT / "desktop" / "resources" / "dark.qss"), "desktop/resources"),
+    (str(ROOT / "desktop" / "resources" / "fonts" / "*"), "desktop/resources/fonts"),     # Inter, JetBrains Mono (OFL)
+    (str(ROOT / "desktop" / "resources" / "icons" / "*"), "desktop/resources/icons"),     # Lucide (ISC)
     (str(ROOT / "desktop" / "resources" / "nirikshak.ico"), "desktop/resources"),
     (str(ROOT / "desktop" / "resources" / "nirikshak.png"), "desktop/resources"),
     (str(ROOT / "config" / "nse_sources.yaml"), "config"),

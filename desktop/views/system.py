@@ -9,6 +9,7 @@ fallbacks, "0% thread deadlock", "Zero leakage", "Aadhaar redaction", and
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout
 
 from app.services import scan_service, system_service
+from desktop import theme
 from desktop.views.base import BaseView
 from desktop.widgets.common import StatTile, make_table
 
@@ -98,7 +99,7 @@ class SystemView(BaseView):
         if h.get("status") == "recorded" and py:
             self.t_tests.set(f"{py.get('passed')} passed · {py.get('failed')} failed",
                              f"{h.get('recorded_at', '?')} · {py.get('duration_s')} s (from docs/STATUS.md)",
-                             "#3fb950" if not py.get("failed") else "#f85149")
+                             "mkt.up" if not py.get("failed") else "sev.critical")
             self.health_text.setPlainText(
                 f"Source: docs/STATUS.md (generated from a real pytest run)\nRecorded: {h.get('recorded_at')}\n"
                 f"Command: {py.get('command')}\nResult: {py.get('raw_tail')}"

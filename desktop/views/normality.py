@@ -11,6 +11,7 @@ import math
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
 
+from desktop import theme
 from desktop.views.base import BaseView
 from desktop.widgets.common import make_table
 
@@ -67,8 +68,8 @@ class NormalityView(BaseView):
         layout.addLayout(head)
         layout.addWidget(self.info)
         for key, label in (("price", "Close price"), ("volume", "Volume (shares)"), ("delivery", "Delivery %")):
-            p = pg.PlotWidget(background="#14171c")
-            p.setTitle(label, color="#c9d1d9")
+            p = pg.PlotWidget(background=None)
+            p.setTitle(label, color=theme.css("text.secondary"))
             p.setMinimumHeight(120)
             layout.addWidget(p, 1)
             self.plots[key] = p
@@ -121,6 +122,6 @@ class NormalityView(BaseView):
         plot = self.plots[key]
         nan = float("nan")
         fix = lambda v: [nan if a is None else a for a in v]
-        plot.plot(x, fix(lo), pen=pg.mkPen("#6e7681", width=1, style=Qt.PenStyle.DashLine), connect="finite")
-        plot.plot(x, fix(hi), pen=pg.mkPen("#6e7681", width=1, style=Qt.PenStyle.DashLine), connect="finite")
-        plot.plot(x, fix(line), pen=pg.mkPen("#4f9cf9", width=2), connect="finite")
+        plot.plot(x, fix(lo), pen=pg.mkPen(theme.color("series.baseline"), width=1, style=Qt.PenStyle.DashLine), connect="finite")
+        plot.plot(x, fix(hi), pen=pg.mkPen(theme.color("series.baseline"), width=1, style=Qt.PenStyle.DashLine), connect="finite")
+        plot.plot(x, fix(line), pen=pg.mkPen(theme.color("series.teal"), width=2), connect="finite")

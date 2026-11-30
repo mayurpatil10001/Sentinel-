@@ -205,6 +205,16 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - **System:** "Last recorded test run" is read from `docs/STATUS.md`'s generated header, or says "No test run recorded".
 - Not changed, flagged: `_bar_date` converts epoch timestamps with `utcfromtimestamp(...).astimezone(IST)`, which reads the naive UTC time as local time; a daily candle stamped at 00:00 IST would get the previous date. The scan has always derived event dates this way. Tests: `tests/test_live_findings_2026_11_30.py` (10). The fast suite runs with 2 workers today: with ~0.7 GB free RAM a 3rd xdist worker crashed (out of memory) in the daily-loop test, which passes alone and in its module.
 
+### UI redesign Part 1 — theme, shell, components, Home / Alerts / Review Queue (2026-11-30)
+- `desktop/theme.py` is the only source of colour: spec tokens + series palette; the QSS is generated from them (`dark.qss` removed). Contrast checked by `tools/check_contrast.py` (all 15 pairs pass; muted 3.63:1 on card).
+- Inter + JetBrains Mono (OFL, licences bundled) and 30 Lucide icons (ISC licence bundled) in `desktop/resources/`; packaging spec updated. Fallback Segoe UI / Consolas.
+- Shell: grouped sidebar (232 px, Ctrl+B → 64 px rail) with badges, 56 px top bar (title, breadcrumb, `/` search, Ctrl+K command palette, NSE / mode / Fyers / Scheduler chips), 24 px status bar.
+- Components (`desktop/widgets/components.py`): KpiTile, pills, EmptyState with action, InfoBanner, EvidenceChart (price + volume, ±2 sd band, event line, hover), ProgressRing / bar, Toast, Segmented; 140 ms fade honours the new *Reduce motion* setting.
+- Home = Analyst Cockpit (KPI tiles, focus cards by case priority, scan activity, AI learning). Alerts = investigation page (`desktop/views/investigation.py`, peers + AI + history, I/C/G/E/R keys). Review Queue = focus mode (1/2/3 verdicts, J/K/N/S, daily target `review_target`, gold AI-progress toast, empty-day summary).
+- Honesty texts kept (restyled). Review "Start review (n)" now applies the same demo filter as the open-alerts tile.
+- Tests: `tests/test_theme_tokens.py` (no hex outside theme.py, no dead token, contrast), `tests/test_ui_redesign_part1.py` (every screen opens, switch < 150 ms — slowest measured: detectors 123–143 ms, empty-state actions, Ctrl+K, Review keys write verdicts in a throw-away DB); older Home / sidebar / scheduler-chip tests updated.
+- Screenshots: `python -m tools.render_screens --part 1` → `docs/screens/part1/` (throw-away DB, synthetic demo alerts on real NSE prices, read-only).
+
 ### Daily Case List → eod_daily alerts (2026-11-29, owner decision)
 - `app/services/eod_alert_service.py`, run after every daily cycle (and so in the real-data replay, writing to `real_run_alerts.db`): the briefing's cases — only the top K shown to analysts (analyst budget, 20) — become alerts with source `eod_daily` via the normal `create_or_update_alert()` (dedup per instrument, pattern and date; tier-1 suppression applies). One alert per rule detector on the case (pattern = detector, score = its rule score); a case with no detector becomes an `l3_anomaly` alert scored by its anomaly score. Lower-ranked signals stay signals only.
 - Explanations carry the case's rank, case priority with its layer breakdown, and the L3 winning channel / driver / anomaly z.

@@ -49,6 +49,12 @@ class SettingsDialog(QDialog):
         mh.setContentsMargins(0, 0, 0, 0)
         mh.addWidget(self.market)
         mh.addWidget(market_browse)
+        self.motion = QCheckBox("Reduce motion (no page fades or animations)")
+        self.motion.setChecked(settings.reduce_motion)
+        self.target = QSpinBox()
+        self.target.setRange(1, 500)
+        self.target.setValue(settings.review_target)
+        self.target.setSuffix(" reviews / day")
         self.reviewer = QLineEdit(settings.reviewer_name)
         self.reviewer.setPlaceholderText("your name, recorded on each verdict")
 
@@ -61,6 +67,8 @@ class SettingsDialog(QDialog):
         form.addRow("Auto-start scheduler", self.autostart)
         form.addRow("Alert sound", self.sound)
         form.addRow("Reviewer name", self.reviewer)
+        form.addRow("Daily review target", self.target)
+        form.addRow("Motion", self.motion)
         form.addRow("Market data folder", market_row)
         note = QLabel(
             "The Fyers secret is read from .env only. It is never shown or saved here.\n"
@@ -93,6 +101,8 @@ class SettingsDialog(QDialog):
             fyers_app_id=self.app_id.text().strip(),
             fyers_redirect_uri=self.redirect.text().strip(),
             reviewer_name=self.reviewer.text().strip(),
+            reduce_motion=self.motion.isChecked(),
+            review_target=self.target.value(),
             market_data_dir=self.market.text().strip(),
             auto_start_scheduler=self.autostart.isChecked(),
             alert_sound=self.sound.isChecked(),

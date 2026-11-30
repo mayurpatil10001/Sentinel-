@@ -145,9 +145,8 @@ def main(argv=None) -> int:
     icon = RESOURCES / "nirikshak.ico"
     if icon.exists():
         qt_app.setWindowIcon(QIcon(str(icon)))
-    qss = RESOURCES / "dark.qss"
-    if qss.exists():
-        qt_app.setStyleSheet(qss.read_text(encoding="utf-8"))
+    from desktop import theme
+    theme.apply(qt_app)          # bundled fonts + stylesheet generated from the colour tokens + chart defaults
 
     window = MainWindow(settings)
     window.go_to("briefing")   # the Daily Briefing is the first screen

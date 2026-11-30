@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.services import backtest_service
+from desktop import theme
 from desktop.views.base import BaseView
 from desktop.widgets.common import Banner, StatTile, make_table
 
@@ -111,7 +112,7 @@ class BacktestView(BaseView):
         self.honest.setText(s.get("honest_note", ""))
         self.t_cases.set(s["total_cases"], "from backtest/results/*_result.json")
         self.t_untestable.set(s["untestable"], "structurally untestable with public data",
-                              "#e3b341" if s["untestable"] else None)
+                              "warn.amber" if s["untestable"] else None)
         self.t_testable.set(f"{s['testable']} / {s['partially_testable']}", "")
         nc_days, nc_rate = s.get("negative_control_days"), s.get("negative_control_fp_rate")
         self.t_nc.set(nc_days if nc_days is not None else "—",

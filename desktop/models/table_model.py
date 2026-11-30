@@ -9,18 +9,11 @@ Numeric kinds sort numerically and render in a monospace font.
 from typing import Any, Callable, Optional, Sequence
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
-from PySide6.QtGui import QColor, QFont
+from desktop import theme
 
-SEVERITY_COLORS = {
-    "critical": "#f85149",
-    "high": "#ff7b72",
-    "medium": "#e3b341",
-    "low": "#3fb950",
-}
 NUMERIC = {"int", "float3", "money"}
 SORT_ROLE = Qt.UserRole + 1
-_MONO = QFont("Consolas")
-_MONO.setStyleHint(QFont.Monospace)
+RAW_ROLE = Qt.UserRole + 2          # the unformatted value (the table delegate draws score bars from it)
 
 
 def format_value(value: Any, kind: str) -> str:
@@ -84,15 +77,16 @@ class DictTableModel(QAbstractTableModel):
                 except (TypeError, ValueError):
                     return float("-inf")
             return "" if value is None else str(value).lower()
+        if role == RAW_ROLE:
+            return value
         if role == Qt.ToolTipRole:
             return row.get(f"_tip_{key}")
         if role == Qt.FontRole and kind in NUMERIC:
-            return _MONO
+            return theme.mono(12.5)
         if role == Qt.TextAlignmentRole and kind in NUMERIC:
             return int(Qt.AlignRight | Qt.AlignVCenter)
         if role == Qt.ForegroundRole and kind == "severity":
-            color = SEVERITY_COLORS.get(str(value).lower())
-            return QColor(color) if color else None
+            return theme.color(theme.severity_token(str(value))) if value else None
         return None
 
 

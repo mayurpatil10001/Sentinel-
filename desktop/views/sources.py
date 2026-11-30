@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
 
 from app.services import audit_service, ingest_service, system_service
+from desktop import theme
 from desktop.views.base import BaseView
 from desktop.widgets.common import Banner, StatTile, make_table
 
@@ -108,7 +109,7 @@ class SourcesView(BaseView):
     def _loaded(self, data: dict) -> None:
         health = data.get("overall_health", "unknown")
         self.overall.set(health, "circuit breakers of the integrated sources",
-                         "#e3b341" if health != "ok" else "#3fb950")
+                         "warn.amber" if health != "ok" else "mkt.up")
         self.model.set_rows(source_rows(data))
         self.note.setText(data.get("note", ""))
 

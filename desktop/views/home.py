@@ -1,128 +1,185 @@
 """
-Home (command center): stat tiles, Fyers session, Scan now + results,
-priority alerts, scan-run history chart, highest-scoring instruments, and a
-second tile row for the learning side: review queue, Nirikshak AI state, the
-daily cycle, market-data freshness and near-misses (each tile opens its screen).
+Home → "Analyst Cockpit" (NIRIKSHAK_UI_REDESIGN.md §7.1): what to look at next.
 
-Dropped from the HTML on purpose (fabricated numbers): "Quantified Retail
-Harm at Risk" (was 0.25 Cr per high/critical alert) and the "SHA-256 sealed /
+  header      date · NSE session · market regime, and "Start review (n)"
+  KPI tiles   open alerts (severity mix) · reviewed today / target · AI readiness (gold) · last scan · data freshness
+  left        Analyst focus: the top 5 open cases by case priority, as cards
+  right       scan activity (last 20 scans) and AI learning (gold: verdicts per pattern toward 30)
+  bottom      the honesty banner
+
+Dropped from the HTML on purpose (fabricated numbers): "Quantified Retail Harm at Risk" and the "SHA-256 sealed /
 evidentiary standards for prosecution" architecture note.
 """
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+import re
+from datetime import datetime, timedelta
 
-from app.services import alerts_service, instruments_service, scan_service, system_service
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+
+from app.services import alerts_service, instruments_service, scan_service
 from desktop.views.base import BaseView
 from desktop.views.watchlist import RESULT_COLUMNS, scan_result_rows, scan_summary
-from desktop.widgets.common import Banner, ScanRunChart, StatTile, make_table
+from desktop.widgets.common import ScanRunChart, make_table
+from desktop.widgets.components import (
+    EmptyState, InfoBanner, KpiTile, ProgressRing, SeverityMixBar, Sparkline, ai_chip, card, pill, progress_bar,
+    section_label, severity_pill, source_pill,
+)
 
-PRIORITY_COLUMNS = [
-    ("instrument_symbol", "Scrip", "text"),
-    ("pattern_type", "Pattern", "text"),
-    ("severity", "Severity", "severity"),
-    ("score", "Rule Score", "float3"),
-    ("status", "Status", "text"),
-    ("event_date", "Event date", "text"),
-]
-HEAT_COLUMNS = [
-    ("symbol", "Symbol", "text"),
-    ("instrument_type", "Type", "text"),
-    ("anomaly_score", "Latest Rule Score", "float3"),
-    ("severity", "Severity", "severity"),
-    ("pattern", "Pattern", "text"),
-    ("event_date", "Event date", "text"),
-]
 OPEN = ("open", "investigating")
+FOCUS_N = 5
+HONESTY = ("Every alert is a statistical outlier for analyst review — not a finding of manipulation and not a legal "
+           "or regulatory determination.")
 
 
-def home_snapshot(db, include_demo: bool) -> dict:
-    """Everything Home shows, in one worker call (plain dicts only)."""
-    alerts = alerts_service.list_alerts(db, page_size=500, include_demo=include_demo)["items"]
-    det = system_service.detector_status()
-    return {
-        "alerts": alerts,
-        "instrument_count": len(instruments_service.list_instruments(db)),
-        "scan_status": scan_service.scan_status(db),
-        "scan_runs": scan_service.scan_runs(db, 30)["runs"],
-        "heatmap": scan_service.heatmap(db)["instruments"][:24],
-        "detectors": {k: det[k] for k in ("total_detectors", "active_detectors", "live_detectors", "eod_detectors", "inactive_detectors")},
-        **_learning(db, include_demo),
-    }
+def _ist_now():
+    import pytz
+    return datetime.now(pytz.timezone("Asia/Kolkata"))
 
 
-def _safe(fn):
-    """One dashboard section; a failure (no market data, no AI tables yet…) shows '—', never breaks Home."""
+def _why(explanation: str) -> str:
+    """The strongest reason: the first sentence of the detector explanation, without tags."""
+    text = re.sub(r"\[[^\]]*\]\s*", "", explanation or "").strip()
+    first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
+    return (first[:157] + "…") if len(first) > 160 else first
+
+
+def _safe(fn, default=None):
     try:
         return fn()
-    except Exception as e:      # noqa: BLE001
-        return {"error": str(e)[:200]}
+    except Exception as e:      # one missing part (no market data, no AI tables…) never breaks Home
+        return {"error": str(e)[:200]} if default is None else default
 
 
-def _learning(db, include_demo: bool) -> dict:
-    from app.db.models import Alert, DetectorCandidate, Verdict
+def home_snapshot(db, include_demo: bool, review_target: int = 20) -> dict:
+    """Everything Home shows, in one worker call (plain dicts only)."""
+    from app.db.models import Alert, Verdict
 
-    def review():
-        done = {r[0] for r in db.query(Verdict.alert_id).distinct()}
-        q = db.query(Alert.id).filter(Alert.status.in_(OPEN))
-        if not include_demo:                 # same rule as the open-alerts tile
+    alerts = alerts_service.list_alerts(db, page_size=500, include_demo=include_demo)["items"]
+    open_alerts = [a for a in alerts if a["status"] in OPEN]
+    now = _ist_now()
+    today = now.date()
+
+    def per_day(dates):
+        days = [today - timedelta(days=i) for i in range(6, -1, -1)]
+        return [sum(1 for d in dates if d == day) for day in days]
+
+    def ist_date(dt):
+        import pytz
+        return dt.replace(tzinfo=pytz.utc).astimezone(pytz.timezone("Asia/Kolkata")).date() if dt else None
+
+    def reviews():
+        rows = db.query(Verdict.created_at).all()
+        dates = [ist_date(r[0]) for r in rows]
+        return {"today": sum(1 for d in dates if d == today), "yesterday": sum(1 for d in dates if d == today - timedelta(1)),
+                "spark": per_day(dates), "target": review_target, "total": len(rows)}
+
+    def detected():
+        q = db.query(Alert.detected_at)
+        if not include_demo:
             q = q.filter(Alert.source != "synthetic_demo")
-        ids = [r[0] for r in q.all()]
-        return {"to_review": sum(1 for i in ids if i not in done), "verdicts": db.query(Verdict).count()}
+        dates = [ist_date(r[0]) for r in q.all()]
+        return {"spark": per_day(dates), "today": sum(1 for d in dates if d == today),
+                "yesterday": sum(1 for d in dates if d == today - timedelta(1))}
 
     def ai():
         from app.services import ai_service
         st = ai_service.status(db)
-        return {"learned": st["learned"], "learned_demo": st["learned_demo"], "kb_version": st["kb_version"],
-                "active": sum(1 for p in st["patterns"].values() if p["active"]), "patterns": len(st["patterns"]),
-                "frozen": st["frozen"], "safety_rollback": bool(st.get("safety_rollback"))}
+        need = st["cold_start"]["min_verdicts"]
+        patterns = {p: d["verdicts"] for p, d in st["patterns"].items()}
+        for a in alerts:                         # patterns that exist but have no verdicts yet
+            patterns.setdefault(a["pattern_type"], 0)
+        active = [p for p, d in st["patterns"].items() if d["active"]]
+        return {"active": len(active), "patterns": len(patterns), "need": need, "kb_version": st["kb_version"],
+                "learned": st["learned"], "learned_demo": st["learned_demo"],
+                "bars": sorted(patterns.items(), key=lambda kv: (-kv[1], kv[0]))[:7],
+                "active_set": active}
 
-    def daily():
+    def focus():
+        from app.services import ai_service
+        q = ai_service.review_queue(db, limit=10_000, order="urgent")
+        rows = q["rows"]
+        if not include_demo:                 # same rule as the open-alerts tile
+            rows = [r for r in rows if r["source"] != "synthetic_demo"]
+        pending = len(rows)
+        by_id = {a["id"]: a for a in alerts}
+        out = []
+        for r in rows[:FOCUS_N]:
+            a = by_id.get(r["id"]) or {}
+            spark = _safe(lambda: [p["close"] for p in instruments_service.price_window(
+                r["symbol"], r["event_date"], before=20, after=0)], default=[])
+            out.append({**r, "why": _why(a.get("explanation", "")), "spark": spark,
+                        "is_sample_data": a.get("is_sample_data", False), "status": a.get("status")})
+        return {"cases": out, "pending": pending}
+
+    def freshness():
+        from app.ingest.state import IngestState
+        from app.platform.profile import get_platform
+        p = get_platform()
+        days = p.market_store.dates("cm_bhavcopy")
+        gate = IngestState(p.data_dir).results("cm_bhavcopy")
+        last_gate = gate[-1] if gate else None
+        return {"last_day": days[-1].isoformat() if days else None, "days": len(days),
+                "gate": None if last_gate is None else ("ok" if last_gate["passed"] else "failed")}
+
+    def regime():
         from app.services.daily_service import latest_briefing
         b = latest_briefing() or {}
-        return {"day": b.get("day"), "decision": b.get("decision"), "cases": len(b.get("cases") or []),
-                "quality": b.get("data_quality")}
+        return {"regime": (b.get("drift") or {}).get("regime"), "day": b.get("day")}
 
-    def market():
-        from app.platform.profile import get_platform
-        days = get_platform().market_store.dates("cm_bhavcopy")
-        return {"last_day": days[-1].isoformat() if days else None, "days": len(days)}
-
-    def near():
-        return {"unreviewed": db.query(DetectorCandidate).filter(DetectorCandidate.review_label.is_(None)).count()}
-
-    return {"review": _safe(review), "ai": _safe(ai), "daily": _safe(daily), "market": _safe(market),
-            "near": _safe(near)}
+    return {
+        "alerts": alerts, "open": len(open_alerts),
+        "by_sev": {s: sum(1 for a in open_alerts if a["severity"] == s) for s in ("critical", "high", "medium", "low")},
+        "scan_status": scan_service.scan_status(db),
+        "scan_runs": scan_service.scan_runs(db, 30)["runs"],
+        "reviews": _safe(reviews), "detected": _safe(detected), "ai": _safe(ai), "focus": _safe(focus),
+        "freshness": _safe(freshness), "regime": _safe(regime),
+    }
 
 
-def _panel(title: str, body, hint: str = "") -> QFrame:
-    """A titled card around a table or chart."""
-    frame = QFrame()
-    frame.setObjectName("panel")
-    lay = QVBoxLayout(frame)
-    lay.setContentsMargins(12, 10, 12, 12)
-    lay.setSpacing(6)
-    head = QHBoxLayout()
-    t = QLabel(title)
-    t.setObjectName("panelTitle")
-    head.addWidget(t)
-    head.addStretch(1)
-    if hint:
-        h = QLabel(hint)
-        h.setObjectName("panelHint")
-        head.addWidget(h)
-    lay.addLayout(head)
-    lay.addWidget(body, 1)
-    return frame
+class FocusCard(QWidget):
+    """One case: symbol (large), pattern + severity pills, the one-line why, a 20-day sparkline, Open."""
 
-
-def _section(text: str) -> QLabel:
-    lab = QLabel(text)
-    lab.setObjectName("sectionTitle")
-    return lab
-
-
-def _sample(row, key):
-    return "SAMPLE DATA" if key == "instrument_symbol" and row.get("is_sample_data") else None
+    def __init__(self, case: dict, on_open, parent=None):
+        super().__init__(parent)
+        frame, lay = card()
+        frame.setCursor(Qt.PointingHandCursor)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(frame)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        sym = QLabel(case["symbol"])
+        sym.setObjectName("cardTitle")
+        sym.setStyleSheet("font-size: 18px;")
+        top.addWidget(sym)
+        top.addWidget(pill(case["pattern_type"].replace("_", " ")))
+        top.addWidget(severity_pill(case["severity"]))
+        top.addWidget(source_pill(case.get("source") or ""))
+        if case.get("is_sample_data"):
+            top.addWidget(pill("SAMPLE DATA"))
+        top.addStretch(1)
+        prio = QLabel(f"priority {case['case_priority']:.2f}")
+        prio.setObjectName("mono")
+        prio.setToolTip("case priority — from: " + (case.get("breakdown") or "—"))
+        top.addWidget(prio)
+        self.open_button = QPushButton("Open")
+        self.open_button.setObjectName("primary")
+        self.open_button.clicked.connect(lambda: on_open(case["id"]))
+        top.addWidget(self.open_button)
+        lay.addLayout(top)
+        mid = QHBoxLayout()
+        why = QLabel(case["why"] or "—")
+        why.setWordWrap(True)
+        why.setObjectName("viewSubtitle")
+        mid.addWidget(why, 3)
+        spark = Sparkline(case.get("spark") or [], height=32)
+        spark.setToolTip("close, last 20 stored trading days (unadjusted)" if case.get("spark") else
+                         "no stored price history for this symbol")
+        mid.addWidget(spark, 1)
+        lay.addLayout(mid)
+        meta = QLabel(f"event {case['event_date'] or '—'} · AI {case['ai']}")
+        meta.setObjectName("muted")
+        lay.addWidget(meta)
 
 
 class HomeView(BaseView):
@@ -131,182 +188,212 @@ class HomeView(BaseView):
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
-        title = QLabel("Home")
-        title.setObjectName("viewTitle")
-        subtitle = QLabel("Surveillance overview — detection, review backlog, learning and data at a glance")
-        subtitle.setObjectName("viewSubtitle")
-
-        self.tile_open = StatTile("Open alerts")
-        self.tile_scan = StatTile("Last scan")
-        self.tile_det = StatTile("Detectors on live data")
-        self.tile_inst = StatTile("Monitored instruments")
-        self.tile_fp = StatTile("False-positive rate")
-        self.tile_fp.set("Not measured", "No empirical measurement — all thresholds are UNVALIDATED_HEURISTIC.")
         go = self.ctx.go_to
-        self.tile_review = StatTile("Review queue").on_click(lambda: go("review"), "Open the Review Queue")
-        self.tile_ai = StatTile("Nirikshak AI").on_click(lambda: go("aihealth"), "Open AI Health")
-        self.tile_daily = StatTile("Daily cycle").on_click(lambda: go("briefing"), "Open the Daily Briefing")
-        self.tile_market = StatTile("Market data (EOD)").on_click(lambda: go("sources"), "Open Sources")
-        self.tile_near = StatTile("Near-misses to review").on_click(lambda: go("nearmiss"), "Open the near-miss sampler")
-        self.tile_open.on_click(lambda: go("alerts"), "Open Alerts")
-        tiles = QGridLayout()
-        tiles.setHorizontalSpacing(10)
-        tiles.setVerticalSpacing(6)
-        tiles.addWidget(_section("Detection"), 0, 0, 1, 5)
-        for i, t in enumerate((self.tile_open, self.tile_scan, self.tile_det, self.tile_inst, self.tile_fp)):
-            tiles.addWidget(t, 1, i)
-        tiles.addWidget(_section("Learning & data"), 2, 0, 1, 5)
-        for i, t in enumerate((self.tile_review, self.tile_ai, self.tile_daily, self.tile_market, self.tile_near)):
-            tiles.addWidget(t, 3, i)
-        for i in range(5):
-            tiles.setColumnStretch(i, 1)
-
-        self.fyers_label = QLabel("Fyers: …")
-        self.fyers_label.setObjectName("pill")
-        self.fyers_login = QPushButton("Login to Fyers…")
-        self.fyers_login.clicked.connect(self.ctx.open_fyers_login)
+        # ── header ──
+        self.headline = QLabel("…")
+        self.headline.setObjectName("viewSubtitle")
+        self.review_button = QPushButton("Start review")
+        self.review_button.setObjectName("primary")
+        self.review_button.clicked.connect(lambda: go("review"))
         self.scan_button = QPushButton("▶ Scan now")
-        self.scan_button.setObjectName("primary")
+        self.scan_button.setToolTip("Scan the first watchlist symbols now (needs a Fyers session).")
         self.scan_button.clicked.connect(self.ctx.scan_now)
-        self.scan_status = QLabel("Not scanned in this session.")
-        self.scan_status.setObjectName("panelHint")
-        heading = QVBoxLayout()
-        heading.setSpacing(0)
-        heading.addWidget(title)
-        heading.addWidget(subtitle)
-        bar = QHBoxLayout()
-        bar.addLayout(heading)
-        bar.addStretch(1)
-        for wdg in (self.fyers_label, self.fyers_login, self.scan_status, self.scan_button):
-            bar.addWidget(wdg, 0, Qt.AlignVCenter)
-            if wdg is self.fyers_login:
-                bar.addSpacing(12)
-
-        self.results, self.results_model, _ = make_table(RESULT_COLUMNS)
-        self.priority, self.priority_model, _ = make_table(PRIORITY_COLUMNS, decorate=_sample)
-        self.priority.doubleClicked.connect(self._open_alert)
-        self.chart = ScanRunChart()
-        self.heat, self.heat_model, _ = make_table(HEAT_COLUMNS)
+        self.scan_status = QLabel("")
+        self.scan_status.setObjectName("muted")
+        head = QHBoxLayout()
+        head.addWidget(self.headline, 1)
+        head.addWidget(self.scan_status)
+        head.addWidget(self.scan_button)
+        head.addWidget(self.review_button)
+        from desktop.widgets.common import Banner
         self.demo_banner = Banner("DEMO mode: synthetic sample data is included and labelled SAMPLE DATA.",
                                   kind="sample")
 
-        top = QHBoxLayout()
-        top.setSpacing(10)
-        top.addWidget(_panel("Priority alerts", self.priority, "critical · high · medium — double-click to open"), 3)
-        top.addWidget(_panel("Scan-run history", self.chart, "last 30 runs"), 2)
-        self.results_panel = _panel("Live detection results", self.results, "this session")
-        self.results_panel.setVisible(False)          # shown once a scan in this session returns results
-        bottom = QHBoxLayout()
-        bottom.setSpacing(10)
-        bottom.addWidget(_panel("Highest-scoring instruments", self.heat, "latest alert per instrument"), 3)
-        bottom.addWidget(self.results_panel, 2)
-        grid = QVBoxLayout()
-        grid.setSpacing(10)
-        grid.addLayout(top, 3)
-        grid.addLayout(bottom, 2)
+        # ── KPI tiles ──
+        self.tile_open = KpiTile("Open alerts", on_click=lambda: go("alerts"), tip="Open Alerts")
+        self.sev_mix = SeverityMixBar()
+        self.tile_open.below.addWidget(self.sev_mix)
+        self.tile_reviewed = KpiTile("Reviewed today", on_click=lambda: go("review"), tip="Open the Review Queue")
+        self.reviewed_bar = progress_bar(0, 20)
+        self.tile_reviewed.below.addWidget(self.reviewed_bar)
+        self.tile_ai = KpiTile("AI readiness", ai=True, on_click=lambda: go("aihealth"), tip="Open AI Health")
+        self.ai_ring = ProgressRing(ai=True)
+        self.tile_ai.extra.addWidget(self.ai_ring)
+        self.tile_scan = KpiTile("Last scan", on_click=lambda: go("system"), tip="Open System")
+        self.tile_fresh = KpiTile("Data freshness", on_click=lambda: go("sources"), tip="Open Sources")
+        tiles = QGridLayout()
+        tiles.setHorizontalSpacing(12)
+        for i, t in enumerate((self.tile_open, self.tile_reviewed, self.tile_ai, self.tile_scan, self.tile_fresh)):
+            tiles.addWidget(t, 0, i)
+            tiles.setColumnStretch(i, 1)
 
-        self.tables = [("Priority alerts", self.priority), ("Scan results", self.results),
-                       ("Highest-scoring instruments", self.heat)]
+        # ── left: analyst focus ──
+        self.focus_list = QVBoxLayout()
+        self.focus_list.setSpacing(10)
+        focus_body = QWidget()
+        fb = QVBoxLayout(focus_body)
+        fb.setContentsMargins(0, 0, 0, 0)
+        fb.addLayout(self.focus_list)
+        fb.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidget(focus_body)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        self.focus_scroll = scroll
+        self.focus_empty = EmptyState("Nothing waiting for review. New cases appear here after a scan or the daily "
+                                      "cycle.", action="Run daily cycle",
+                                      on_action=lambda: (go("briefing"),
+                                                         getattr(self.ctx.views.get("briefing"), "run_cycle",
+                                                                 lambda: None)()), icon="inbox")
+        self.focus_empty.hide()
+        left = QVBoxLayout()
+        left.setSpacing(10)
+        left.addWidget(section_label("Analyst focus — top cases by case priority"))
+        left.addWidget(scroll, 1)
+        left.addWidget(self.focus_empty, 1)
 
+        # ── right: scan activity + AI learning ──
+        self.chart = ScanRunChart()
+        self.results, self.results_model, _ = make_table(RESULT_COLUMNS)
+        self.results.setMaximumHeight(150)
+        self.results.hide()
+        scan_card, sc = card("Scan activity", hint="last 20 scans")
+        sc.addWidget(self.chart, 1)
+        sc.addWidget(self.results)
+        self.ai_card, self.ai_lay = card("AI learning", ai=True, hint="verdicts per pattern toward activation")
+        self.ai_rows = QVBoxLayout()
+        self.ai_rows.setSpacing(8)
+        self.ai_lay.addLayout(self.ai_rows)
+        self.ai_empty = EmptyState("AI not trained yet — every verdict in the Review Queue teaches it.",
+                                   action="Open Review Queue", on_action=lambda: go("review"), icon="sparkles",
+                                   ai=True)
+        self.ai_lay.addWidget(self.ai_empty)
+        self.ai_lay.addStretch(1)
+        right = QVBoxLayout()
+        right.setSpacing(12)
+        right.addWidget(scan_card, 1)
+        right.addWidget(self.ai_card, 1)
+
+        body = QHBoxLayout()
+        body.setSpacing(20)
+        body.addLayout(left, 6)
+        body.addLayout(right, 4)
+
+        self.tables = [("Scan results", self.results)]
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 8, 16, 12)
-        layout.setSpacing(10)
-        layout.addLayout(bar)
+        layout.setContentsMargins(24, 16, 24, 16)
+        layout.setSpacing(16)
+        layout.addLayout(head)
         layout.addWidget(self.demo_banner)
         layout.addLayout(tiles)
-        layout.addLayout(grid, 1)
-        layout.addWidget(Banner(
-            "Every alert is a statistical outlier for analyst review — not a finding of manipulation "
-            "and not a legal or regulatory determination."))
+        layout.addLayout(body, 1)
+        self.banner = InfoBanner(HONESTY)
+        layout.addWidget(self.banner)
 
     def refresh(self) -> None:
         self.demo_banner.setVisible(self.demo)
-        self.load(home_snapshot, self.demo, on_result=self._loaded)
+        target = int(getattr(self.ctx.settings, "review_target", 20) or 20)
+        self.load(home_snapshot, self.demo, target, on_result=self._loaded)
 
+    # ── render ───────────────────────────────────────────────────────────────
     def _loaded(self, snap: dict) -> None:
-        alerts = snap["alerts"]
-        open_alerts = [a for a in alerts if a["status"] in OPEN]
-        by_sev = {s: sum(1 for a in open_alerts if a["severity"] == s) for s in ("critical", "high", "medium", "low")}
-        self.tile_open.set(
-            len(open_alerts),
-            " · ".join(f"{n} {s}" for s, n in by_sev.items()),
-            "#f85149" if by_sev["critical"] else None,
-        )
-        self.tile_open.set_accent("red" if by_sev["critical"] else "amber" if open_alerts else "green")
+        now = _ist_now()
+        from desktop.widgets.status_bar import session_state
+        session = {"OPEN": "NSE open", "PRE-OPEN": "NSE pre-open", "CLOSED": "NSE closed"}[session_state(now)[0]]
+        reg = snap["regime"] if "error" not in snap["regime"] else {}
+        self.headline.setText(f"{now:%A, %d %b %Y} · {session} · Market regime: "
+                              f"{reg.get('regime') if reg.get('regime') is not None else '— (no daily cycle yet)'}")
+        # open alerts
+        sev = snap["by_sev"]
+        self.tile_open.set(snap["open"], "open", " · ".join(f"{n} {s}" for s, n in sev.items() if n) or "none open")
+        self.sev_mix.set_counts(sev)
+        det = snap["detected"]
+        if "error" not in det:
+            self.tile_open.set_delta(det["today"], suffix=" new today")
+            self.tile_open.set_spark(det["spark"])
+        # reviewed today / target
+        rv = snap["reviews"]
+        if "error" in rv:
+            self.tile_reviewed.set("—", "", "unavailable")
+        else:
+            self.tile_reviewed.set(rv["today"], f"/ {rv['target']}", f"{rv['total']} verdicts in total")
+            self.reviewed_bar.setRange(0, rv["target"])
+            self.reviewed_bar.setValue(min(rv["today"], rv["target"]))
+            self.tile_reviewed.set_delta(rv["today"] - rv["yesterday"])
+            self.tile_reviewed.set_spark(rv["spark"])
+        # AI readiness (gold)
+        ai = snap["ai"]
+        self._ai_bars(ai)
+        if "error" in ai:
+            self.tile_ai.set("—", "", "AI state unavailable")
+        else:
+            self.tile_ai.set(ai["active"], f"of {ai['patterns']} patterns active",
+                             f"learned from {ai['learned']} verdicts · KB v{ai['kb_version']}"
+                             + (" · trained on synthetic/demo verdicts" if ai["learned_demo"] else ""))
+            self.ai_ring.set_fraction(ai["active"] / ai["patterns"] if ai["patterns"] else 0)
+        # last scan
         last = snap["scan_status"]
         if last.get("started_at"):
-            self.tile_scan.set(last.get("status", "—"),
-                               f"{(last.get('finished_at') or last['started_at'])[:19].replace('T', ' ')} UTC · "
-                               f"{last.get('symbols_scanned', 0)} symbols · {last.get('mode')}")
+            from desktop.widgets.status_bar import describe_scan
+            text = describe_scan(last)
+            self.tile_scan.set(text[11:16], "IST", text[text.index("(") + 1:-1] + f" · {last.get('symbols_scanned', 0)} symbols")
         else:
-            self.tile_scan.set("none", "No scan has been run yet.")
-        self.tile_scan.set_accent("green" if last.get("status") == "ok" else "amber" if last.get("started_at") else None)
-        d = snap["detectors"]
-        self.tile_det.set(f"{d['active_detectors']} of {d['total_detectors']}",
-                          f"{d.get('live_detectors', 0)} live, {d.get('eod_detectors', 0)} end of day; "
-                          f"{d['inactive_detectors']} synthetic only (need market-wide order/account data)")
-        self.tile_inst.set(snap["instrument_count"], "instruments in the database")
-        self.tile_det.set_accent("blue")
-        self.tile_inst.set_accent("blue")
-        self.tile_fp.set_accent("amber")
-
-        priority = [a for a in alerts if a["severity"] in ("critical", "high", "medium")][:10]
-        self.priority_model.set_rows(priority)
+            self.tile_scan.set("none", "", "No scan yet — Scan now, or start the scheduler.")
+        # data freshness
+        fr = snap["freshness"]
+        if "error" in fr or not fr.get("last_day"):
+            self.tile_fresh.set("none", "", "No end-of-day files in the market data folder (Settings → Market data).")
+        else:
+            gate = {"ok": "quality gate ok", "failed": "quality gate FAILED"}.get(fr["gate"], "gate not run")
+            from datetime import date as _d
+            last = _d.fromisoformat(fr["last_day"])
+            self.tile_fresh.set(f"{last:%d %b}", f"{last:%Y}", f"{fr['days']} trading days stored · {gate}")
+        # focus + review button
+        fc = snap["focus"]
+        pending = fc.get("pending") if "error" not in fc else None
+        self.review_button.setText(f"Start review ({pending})" if pending is not None else "Start review")
+        self._focus(fc.get("cases") or [] if "error" not in fc else [])
         self.chart.set_runs(snap["scan_runs"])
-        self.heat_model.set_rows(snap["heatmap"])
-        self._learning(snap)
 
-    def _learning(self, snap: dict) -> None:
-        def dash(tile, part) -> bool:
-            if "error" in part:
-                tile.set("—", "unavailable: " + part["error"])
-                return True
-            return False
+    def _focus(self, cases: list) -> None:
+        while self.focus_list.count():
+            w = self.focus_list.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        self.focus_cards = [FocusCard(c, self.ctx.show_alert) for c in cases]
+        for c in self.focus_cards:
+            self.focus_list.addWidget(c)
+        self.focus_empty.setVisible(not cases)
+        self.focus_scroll.setVisible(bool(cases))
 
-        r = snap["review"]
-        if not dash(self.tile_review, r):
-            self.tile_review.set(r["to_review"], f"open alerts without a verdict · {r['verdicts']} verdicts so far",
-                                 "#e3b341" if r["to_review"] else None)
-            self.tile_review.set_accent("amber" if r["to_review"] else "green")
-        a = snap["ai"]
-        if not dash(self.tile_ai, a):
-            sub = (f"learned from {a['learned']} verdicts · {a['active']} of {a['patterns']} patterns active · "
-                   f"KB v{a['kb_version']}")
-            if a["learned_demo"]:
-                sub += " · trained on synthetic/demo verdicts"
-            if a["safety_rollback"] or any(a["frozen"].values()):
-                sub += " · FROZEN / rolled back — see AI Health"
-            self.tile_ai.set("active" if a["active"] else "not yet trained", sub,
-                             "#e3b341" if a["learned_demo"] or a["safety_rollback"] else None)
-            warn = a["learned_demo"] or a["safety_rollback"] or any(a["frozen"].values())
-            self.tile_ai.set_accent("amber" if warn else "green" if a["active"] else None)
-        d = snap["daily"]
-        if not dash(self.tile_daily, d):
-            if d["day"]:
-                self.tile_daily.set(d["day"], f"challenger {d['decision']} · {d['cases']} cases · "
-                                              f"data quality {d['quality']}")
-                self.tile_daily.set_accent("green" if d["decision"] == "promoted" else "amber")
-            else:
-                self.tile_daily.set("not run", "No daily cycle yet — Daily Briefing → Run daily cycle.")
-                self.tile_daily.set_accent(None)
-        m = snap["market"]
-        if not dash(self.tile_market, m):
-            self.tile_market.set(m["last_day"] or "none",
-                                 f"{m['days']} trading days of public NSE files" if m["days"]
-                                 else "No end-of-day files in the market data folder (Settings).")
-            self.tile_market.set_accent("green" if m["days"] else "amber")
-        n = snap["near"]
-        if not dash(self.tile_near, n):
-            self.tile_near.set(n["unreviewed"], "checks that almost fired — reviewing them lets thresholds loosen")
-            self.tile_near.set_accent("amber" if n["unreviewed"] else None)
+    def _ai_bars(self, ai: dict) -> None:
+        while self.ai_rows.count():
+            item = self.ai_rows.takeAt(0)
+            lay = item.layout()
+            if lay:
+                while lay.count():
+                    w = lay.takeAt(0).widget()
+                    if w:
+                        w.deleteLater()
+        bars = [] if "error" in ai else [(p, n) for p, n in ai["bars"]]
+        self.ai_empty.setVisible(not bars)
+        for pattern, n in bars:
+            row = QHBoxLayout()
+            name = QLabel(pattern.replace("_", " "))
+            name.setMinimumWidth(130)
+            row.addWidget(name)
+            row.addWidget(progress_bar(n, ai["need"], ai=True), 1)
+            cnt = QLabel(f"{n} / {ai['need']}")
+            cnt.setObjectName("mono")
+            row.addWidget(cnt)
+            if pattern in ai.get("active_set", []):
+                row.addWidget(ai_chip("active"))
+            self.ai_rows.addLayout(row)
 
+    # ── called by the main window ────────────────────────────────────────────
     def set_fyers(self, fyers: dict) -> None:
-        ok = bool(fyers.get("token_valid"))
-        self.fyers_label.setText("● Fyers: active today" if ok else "● Fyers: not logged in")
-        self.fyers_label.setProperty("state", "ok" if ok else "off")
-        self.fyers_label.style().unpolish(self.fyers_label)
-        self.fyers_label.style().polish(self.fyers_label)
-        self.fyers_login.setText("Re-authenticate…" if ok else "Login to Fyers…")
+        self.scan_button.setToolTip("Scan the first watchlist symbols now." if fyers.get("token_valid")
+                                    else "Needs a Fyers session — log in with the Fyers chip in the top bar.")
 
     def set_scan_running(self, running: bool) -> None:
         self.scan_button.setEnabled(not running)
@@ -315,8 +402,4 @@ class HomeView(BaseView):
     def set_scan_result(self, result: dict) -> None:
         self.scan_status.setText(scan_summary(result))
         self.results_model.set_rows(scan_result_rows(result))
-        self.results_panel.setVisible(True)
-
-    def _open_alert(self, index) -> None:
-        row = self.priority_model.row(self.priority.model().mapToSource(index).row())
-        self.ctx.show_alert(row["id"])
+        self.results.setVisible(self.results_model.rowCount() > 0)

@@ -27,7 +27,8 @@ def test_pyinstaller_spec_is_valid_and_excludes_webengine():
     assert "nirikshak.ico" in spec
     # adapters are loaded by name from config/profiles → must be bundled explicitly (missed once in Phase F)
     assert 'collect_submodules("app.platform")' in spec and "daily_loop.yaml" in spec and '"scipy", "statsmodels",' in spec
-    for rel in ("backtest/REPORT.md", "desktop/resources/dark.qss", "desktop/resources/nirikshak.ico",
+    assert "resources\" / \"fonts" in spec and "resources\" / \"icons" in spec
+    for rel in ("backtest/REPORT.md", "desktop/resources/fonts/Inter-Variable.ttf", "desktop/resources/nirikshak.ico",
                 "desktop/resources/nirikshak.png", "desktop/__main__.py"):
         assert (ROOT / rel).exists(), rel
 
@@ -114,9 +115,11 @@ def window(qtbot, memory_db, error_dialogs):
 @pytestmark_qt
 def test_sidebar_count_scan_duration_and_clock(window, qtbot):
     w, _ = window
-    qtbot.waitUntil(lambda: w.nav.item(2).text() == "Alerts (7)")
+    from desktop.widgets.shell import BADGE_ROLE
+    qtbot.waitUntil(lambda: w.nav.item(2).data(BADGE_ROLE) == 7)        # badge pill on "Alerts"
+    assert w.nav.item(2).text() == "Alerts"
     assert "(eod, ok, 3.0s)" in w.status.scan_label.text()
-    assert " IST · NSE" in w.status.clock_label.text()
+    assert "NSE" in w.status.clock_label.text() and "IST" in w.status.clock_label.text()
 
 
 @pytestmark_qt

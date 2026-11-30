@@ -14,10 +14,11 @@ import json
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
+    QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
     QSpinBox, QSplitter, QVBoxLayout, QWidget,
 )
 
+from desktop import theme
 from desktop.views.base import BaseView
 from desktop.widgets.common import Banner, StatTile, make_table
 
@@ -102,68 +103,146 @@ class _AiView(BaseView):
 # -- 1. Review Queue ---------------------------------------------------------------------------------------
 QUEUE_COLUMNS = [
     ("symbol", "Scrip", "text"), ("pattern_type", "Pattern", "text"), ("severity", "Severity", "severity"),
-    ("score", "Rule Score", "float3"), ("ai", "AI (est. probability analyst/SEBI would confirm)", "text"),
-    ("case_priority", "Case priority", "float3"), ("breakdown", "Priority from", "text"),
-    ("event_date", "Event date", "text"), ("source", "Source", "text"),
+    ("ai", "AI (est. probability analyst/SEBI would confirm)", "text"), ("case_priority", "Priority", "float3"),
+    ("score", "Rule Score", "float3"), ("event_date", "Event date", "text"), ("source", "Source", "text"),
+    ("breakdown", "Priority from", "text"),
 ]
 
 
+def _reviewed_today(db) -> int:
+    """Verdicts written today (IST)."""
+    from datetime import datetime
+    import pytz
+    from app.db.models import Verdict
+    ist = pytz.timezone("Asia/Kolkata")
+    today = datetime.now(ist).date()
+    return sum(1 for (t,) in db.query(Verdict.created_at).all()
+               if t and t.replace(tzinfo=pytz.utc).astimezone(ist).date() == today)
+
+
+def _review_case(db, alert_id: str) -> dict:
+    from app.services import alerts_service
+    return alerts_service.get_alert(db, alert_id).model_dump(mode="json")
+
+
 class ReviewQueueView(_AiView):
+    """
+    Focus mode (NIRIKSHAK_UI_REDESIGN.md §7.3): one case at a time on the investigation page, big verdict buttons
+    (1 / 2 / 3), J/K next/previous, N notes, S skip; a gold toast with the pattern's AI progress after each verdict.
+    """
     key = "review"
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
+        from desktop.views.investigation import InvestigationPanel
+        from desktop.widgets.components import EmptyState, Segmented, progress_bar
         self.selected = None
         self.reviewed = 0
+        self.crumb = ""
+        self._order = "uncertain"
         self.banner = self._demo_banner()
-        self.order = QComboBox()
-        self.order.addItem("Most uncertain first (best for teaching the AI)", "uncertain")
-        self.order.addItem("Most urgent first (case priority)", "urgent")
-        self.order.setToolTip("Uncertain: AI probability closest to 50 % first (untrained patterns count as fully "
-                              "uncertain), then case priority. Urgent: case priority first (detector, anomaly, AI "
-                              "and weak-label heads, persistence — breakdown shown).")
-        self.order.currentIndexChanged.connect(lambda _: self.refresh())
+        # header: progress · ordering · source · list toggle
+        self.progress_label = QLabel("Today: — reviewed")
+        self.progress = progress_bar(0, 20, height=6)
+        self.progress.setFixedWidth(220)
+        self.order = Segmented([("uncertain", "Most uncertain first"), ("urgent", "Most urgent first")],
+                               self._set_order)
+        self.order.setToolTip("Most uncertain first (best for teaching the AI): AI probability closest to 50 % "
+                              "first (untrained patterns count as fully uncertain), then case priority. Most urgent "
+                              "first: case priority (detector, anomaly, AI and weak-label heads, persistence).")
         self.source = QComboBox()
         self.source.addItem("All sources", None)
         self.source.setToolTip("eod_daily = the day's Daily Case List (top 20) promoted to alerts; live_fyers / "
                                "eod_history = watchlist scans; synthetic_demo = sample data.")
         self.source.currentIndexChanged.connect(lambda _: self.refresh())
+        self.list_toggle = QPushButton("Cases ◂")
+        self.list_toggle.setCheckable(True)
+        self.list_toggle.setChecked(True)
+        self.list_toggle.setToolTip("Show / hide the list of remaining cases")
+        head = QHBoxLayout()
+        head.setSpacing(12)
+        head.addWidget(self.progress_label)
+        head.addWidget(self.progress)
+        head.addStretch(1)
+        head.addWidget(self.order)
+        head.addWidget(self.source)
+        head.addWidget(self.list_toggle)
         self.info = _note("Open alerts without a verdict. " + AI_MEANING + " Keys 1 / 2 / 3 write a verdict.")
+        self.info.setObjectName("muted")
         self.counts = QLabel("")
-        self.table, self.model, self.proxy = make_table(QUEUE_COLUMNS)
-        self.table.setSortingEnabled(False)            # keep the uncertainty order
+        self.counts.setObjectName("muted")
+        self.counts.setWordWrap(True)
+        # left: compact list of the remaining cases
+        self.table, self.model, self.proxy = make_table(QUEUE_COLUMNS, empty_text="Queue empty.")
+        self.table.setSortingEnabled(False)            # keep the queue order
         self.tables = [("review_queue", self.table)]
         self.table.selectionModel().selectionChanged.connect(self._selected)
-        self.detail = QPlainTextEdit()
-        self.detail.setReadOnly(True)
-        buttons, self.buttons = self._verdict_buttons(self.write_verdict)
-        right = QWidget()
-        rv = QVBoxLayout(right)
-        rv.addWidget(self.detail, 1)
-        rv.addLayout(buttons)
+        for c in range(4, len(QUEUE_COLUMNS)):
+            self.table.setColumnHidden(c, True)
+        self.list_toggle.toggled.connect(lambda on: (self.table.setVisible(on),
+                                                     self.list_toggle.setText("Cases ◂" if on else "Cases ▸")))
+        # verdict bar
+        bar = QFrame()
+        bar.setObjectName("card")
+        bl = QVBoxLayout(bar)
+        bl.setContentsMargins(12, 10, 12, 10)
+        bl.setSpacing(8)
+        row = QHBoxLayout()
+        self.buttons = {}
+        for label, text in LABELS:
+            b = QPushButton(text)
+            b.setObjectName("verdict")
+            b.setProperty("kind", {"confirmed_manipulation": "confirmed"}.get(label, label))
+            b.clicked.connect(lambda _=False, lab=label: self.write_verdict(lab))
+            row.addWidget(b, 1)
+            self.buttons[label] = b
+        self.notes = QLineEdit()
+        self.notes.setPlaceholderText("Notes (optional) — N to focus")
+        hints = QLabel("J / K next / previous · S skip · every verdict teaches the AI")
+        hints.setObjectName("muted")
+        nrow = QHBoxLayout()
+        nrow.addWidget(self.notes, 1)
+        nrow.addWidget(hints)
+        bl.addLayout(row)
+        bl.addLayout(nrow)
+        self.detail = InvestigationPanel(self, bar)
+        self.empty = EmptyState("", action="Open AI Health", on_action=lambda: self.ctx.go_to("aihealth"),
+                                icon="circle-check", ai=True)
+        self.empty.hide()
         split = QSplitter()
         split.addWidget(self.table)
-        split.addWidget(right)
-        split.setStretchFactor(0, 3)
-        split.setStretchFactor(1, 2)
+        split.addWidget(self.detail)
+        split.setStretchFactor(0, 2)
+        split.setStretchFactor(1, 7)
+        split.setSizes([260, 940])
         lay = QVBoxLayout(self)
-        head = QHBoxLayout()
-        head.addWidget(_title("Review Queue"))
-        head.addStretch(1)
-        head.addWidget(QLabel("Source"))
-        head.addWidget(self.source)
-        head.addWidget(QLabel("Order"))
-        head.addWidget(self.order)
+        lay.setContentsMargins(24, 14, 24, 12)
+        lay.setSpacing(10)
         lay.addLayout(head)
         lay.addWidget(self.banner)
-        lay.addWidget(self.info)
         lay.addWidget(self.counts)
         lay.addWidget(split, 1)
+        lay.addWidget(self.empty, 1)
+        self.split = split
         self._shortcuts(self, self.write_verdict)
+        for key, fn in (("J", lambda: self._step(1)), ("K", lambda: self._step(-1)), ("S", lambda: self._step(1)),
+                        ("N", self.notes.setFocus)):
+            QShortcut(QKeySequence(key), self, activated=fn, context=Qt.WidgetWithChildrenShortcut)
+
+    def _set_order(self, order: str) -> None:
+        self._order = order
+        self.refresh()
 
     def refresh(self) -> None:
-        self.load(_ai().review_queue, order=self.order.currentData(), source=self.source.currentData(),
-                  on_result=self._show)
+        self.load(_ai().review_queue, order=self._order, source=self.source.currentData(), on_result=self._show)
+        self.load(_reviewed_today, on_result=self._today)
+
+    def _today(self, n: int) -> None:
+        target = int(getattr(self.ctx.settings, "review_target", 20) or 20)
+        self._reviewed_today = n
+        self.progress_label.setText(f"Today: {n} of {target} reviewed")
+        self.progress.setRange(0, target)
+        self.progress.setValue(min(n, target))
 
     def _show(self, q: dict) -> None:
         current = self.source.currentData()
@@ -182,11 +261,27 @@ class ReviewQueueView(_AiView):
         weights = ", ".join(f"{k} {v:.2f}" for k, v in fw["weights"].items() if v > 0)
         self.counts.setText(f"{q['total']} alerts to review · AI learned from {q['learned']} verdicts · "
                             f"KB v{q['kb_version']} · case-priority weights ({how}): {weights}.{frozen}")
-        if q["rows"]:
+        has = bool(q["rows"])
+        self.split.setVisible(has)
+        self.empty.setVisible(not has)
+        if has:
             self.table.selectRow(0)
         else:
             self.selected = None
-            self.detail.setPlainText("Nothing to review.")
+            self.detail.set_alert(None)
+            self.load(_ai().status, on_result=self._summary)
+
+    def _summary(self, st: dict) -> None:
+        active = sum(1 for p in st["patterns"].values() if p["active"])
+        n = getattr(self, "_reviewed_today", self.reviewed)
+        self.empty.set_text(f"Queue empty. You reviewed {n} case{'s' if n != 1 else ''} today. "
+                            f"AI patterns active: {active} of {len(st['patterns'])}.")
+
+    def _step(self, delta: int) -> None:
+        rows = self.table.selectionModel().selectedRows()
+        r = (rows[0].row() if rows else -1) + delta
+        if 0 <= r < self.proxy.rowCount():
+            self.table.selectRow(r)
 
     def _selected(self, *_):
         rows = self.table.selectionModel().selectedRows()
@@ -194,40 +289,49 @@ class ReviewQueueView(_AiView):
             return
         row = self.proxy.source_row(rows[0].row())
         self.selected = row["id"]
-        self.load(_ai().review_detail, row["id"], on_result=self._detail)
+        if hasattr(self.ctx, "set_crumb"):
+            self.ctx.set_crumb(self, f"Review Queue › {row['symbol']} · {row['pattern_type'].replace('_', ' ')}")
+        rid = row["id"]
+        self.load(_review_case, rid, on_result=lambda a: self.selected == rid and self._case(a))
 
-    def _detail(self, d: dict) -> None:
-        if d["alert_id"] != self.selected:
-            return
-        a = d["assessment"]
-        br = a.get("priority_breakdown") or {}
-        tot = sum(br.values()) or 1.0
-        lines = [f"Rule Score: {d['score']:.3f} ({d['severity']}) — not a manipulation probability.",
-                 f"Case priority {a['case_priority']:.3f}: " + ", ".join(
-                     f"{k} {v / tot:.0%}" for k, v in sorted(br.items(), key=lambda kv: -kv[1])), "",
-                 "Detector explanation:", d["explanation"], "", "AI assessment:", a["explanation"], ""]
-        if a["top_features"]:
-            lines.append("Top features (contribution to the AI estimate):")
-            lines += [f"  {f['name']}: {f['contribution']:+.3f}"
-                      + (f" (value {f['value']:.3g})" if f["value"] is not None else "") for f in a["top_features"]]
-            lines.append("")
-        sim = a["similar_cases"]
-        lines.append("Similar past cases: " + sim["reason"])
-        lines += [f"  {c['label']} · similarity {c['similarity']:.2f} · alert {c['alert_id'][:8]}" for c in sim["cases"]]
-        if a.get("weak_probability") is not None:
-            lines += ["", f"Weak-label head (exchange lists / price-band cuts, not verdicts): {a['weak_probability']:.0%}"]
-        self.detail.setPlainText("\n".join(lines))
+    def _case(self, alert: dict) -> None:
+        from desktop.widgets.components import fade_in
+        self.detail.set_alert(alert)
+        self.detail.view = self
+        self.load(_ai_alerts().list_status_events, alert["id"],
+                  on_result=lambda ev: self.detail.alert and self.detail.alert["id"] == alert["id"]
+                  and self.detail.set_history(ev))
+        fade_in(self.detail)
 
     def write_verdict(self, label: str) -> None:
         if not self.selected:
             return
         alert_id, notes = self.selected, self.notes.text().strip()
+        pattern = next((self.model.row(i)["pattern_type"] for i in range(self.model.rowCount())
+                        if self.model.row(i)["id"] == alert_id), None)
         self.notes.clear()
-        self.load(_ai().submit_review, alert_id, label, self.reviewer, notes, on_result=self._written)
+        self.load(_ai().submit_review, alert_id, label, self.reviewer, notes,
+                  on_result=lambda res: self._written(res, pattern))
 
-    def _written(self, _res) -> None:
+    def _written(self, res, pattern=None) -> None:
+        from desktop.widgets.components import toast
         self.reviewed += 1
+        try:
+            st = res["status"]
+            p = st["patterns"].get(pattern) or {}
+            need = st["cold_start"]["min_verdicts"]
+            msg = (f"Verdict saved. AI for {pattern}: active (learned from {p.get('verdicts', 0)} verdicts)."
+                   if p.get("active") else
+                   f"Verdict saved. AI for {pattern}: {p.get('verdicts', 0)} of {need} verdicts.")
+        except Exception:
+            msg = "Verdict saved."
+        toast(self, msg, ai=True)
         self.refresh()
+
+
+def _ai_alerts():
+    from app.services import alerts_service
+    return alerts_service
 
 
 # -- 2. Near-miss sampler ----------------------------------------------------------------------------------
@@ -530,7 +634,7 @@ class AiHealthView(_AiView):
         self.table, self.model, self.proxy = make_table(HEALTH_COLUMNS)
         self.tables = [("ai_health", self.table)]
         self.table.selectionModel().selectionChanged.connect(lambda *_: self._plot())
-        self.plot = pg.PlotWidget(background="#14171c")
+        self.plot = pg.PlotWidget(background=None)
         self.plot.setLabel("bottom", "predicted probability (bin mean)")
         self.plot.setLabel("left", "share confirmed")
         self._fix_axes()
@@ -612,9 +716,9 @@ class AiHealthView(_AiView):
         curve = st["patterns"][p]["calibration_curve"]
         n = sum(b["n"] for b in curve)
         self.curve_note.setText(f"Calibration curve for {p} (all {n} verdicts; dashed = perfect calibration).")
-        self.plot.plot([0, 1], [0, 1], pen=pg.mkPen("#6e7681", style=Qt.PenStyle.DashLine))
+        self.plot.plot([0, 1], [0, 1], pen=pg.mkPen(theme.color("series.baseline"), style=Qt.PenStyle.DashLine))
         if curve:
-            self.plot.plot([b["mean_p"] for b in curve], [b["frac_pos"] for b in curve], pen=pg.mkPen("#4f9cf9", width=2),
+            self.plot.plot([b["mean_p"] for b in curve], [b["frac_pos"] for b in curve], pen=pg.mkPen(theme.color("series.teal"), width=2),
                            symbol="o", symbolSize=6)
         self._fix_axes()
 

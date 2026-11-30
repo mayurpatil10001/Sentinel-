@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
+from desktop import theme
 from desktop.views.base import BaseView
 from desktop.widgets.common import StatTile, make_table
 
@@ -122,11 +123,11 @@ class BriefingView(BaseView):
             return
         self.t_day.set(b["day"], f"generated {b['generated_at'][:16].replace('T', ' ')} UTC")
         q = b["data_quality"]
-        self.t_quality.set(q, "L0 quality gate", "#3fb950" if q == "ok" else "#e3b341")
+        self.t_quality.set(q, "L0 quality gate", "mkt.up" if q == "ok" else "warn.amber")
         self.t_regime.set(b.get("drift", {}).get("regime", "—"), b.get("drift", {}).get("calendar_key", ""))
         d = b["decision"]
         self.t_model.set({"promoted": "challenger promoted", "rejected": "champion kept"}.get(d, d.replace("_", " ")),
-                         "champion / challenger", "#3fb950" if d == "promoted" else "#e3b341")
+                         "champion / challenger", "mkt.up" if d == "promoted" else "warn.amber")
         self.reasons.setText("Why: " + ("; ".join(b["reasons"]) if b["reasons"] else "the challenger was not worse "
                                         "than the champion on any check."))
         from app.services.ai_service import breakdown_text
@@ -149,9 +150,9 @@ class ModelLabView(BaseView):
         head.addWidget(title)
         head.addStretch(1)
         head.addWidget(refresh)
-        self.plot = pg.PlotWidget(background="#14171c")
+        self.plot = pg.PlotWidget(background=None)
         self.plot.setTitle("Medium-strength recall@100 (SYNTHETIC): champion (grey) vs challenger (blue)",
-                           color="#c9d1d9")
+                           color=theme.css("text.secondary"))
         self.plot.setMinimumHeight(160)
         self.summary = QLabel("")
         self.summary.setWordWrap(True)
@@ -183,9 +184,9 @@ class ModelLabView(BaseView):
         self.plot.clear()
         nan = float("nan")
         x = list(range(len(days)))
-        for key, colour in (("recall_champion", "#6e7681"), ("recall_challenger", "#4f9cf9")):
+        for key, colour in (("recall_champion", "series.baseline"), ("recall_challenger", "series.teal")):
             y = [nan if v.get(key) is None else v[key] for v in days]
-            self.plot.plot(x, y, pen=pg.mkPen(colour, width=2), connect="finite")
+            self.plot.plot(x, y, pen=pg.mkPen(theme.color(colour), width=2), connect="finite")
         s = d["shadow"]
         self.shadow.setText(
             f"Learned baselines in live scans (shadow, not acted on): {s['checks']} basis checks logged, "

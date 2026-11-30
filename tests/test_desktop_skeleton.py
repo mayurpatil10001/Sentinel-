@@ -155,7 +155,7 @@ def test_status_bar_toggle_starts_and_stops(make_window, qtbot):
     started, stopped = [], []
     w = make_window(settings=Settings(scan_interval_minutes=9),
                     start_fn=started.append, stop_fn=lambda: stopped.append(True))
-    qtbot.waitUntil(lambda: w.status.scheduler_button.text() == "Start scheduler")
+    qtbot.waitUntil(lambda: w.status.scheduler_button.text() == "Scheduler ■")      # top-bar chip: stopped
     w.status.scheduler_button.click()
     qtbot.waitUntil(lambda: started == [9])
     w.status.scheduler_button.setChecked(True)
@@ -187,7 +187,7 @@ def test_status_bar_shows_real_scheduler_state(qtbot):
         w = mw.MainWindow(Settings(), status_fn=collect_status)
         qtbot.addWidget(w)
         qtbot.waitUntil(lambda: "Scheduler running" in w.status.scheduler_label.text())
-        assert w.status.scheduler_button.text() == "Stop scheduler"
+        assert w.status.scheduler_button.text() == "Scheduler ▶"
     finally:
         sched.stop_scheduler()
 

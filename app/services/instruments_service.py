@@ -72,3 +72,54 @@ def get_instrument(db: Session, instrument_id: str) -> InstrumentDetailOut:
     if not inst:
         raise NotFound("Instrument not found")
     return _instrument_to_out(inst, db, InstrumentDetailOut)
+
+
+# ── investigation page data (desktop Alerts / Review Queue) ──────────────────
+def price_window(symbol: str, event_date, before: int = 50, after: int = 10) -> list:
+    """Up to 60 stored trading days of close / volume around `event_date` from the public CM files, oldest
+    first. [] when the market store has none (the chart then shows its empty state)."""
+    from datetime import date as _date
+    from app.platform.profile import get_platform
+    ms = get_platform().market_store
+    day = _date.fromisoformat(str(event_date)[:10]) if event_date else None
+    days = ms.dates("cm_bhavcopy")
+    if not days or day is None:
+        return []
+    i = next((k for k, d in enumerate(days) if d >= day), len(days))
+    pick = days[max(0, i - before): i + after]
+    if not pick:
+        return []
+    df = ms.read("cm_bhavcopy", pick[0], pick[-1], columns=["symbol", "close", "volume"])
+    df = df[df["symbol"] == symbol].groupby("date", as_index=False).agg({"close": "last", "volume": "sum"})
+    return [{"date": str(r["date"])[:10], "close": float(r["close"]), "volume": float(r["volume"])}
+            for r in df.sort_values("date").to_dict("records")]
+
+
+PEER_FEATURES = (("log_volume", "Volume"), ("log_return", "Return"), ("delivery_pct", "Delivery %"))
+
+
+def peer_comparison(symbol: str, event_date) -> list:
+    """This stock's z vs its own baseline on the event day (latest stored day ≤ it) next to its peer group's
+    median z for volume, return and delivery. [] when no residuals are stored."""
+    from datetime import date as _date
+    from app.platform.profile import get_platform
+    ms = get_platform().market_store
+    day = _date.fromisoformat(str(event_date)[:10]) if event_date else None
+    days = [d for d in ms.dates("residuals") if day is None or d <= day]
+    if not days:
+        return []
+    cols = ["symbol", "peer_group"] + [f"{f}_z" for f, _ in PEER_FEATURES] + [f"{f}_pz" for f, _ in PEER_FEATURES]
+    df = ms.read("residuals", days[-1], days[-1], columns=cols)
+    row = df[df["symbol"] == symbol]
+    if row.empty:
+        return []
+    r = row.iloc[0]
+    peers = df[(df["peer_group"] == r["peer_group"]) & (df["symbol"] != symbol)]
+    out = []
+    for f, label in PEER_FEATURES:
+        v, med = r.get(f"{f}_z"), peers[f"{f}_z"].median() if len(peers) else None
+        out.append({"feature": label, "stock_z": None if v != v else float(v),
+                    "peer_median_z": None if med is None or med != med else float(med),
+                    "vs_peers_z": None if r.get(f"{f}_pz") != r.get(f"{f}_pz") else float(r.get(f"{f}_pz")),
+                    "day": days[-1].isoformat(), "peers": int(len(peers))})
+    return out

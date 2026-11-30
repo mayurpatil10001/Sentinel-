@@ -34,6 +34,10 @@ class Settings:
     market_data_dir: str = ""
     # The "adopt the replay's champion model?" question was answered (yes or no).
     replay_adoption_answered: bool = False
+    # Turns off page fades, hover and progress animations.
+    reduce_motion: bool = False
+    # Reviews per day the Home "Reviewed today" tile and the Review Queue progress bar aim for.
+    review_target: int = 20
 
 
 def _known(d: dict) -> dict:

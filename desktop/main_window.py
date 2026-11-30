@@ -1,16 +1,18 @@
-"""Main window: sidebar navigation + stacked views, menus, status bar."""
+"""Main window: grouped sidebar + top bar (title, search, chips) + stacked views, menus, slim status bar."""
 import logging
 from typing import Any, Callable, Optional
 
 from PySide6.QtCore import QThreadPool, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QHBoxLayout, QLineEdit, QListWidget, QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout,
-    QWidget,
+    QApplication, QHBoxLayout, QLineEdit, QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from desktop import theme
 from desktop.settings import Settings, save_settings
-from desktop.views import VIEWS, StubView
+from desktop.views import GROUPS, ICONS, VIEWS, StubView
+from desktop.widgets.components import fade_in
+from desktop.widgets.shell import CommandPalette, Sidebar, TopBar
 from desktop.widgets.status_bar import AppStatusBar
 from desktop.workers import run_async
 
@@ -106,16 +108,15 @@ class MainWindow(QMainWindow):
         self._settings_path = settings_path
 
         self.setWindowTitle("NIRIKSHAK — Market Anomaly Surveillance")
-        self.resize(1280, 800)
+        self.resize(1366, 820)
+        theme.reduce_motion = bool(getattr(settings, "reduce_motion", False))
 
-        self.nav = QListWidget()
-        self.nav.setObjectName("sidebar")
-        self.nav.setFixedWidth(200)
+        self.sidebar = Sidebar(VIEWS, GROUPS, ICONS)
+        self.nav = self.sidebar.nav
         self.stack = QStackedWidget()
         real = _real_views()
         self.views = {}
         for key, title, description in VIEWS:
-            self.nav.addItem(title)
             view = real[key](self) if key in real else StubView(key, title, description)
             self.views[key] = view
             self.stack.addWidget(view)
@@ -123,25 +124,29 @@ class MainWindow(QMainWindow):
 
         self.search = QLineEdit()
         self.search.setObjectName("masterSearch")
-        self.search.setPlaceholderText("Search symbol / alert  ( / )")
-        self.search.setFixedWidth(200)
+        self.search.setPlaceholderText("Search  /     ·     Ctrl+K commands")
         self.search.returnPressed.connect(self.master_search)
         QShortcut(QKeySequence("/"), self, activated=self.search.setFocus)
-        left = QVBoxLayout()
-        left.setContentsMargins(0, 0, 0, 0)
-        left.setSpacing(0)
-        left.addWidget(self.search)
-        left.addWidget(self.nav, 1)
-
-        central = QWidget()
-        layout = QHBoxLayout(central)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(left)
-        layout.addWidget(self.stack, 1)
-        self.setCentralWidget(central)
+        QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_palette)
+        QShortcut(QKeySequence("Ctrl+B"), self, activated=self.sidebar.toggle)
 
         self.status = AppStatusBar(self)
         self.setStatusBar(self.status)
+        self.topbar = TopBar(self.search, self.status.chips())
+
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(0)
+        rl.addWidget(self.topbar)
+        rl.addWidget(self.stack, 1)
+        central = QWidget()
+        layout = QHBoxLayout(central)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.sidebar)
+        layout.addWidget(right, 1)
+        self.setCentralWidget(central)
         self.status.set_mode(settings.mode)
         self.status.scheduler_button.toggled.connect(self._toggle_scheduler)
         self.status.fyers_button.clicked.connect(self.open_fyers_login)
@@ -196,9 +201,9 @@ class MainWindow(QMainWindow):
         if getattr(self, "_seen_serious", "unset") not in ("unset", newest) and newest and self.settings.alert_sound:
             self.play_alert_sound()
         self._seen_serious = newest
-        alerts_row = [k for k, _, _ in VIEWS].index("alerts")
-        n = st.get("open_alerts")
-        self.nav.item(alerts_row).setText("Alerts" if n is None else f"Alerts ({n})")
+        self.sidebar.set_badge("alerts", st.get("open_alerts"), critical=bool(st.get("critical_open")))
+        self.sidebar.set_badge("review", st.get("review_pending"))
+        self.nav.viewport().update()
         home = self.views.get("home")
         if hasattr(home, "set_fyers"):
             home.set_fyers(st.get("fyers") or {})
@@ -210,6 +215,8 @@ class MainWindow(QMainWindow):
     def _switch_view(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
         view = self.stack.widget(index)
+        self.topbar.set_page(VIEWS[index][1], getattr(view, "crumb", ""))
+        fade_in(view)
         if hasattr(view, "refresh"):
             view.refresh()
         self.export_action.setEnabled(bool(getattr(view, "tables", None)))
@@ -273,6 +280,36 @@ class MainWindow(QMainWindow):
 
     def go_to(self, key: str) -> None:
         self.nav.setCurrentRow([k for k, _, _ in VIEWS].index(key))
+
+    def set_crumb(self, view, crumb: str) -> None:
+        """Breadcrumb for detail views (e.g. 'Alerts › RELIANCE · volume spike')."""
+        view.crumb = crumb
+        if self.stack.currentWidget() is view:
+            self.topbar.set_page(VIEWS[self.stack.currentIndex()][1], crumb)
+
+    # ── command palette (Ctrl+K) ─────────────────────────────────────────────
+    def palette_commands(self) -> list:
+        cmds = [(f"Go to {title}", "screen", (lambda k=key: self.go_to(k))) for key, title, _ in VIEWS]
+        briefing = self.views.get("briefing")
+        cmds += [
+            ("Scan now", "action", self.scan_now),
+            ("Run daily cycle", "action", lambda: (self.go_to("briefing"),
+                                                   getattr(briefing, "run_cycle", lambda: None)())),
+            ("Start scheduler", "action", lambda: self.set_scheduler(True)),
+            ("Stop scheduler", "action", lambda: self.set_scheduler(False)),
+            ("Start review", "action", lambda: self.go_to("review")),
+            ("Toggle sidebar", "action", self.sidebar.toggle),
+            ("Settings…", "action", self.open_settings),
+        ]
+        return cmds
+
+    def open_palette(self) -> None:
+        def search(text):
+            self.search.setText(text)
+            self.master_search()
+        self.command_palette = CommandPalette(self.palette_commands(), search, self)
+        self.command_palette.show()
+        self.command_palette.input.setFocus()
 
     def show_alert(self, alert_id: str) -> None:
         """Open the Alerts screen with `alert_id` selected."""
@@ -345,6 +382,7 @@ class MainWindow(QMainWindow):
         if dlg.exec():
             self.settings = dlg.result_settings()
             save_settings(self.settings, self._settings_path)
+            theme.reduce_motion = bool(getattr(self.settings, "reduce_motion", False))
 
     def closeEvent(self, event):
         self._timer.stop()

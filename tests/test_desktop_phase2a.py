@@ -86,19 +86,17 @@ def test_home_tiles_chart_and_priority_live_mode(window, qtbot, error_dialogs):
     home = w.views["home"]
     qtbot.waitUntil(lambda: home.tile_open.value.text() == "1")      # demo row excluded
     assert "1 high" in home.tile_open.sub.text()
-    assert home.tile_det.value.text() == "8 of 11"
-    assert home.tile_inst.value.text() == "2"
-    assert home.tile_fp.value.text() == "Not measured"
-    assert home.priority_model.rowCount() == 1
+    assert home.sev_mix.counts == {"critical": 0, "high": 1, "medium": 0, "low": 0}
+    assert home.tile_reviewed.value.text() == "0" and home.tile_reviewed.unit.text() == "/ 20"
+    assert home.tile_ai.value.text() == "0" and "patterns active" in home.tile_ai.unit.text()
+    assert "learned from 0 verdicts" in home.tile_ai.sub.text()
+    assert home.tile_fresh.value.text() == "none"
+    assert len(home.focus_cards) == 1 and home.review_button.text() == "Start review (1)"   # top cases, as cards
     assert home.chart.points == {"detections": [2, 3], "alerts_created": [1, 2]}  # oldest first
     assert not home.demo_banner.isVisible()
-    # learning-side tiles: review backlog, AI state, daily cycle, market data, near-misses
-    assert home.tile_review.value.text() == "1" and "without a verdict" in home.tile_review.sub.text()
-    assert home.tile_ai.value.text() == "not yet trained" and "learned from 0 verdicts" in home.tile_ai.sub.text()
-    assert home.tile_daily.value.text() == "not run"
-    assert home.tile_market.value.text() == "none" and home.tile_near.value.text() == "0"
+    assert "not a finding of manipulation" in home.banner.text()
     from PySide6.QtCore import QPoint, Qt
-    qtbot.mouseClick(home.tile_review, Qt.LeftButton, pos=QPoint(5, 5))
+    qtbot.mouseClick(home.tile_reviewed, Qt.LeftButton, pos=QPoint(5, 5))
     assert w.stack.currentWidget() is w.views["review"]
     qtbot.waitUntil(lambda: w.views["review"].counts.text() != "", timeout=20000)   # its load finished
     assert error_dialogs == []
@@ -109,15 +107,17 @@ def test_home_demo_mode_labels_sample_data(window, qtbot):
     home = w.views["home"]
     qtbot.waitUntil(lambda: home.tile_open.value.text() == "2")
     assert home.demo_banner.isVisible()
-    assert any("SAMPLE DATA" in str(c) for c in _cells(home.priority, home.priority_model))
+    from PySide6.QtWidgets import QLabel
+    qtbot.waitUntil(lambda: len(home.focus_cards) == 2)
+    assert any(lab.text() == "SAMPLE DATA" for c in home.focus_cards for lab in c.findChildren(QLabel))
 
 
 def test_home_double_click_opens_alert(window, qtbot, seeded):
     _, ids = seeded
     w = window()
     home = w.views["home"]
-    qtbot.waitUntil(lambda: home.priority_model.rowCount() == 1)
-    home._open_alert(home.priority.model().index(0, 0))
+    qtbot.waitUntil(lambda: len(getattr(home, "focus_cards", [])) == 1)
+    home.focus_cards[0].open_button.click()
     alerts = w.views["alerts"]
     qtbot.waitUntil(lambda: alerts.detail.alert is not None)
     assert w.stack.currentWidget() is alerts
