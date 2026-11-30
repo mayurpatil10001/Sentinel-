@@ -117,7 +117,7 @@ _DISCLAIMER = (
 # ---------------------------------------------------------------------------
 
 def _bar_date(bar: Dict) -> Optional[date]:
-    """A closed bar's session date (from its date, else its epoch timestamp, as the scan uses it)."""
+    """A closed bar's session date: its date, else its epoch timestamp converted in Asia/Kolkata."""
     d = bar.get("date")
     if isinstance(d, date):
         return d
@@ -129,10 +129,26 @@ def _bar_date(bar: Dict) -> Optional[date]:
     ts = bar.get("timestamp") or bar.get("ts")
     if ts:
         try:
-            return datetime.utcfromtimestamp(int(ts)).astimezone(IST).date()
+            return ist_session_date(ts)
         except Exception:
             pass
     return None
+
+
+def ist_session_date(ts) -> date:
+    """
+    The NSE session date of an epoch timestamp, computed in Asia/Kolkata (independent of the machine's time
+    zone). The earlier `datetime.utcfromtimestamp(ts).astimezone(IST)` read the naive UTC time as LOCAL time:
+    on an IST machine it returned the UTC date, so a candle stamped at midnight IST (18:30 UTC the day before)
+    got the previous date, and on other machines the result depended on their time zone. Fyers stamps daily
+    candles at 00:00 UTC and intraday candles 03:45–10:00 UTC, where both agree (tests/fixtures/fyers/).
+    """
+    return datetime.fromtimestamp(int(ts), tz=IST).date()
+
+
+def legacy_session_date(ts) -> date:
+    """The OLD conversion, kept only so the date migration can find rows it dated wrongly."""
+    return datetime.utcfromtimestamp(int(ts)).astimezone(IST).date()
 
 
 def detect_volume_spike(
@@ -504,26 +520,8 @@ def _evaluate_session(
 
     s_close  = session_bar.get("close", 0) or 0
     s_vol    = session_bar.get("volume", 0) or 0
-    s_date   = session_bar.get("date")  # may be string "YYYY-MM-DD" or date object
-
-    # Parse event_date
-    if isinstance(s_date, date):
-        event_date = s_date
-    elif isinstance(s_date, str):
-        try:
-            event_date = date.fromisoformat(s_date[:10])
-        except ValueError:
-            event_date = date.today()
-    else:
-        # Fallback: use datetime from timestamp field if present
-        ts = session_bar.get("timestamp") or session_bar.get("ts")
-        if ts:
-            try:
-                event_date = datetime.utcfromtimestamp(int(ts)).astimezone(IST).date()
-            except Exception:
-                event_date = date.today()
-        else:
-            event_date = date.today()
+    # session date in Asia/Kolkata (date string / date object / epoch timestamp), else today
+    event_date = _bar_date(session_bar) or date.today()
 
     if s_close <= 0:
         return detections
