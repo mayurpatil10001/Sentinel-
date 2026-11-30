@@ -43,7 +43,7 @@ def home_snapshot(db, include_demo: bool) -> dict:
         "scan_status": scan_service.scan_status(db),
         "scan_runs": scan_service.scan_runs(db, 30)["runs"],
         "heatmap": scan_service.heatmap(db)["instruments"][:24],
-        "detectors": {k: det[k] for k in ("total_detectors", "active_detectors", "inactive_detectors")},
+        "detectors": {k: det[k] for k in ("total_detectors", "active_detectors", "live_detectors", "eod_detectors", "inactive_detectors")},
     }
 
 
@@ -136,7 +136,8 @@ class HomeView(BaseView):
             self.tile_scan.set("none", "No scan has been run yet.")
         d = snap["detectors"]
         self.tile_det.set(f"{d['active_detectors']} of {d['total_detectors']}",
-                          f"{d['inactive_detectors']} need market-wide order/account data (synthetic only)")
+                          f"{d.get('live_detectors', 0)} live, {d.get('eod_detectors', 0)} end of day; "
+                          f"{d['inactive_detectors']} synthetic only (need market-wide order/account data)")
         self.tile_inst.set(snap["instrument_count"], "instruments in the database")
 
         priority = [a for a in alerts if a["severity"] in ("critical", "high", "medium")][:10]

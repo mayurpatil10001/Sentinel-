@@ -30,7 +30,7 @@ COLUMNS = [
     ("pattern_label", "Pattern", "text"),
     ("severity", "Severity", "severity"),
     ("score", "Rule Score", "float3"),
-    ("ml_anomaly_score", "ML score", "float3"),
+    ("ml_label", "ML score", "text"),
     ("ai_label", "AI", "text"),
     ("status", "Status", "text"),
     ("event_date", "Event date", "text"),
@@ -47,6 +47,7 @@ STATUSES = ["open", "investigating", "escalated", "closed"]
 def _prepare(item: dict) -> dict:
     row = dict(item)
     row["pattern_label"] = item["pattern_type"].replace("_", " ")
+    row["ml_label"] = "— (removed legacy model)" if item.get("legacy_ml_score") else "—"   # no ML model exists
     if (item.get("occurrences") or 1) > 1:
         row["pattern_label"] += f"  ({item['occurrences']}×)"
     row["assessment"] = ASSESSMENT
@@ -175,10 +176,10 @@ class AlertDetail(QWidget):
             f"Source: {alert.get('source')}"
         )
         ml = alert.get("ml_anomaly_score")
+        ml_note = "removed legacy model" if alert.get("legacy_ml_score") else "rule only — no ML model"
         self.scores.setText(
             f"Rule Score: {alert['score']:.4f}  (statistical heuristic — not a manipulation probability)\n"
-            f"ML score: {'—' if ml is None else f'{ml:.4f}'}  "
-            f"({'rule only — no ML model' if ml is None else alert.get('score_method')})"
+            f"ML score: {'—' if ml is None else f'{ml:.4f}'}  ({ml_note})"
         )
         self.explanation.setPlainText(alert.get("explanation") or "")
         self.raw.setPlainText(json.dumps(alert, indent=2, default=str))

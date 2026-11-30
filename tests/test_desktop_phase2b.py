@@ -98,7 +98,7 @@ def test_instruments_table_and_detail(window, qtbot, seeded):
 
 def test_detectors_live_vs_synthetic_and_registry(window, qtbot):
     w = window()
-    v = _go(w, qtbot, "detectors", lambda v: v.model.rowCount() == 6 and v.registry_model.rowCount() > 0)
+    v = _go(w, qtbot, "detectors", lambda v: v.model.rowCount() == 11 and v.registry_model.rowCount() > 0)
     by_id = {r["id"]: r for r in v.model.rows}
     for d in ("spoofing", "circular_trading", "coordinated_pump"):
         assert by_id[d]["availability"] == "synthetic only"

@@ -6,6 +6,35 @@ from pathlib import Path
 RESOURCES = Path(__file__).parent / "resources"
 
 
+def offer_replay_adoption(window, settings, ask=None) -> dict | None:
+    """
+    Once, when the real-data replay has finished and the app has no champion of its own: offer to copy the
+    replay's final champion model and KB state into the app's AI folder (the replay's files are only read).
+    """
+    from desktop.settings import ai_dir, market_dir, save_settings
+    from app.services import adopt_service
+    if settings.replay_adoption_answered:
+        return None
+    try:
+        st = adopt_service.status(market_dir(settings), ai_dir(settings))
+    except Exception:
+        return None
+    if not st["offer"]:
+        return None
+    if ask is None:
+        from PySide6.QtWidgets import QMessageBox
+        ask = lambda text: QMessageBox.question(window, "Adopt the replay's model?", text) == QMessageBox.Yes
+    yes = ask(f"The real-data replay finished (up to {st['replay_last_day']}). Copy its final champion model and "
+              "knowledge base into this app, so it doesn't start learning from zero? The replay's own files "
+              "are not changed.")
+    settings.replay_adoption_answered = True
+    save_settings(settings)
+    if not yes:
+        return {"adopted": False}
+    out = adopt_service.adopt(market_dir(settings), ai_dir(settings))
+    return {"adopted": True, **out}
+
+
 def maybe_autostart(settings) -> bool:
     """Start the scheduler only if the user turned on 'Auto-start scheduler' (off by default)."""
     if not settings.auto_start_scheduler:
@@ -102,6 +131,13 @@ def main(argv=None) -> int:
     _db = SessionLocal()
     try:
         bootstrap(_db)          # closed-alert outcomes → analyst verdicts (once)
+        try:                    # instruments without 30-day baselines get them from the backfilled CM data
+            from app.platform.profile import get_platform
+            from app.services import baseline_service
+            baseline_service.refresh_if_missing(_db, get_platform())
+        except Exception as e:
+            _db.rollback()
+            logging.getLogger(__name__).warning("Instrument baselines not filled: %s", e)
     finally:
         _db.close()
     qt_app.setApplicationName("Nirikshak")
@@ -116,6 +152,7 @@ def main(argv=None) -> int:
     window = MainWindow(settings)
     window.go_to("briefing")   # the Daily Briefing is the first screen
     window.show()
+    offer_replay_adoption(window, settings)
     maybe_autostart(settings)
     code = qt_app.exec()
     from PySide6.QtCore import QThreadPool

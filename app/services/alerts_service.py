@@ -53,8 +53,12 @@ def alert_to_out(a: Alert) -> AlertOut:
         pattern_type=a.pattern_type,
         severity=a.severity,
         score=a.score,
-        ml_anomaly_score=getattr(a, "ml_anomaly_score", None),
-        score_method=getattr(a, "score_method", None) or "rule_only",
+        # There is no ML model: a stored ML score (e.g. "heuristic+if" from the removed Isolation Forest, in
+        # alerts imported from the old DB) is legacy and is never shown as a score.
+        ml_anomaly_score=None,
+        score_method="rule_only",
+        legacy_ml_score=getattr(a, "ml_anomaly_score", None) is not None
+        or (getattr(a, "score_method", None) or "rule_only") != "rule_only",
         accounts_involved=a.accounts_involved,
         window_start=a.window_start,
         window_end=a.window_end,

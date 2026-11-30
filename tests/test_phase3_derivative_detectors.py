@@ -356,8 +356,8 @@ class TestDetectorStatusAPI:
         assert status["inactive_detectors"] == 3, (
             f"Expected 3 inactive detectors, got {status['inactive_detectors']}"
         )
-        assert status["active_detectors"] == 3, (
-            f"Expected 3 active detectors, got {status['active_detectors']}"
+        assert status["live_detectors"] == 3 and status["active_detectors"] == 8, (
+            f"Expected 3 live (8 incl. end-of-day) detectors, got {status['active_detectors']}"
         )
 
     def test_honest_summary_mentions_inactive(self):

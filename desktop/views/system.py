@@ -97,17 +97,14 @@ class SystemView(BaseView):
         py = (h.get("runs") or {}).get("pytest") or {}
         if h.get("status") == "recorded" and py:
             self.t_tests.set(f"{py.get('passed')} passed · {py.get('failed')} failed",
-                             f"recorded {str(h.get('recorded_at', '?'))[:19]} UTC · {py.get('duration_s')} s — "
-                             "may be older than the code; see docs/STATUS.md", "#e3b341")
+                             f"{h.get('recorded_at', '?')} · {py.get('duration_s')} s (from docs/STATUS.md)",
+                             "#3fb950" if not py.get("failed") else "#f85149")
             self.health_text.setPlainText(
-                f"Command: {py.get('command')}\nReturn code: {py.get('returncode')}\n"
-                f"Recorded: {h.get('recorded_at')}\n\n"
-                "This is the last run saved by dashboard/scripts/run_and_save_health.py; it may be older "
-                "than the code. The latest measured run is in docs/STATUS.md.\n\n"
-                + (py.get("raw_tail") or "")[-1500:]
+                f"Source: docs/STATUS.md (generated from a real pytest run)\nRecorded: {h.get('recorded_at')}\n"
+                f"Command: {py.get('command')}\nResult: {py.get('raw_tail')}"
             )
         else:
-            self.t_tests.set("none recorded", h.get("message", ""))
+            self.t_tests.set("No test run recorded", h.get("message", ""))
             self.health_text.setPlainText(h.get("message") or h.get("error") or "No test run recorded.")
 
         db = snap["db"]

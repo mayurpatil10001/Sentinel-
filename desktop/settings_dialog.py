@@ -39,6 +39,16 @@ class SettingsDialog(QDialog):
         self.autostart.setChecked(settings.auto_start_scheduler)
         self.sound = QCheckBox("Play a sound when a scan creates a new high or critical alert")
         self.sound.setChecked(settings.alert_sound)
+        from desktop.settings import default_market_dir
+        self.market = QLineEdit(settings.market_data_dir)
+        self.market.setPlaceholderText(f"default: {default_market_dir(settings)}")
+        market_browse = QPushButton("Browse…")
+        market_browse.clicked.connect(self._browse_market)
+        market_row = QWidget()
+        mh = QHBoxLayout(market_row)
+        mh.setContentsMargins(0, 0, 0, 0)
+        mh.addWidget(self.market)
+        mh.addWidget(market_browse)
         self.reviewer = QLineEdit(settings.reviewer_name)
         self.reviewer.setPlaceholderText("your name, recorded on each verdict")
 
@@ -51,9 +61,10 @@ class SettingsDialog(QDialog):
         form.addRow("Auto-start scheduler", self.autostart)
         form.addRow("Alert sound", self.sound)
         form.addRow("Reviewer name", self.reviewer)
+        form.addRow("Market data folder", market_row)
         note = QLabel(
             "The Fyers secret is read from .env only. It is never shown or saved here.\n"
-            "Database file and mode take effect after restarting the app."
+            "Database file, mode and market data folder take effect after restarting the app."
         )
         note.setWordWrap(True)
         form.addRow(note)
@@ -62,6 +73,11 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
+
+    def _browse_market(self):
+        path = QFileDialog.getExistingDirectory(self, "Market data folder", self.market.text())
+        if path:
+            self.market.setText(path)
 
     def _browse(self):
         path, _ = QFileDialog.getSaveFileName(self, "Database file", self.db_path.text(), "SQLite (*.db)")
@@ -77,6 +93,7 @@ class SettingsDialog(QDialog):
             fyers_app_id=self.app_id.text().strip(),
             fyers_redirect_uri=self.redirect.text().strip(),
             reviewer_name=self.reviewer.text().strip(),
+            market_data_dir=self.market.text().strip(),
             auto_start_scheduler=self.autostart.isChecked(),
             alert_sound=self.sound.isChecked(),
         )

@@ -60,10 +60,35 @@ def import_legacy_db(source: Path, target: Path) -> dict:
     dst = sqlite3.connect(str(target))
     try:
         src.backup(dst)
+        removed = _drop_demo_rows(dst)
     finally:
         dst.close()
         src.close()
+    if removed:
+        logger.warning("Legacy import: dropped %d row(s) of demo/test symbols from the copy: %s",
+                       sum(removed.values()), removed)
     counts = table_counts(target)
     logger.info("Imported legacy database %s -> %s (copy; source unchanged). Rows: %s",
                 source, target, ", ".join(f"{t}={n}" for t, n in counts.items()) or "none")
     return counts
+
+
+def _drop_demo_rows(con) -> dict:
+    """Test / demo symbols were never live data: keep them out of the desktop's copy (the source is untouched)."""
+    from app.services.live_guard import DEMO_SYMBOLS
+    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    marks = ",".join("?" * len(DEMO_SYMBOLS))
+    syms = sorted(DEMO_SYMBOLS)
+    out = {}
+    with con:
+        if "detector_candidates" in tables and "symbol" in {r[1] for r in con.execute("PRAGMA table_info(detector_candidates)")}:
+            out["detector_candidates"] = con.execute(f"DELETE FROM detector_candidates WHERE symbol IN ({marks})", syms).rowcount
+        if "alerts" in tables and "instruments" in tables:
+            ids = f"SELECT id FROM instruments WHERE symbol IN ({marks})"
+            for t in ("alert_status_events", "alert_features", "cases"):
+                if t in tables:
+                    con.execute(f"DELETE FROM {t} WHERE alert_id IN (SELECT id FROM alerts WHERE instrument_id IN ({ids}))", syms)
+            if "verdicts" not in tables or not con.execute(
+                    f"SELECT 1 FROM verdicts WHERE alert_id IN (SELECT id FROM alerts WHERE instrument_id IN ({ids}))", syms).fetchone():
+                out["alerts"] = con.execute(f"DELETE FROM alerts WHERE instrument_id IN ({ids})", syms).rowcount
+    return {k: v for k, v in out.items() if v}

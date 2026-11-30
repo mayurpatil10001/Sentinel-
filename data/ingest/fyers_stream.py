@@ -65,6 +65,51 @@ EQ_SUFFIX = "-EQ"
 INDEX_SUFFIX = "-INDEX"
 
 
+
+def _first(q: Dict[str, Any], *keys) -> Any:
+    for k in keys:
+        if q.get(k) not in (None, ""):
+            return q[k]
+    return 0
+
+
+def normalize_quotes(raw: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Fyers v3 quote items (the "v" dicts of a quotes response, with "symbol" set) → a flat list for the
+    dashboard and detection pipeline: symbol, ltp, open_price, high_price, low_price, close_price, volume, bid,
+    ask, oi, prev_close, change_pct, spread_pct.
+    """
+    normalized = []
+    for q in raw:
+        ltp = q.get("lp", 0) or 0
+        prev = q.get("prev_close_price") or q.get("prev_close") or 0
+        bid = q.get("bid", 0) or 0
+        ask = q.get("ask", 0) or 0
+        spread_pct = ((ask - bid) / ltp * 100) if ltp > 0 else 0
+        change_pct = q.get("chp", 0) or 0
+
+        normalized.append(
+            {
+                "symbol": q.get("symbol", ""),
+                "ltp": ltp,
+                # Fyers v3 quote fields (tests/fixtures/fyers/quotes_2026-11-30.json); short keys are fallbacks
+                "open_price": _first(q, "open_price", "o"),
+                "high_price": _first(q, "high_price", "h"),
+                "low_price": _first(q, "low_price", "l"),
+                "close_price": _first(q, "close_price", "c"),
+                "volume": _first(q, "volume", "vol_traded_today", "v"),
+                "bid": bid,
+                "ask": ask,
+                "oi": q.get("oi", 0),
+                "prev_close": prev,
+                "change_pct": change_pct,
+                "spread_pct": round(spread_pct, 4),
+                "timestamp": datetime.utcnow().isoformat() + "Z",
+            }
+        )
+    return normalized
+
+
 class FyersMarketDataAdapter:
     """
     Live market data adapter using the Fyers API v3.
@@ -185,43 +230,7 @@ class FyersMarketDataAdapter:
         return results
 
     def get_quotes_normalized(self, symbols: List[str]) -> List[Dict[str, Any]]:
-        """
-        Like get_quotes but returns a normalized, flattened list suitable
-        for the Sentinel dashboard and detection pipeline.
-
-        Returns list of dicts with keys:
-            symbol, ltp, open_price, high_price, low_price, close_price,
-            volume, bid, ask, oi, prev_close, change_pct, spread_pct
-        """
-        raw = self.get_quotes(symbols)
-        normalized = []
-        for q in raw:
-            ltp = q.get("lp", 0) or 0
-            prev = q.get("prev_close_price") or q.get("prev_close") or 0
-            bid = q.get("bid", 0) or 0
-            ask = q.get("ask", 0) or 0
-            spread_pct = ((ask - bid) / ltp * 100) if ltp > 0 else 0
-            change_pct = q.get("chp", 0) or 0
-
-            normalized.append(
-                {
-                    "symbol": q.get("symbol", ""),
-                    "ltp": ltp,
-                    "open_price": q.get("o", 0),
-                    "high_price": q.get("h", 0),
-                    "low_price": q.get("l", 0),
-                    "close_price": q.get("c", 0),
-                    "volume": q.get("v", 0),
-                    "bid": bid,
-                    "ask": ask,
-                    "oi": q.get("oi", 0),
-                    "prev_close": prev,
-                    "change_pct": change_pct,
-                    "spread_pct": round(spread_pct, 4),
-                    "timestamp": datetime.utcnow().isoformat() + "Z",
-                }
-            )
-        return normalized
+        return normalize_quotes(self.get_quotes(symbols))
 
     # ------------------------------------------------------------------
     # Market Depth
@@ -429,6 +438,7 @@ class FyersMarketDataAdapter:
             "token_date": self._get_token_date(),
             "circuit_state": circuit_state,
             "circuit_failures": self._circuit_breaker.consecutive_failures,
+            "last_success_ts": self._circuit_breaker.last_success_ts,   # wall clock of the last successful call
             # Return only a masked prefix — never the full app_id or account ID
             "app_id_prefix": self.auth_manager.get_token_info().get("app_id_prefix", "***"),
         }

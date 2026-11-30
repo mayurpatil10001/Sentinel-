@@ -2,7 +2,8 @@
 Profile loading: config/profiles/<name>.yaml → one adapter per port.
 
     NIRIKSHAK_PROFILE   laptop (default) | cluster
-    NIRIKSHAK_DATA_DIR  overrides the profile's data_dir
+    NIRIKSHAK_DATA_DIR  overrides the profile's data_dir (market data: raw files, ingest state, Parquet)
+    NIRIKSHAK_AI_DIR    model / KB stores and derived datasets ({ai_dir} in the YAML); default = data_dir
 
 Adapters are named "module:Class" in the YAML; only modules under
 app.platform are accepted, so a config file can't load arbitrary code.
@@ -38,6 +39,7 @@ class Platform:
     feature_store: FeatureStore
     model_store: ModelStore
     job_runner: JobRunner
+    ai_dir: Optional[Path] = None
 
 
 def available_profiles() -> list[str]:
@@ -78,13 +80,15 @@ def build_platform(name: Optional[str] = None, data_dir: Optional[str] = None) -
     cfg = load_profile(name)
     root = Path(data_dir or os.environ.get("NIRIKSHAK_DATA_DIR") or cfg.get("data_dir", "var/nirikshak"))
     root = root if root.is_absolute() else REPO_ROOT / root
+    ai_root = Path(os.environ.get("NIRIKSHAK_AI_DIR") or root)
+    ai_root = ai_root if ai_root.is_absolute() else REPO_ROOT / ai_root
     built = {}
     for port, base in PORTS.items():
         spec = cfg["adapters"][port]
         cls = _resolve(spec["class"])
         if not issubclass(cls, base):
             raise TypeError(f"{spec['class']} does not implement the {base.__name__} port.")
-        args = {k: (v.replace("{data_dir}", str(root)) if isinstance(v, str) else v)
+        args = {k: (v.replace("{data_dir}", str(root)).replace("{ai_dir}", str(ai_root)) if isinstance(v, str) else v)
                 for k, v in (spec.get("args") or {}).items()}
         built[port] = cls(**args)  # cluster stubs raise NotImplementedError here
-    return Platform(profile=cfg["profile"], data_dir=root, **built)
+    return Platform(profile=cfg["profile"], data_dir=root, ai_dir=ai_root, **built)

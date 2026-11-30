@@ -73,7 +73,11 @@ def promote_cases(db, platform, day: date, cases: list) -> dict:
     start = datetime(day.year, day.month, day.day, 3, 45)          # 09:15 IST in UTC
     end = start + timedelta(hours=6, minutes=15)
     out = {"created": 0, "updated": 0, "deduplicated": 0, "suppressed": 0, "cases": k}
+    from app.services import live_guard
     for rank, case in enumerate(cases, start=1):
+        if not live_guard.allowed(case["symbol"]):
+            out["suppressed"] += 1
+            continue
         inst = _instrument(db, case["symbol"], vols.get(case["symbol"]))
         ctx = _context(case, rank, k)
         dets = list(zip(case.get("detectors") or [], case.get("detector_scores") or [], case.get("explanations") or []))

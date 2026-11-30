@@ -30,6 +30,10 @@ class Settings:
     legacy_import_offered: bool = False
     # Name recorded on every verdict written in the Review Queue / near-miss sampler.
     reviewer_name: str = ""
+    # Public NSE market data (raw files, ingest state, Parquet). Empty = the backfilled folder if it exists.
+    market_data_dir: str = ""
+    # The "adopt the replay's champion model?" question was answered (yes or no).
+    replay_adoption_answered: bool = False
 
 
 def _known(d: dict) -> dict:
@@ -55,14 +59,34 @@ def save_settings(settings: Settings, path: Optional[Path] = None) -> None:
     path.write_text(json.dumps(_known(asdict(settings)), indent=2), encoding="utf-8")
 
 
+BACKFILL_DIR = Path(__file__).resolve().parents[1] / "var" / "nirikshak"
+
+
+def default_market_dir(settings: Settings) -> Path:
+    """The backfilled folder when it holds CM bhavcopy data, else a folder beside the database."""
+    if (BACKFILL_DIR / "market" / "cm_bhavcopy").is_dir():
+        return BACKFILL_DIR
+    return Path(settings.db_path).parent / "ai"
+
+
+def market_dir(settings: Settings) -> Path:
+    return Path(settings.market_data_dir) if settings.market_data_dir else default_market_dir(settings)
+
+
+def ai_dir(settings: Settings) -> Path:
+    """The app's own models / KB / derived scores: beside the database, never inside a shared backfill."""
+    return Path(settings.db_path).parent / "ai"
+
+
 def apply_to_environment(settings: Settings) -> None:
     """
     Point the backend at the configured DB / mode / Fyers app before any
     app.* module is imported. An explicit DATABASE_URL env var still wins.
     """
     os.environ.setdefault("DATABASE_URL", f"sqlite:///{Path(settings.db_path)}")
-    # Market store, ingest state and AI stores live beside the DB, not in the install folder.
-    os.environ.setdefault("NIRIKSHAK_DATA_DIR", str(Path(settings.db_path).parent / "ai"))
+    # Market data may be a shared backfill; the app's AI stores and derived scores live beside its DB.
+    os.environ.setdefault("NIRIKSHAK_DATA_DIR", str(market_dir(settings)))
+    os.environ.setdefault("NIRIKSHAK_AI_DIR", str(ai_dir(settings)))
     os.environ["SENTINEL_MODE"] = settings.mode
     if settings.fyers_app_id:
         os.environ["FYERS_APP_ID"] = settings.fyers_app_id

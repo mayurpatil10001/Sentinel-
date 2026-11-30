@@ -39,14 +39,22 @@ class ParquetMarketStore(MarketStore):
     query, let the process grow by ~1 MB per daily cycle (measured: native memory, not Python objects).
     """
 
-    def __init__(self, root: str, memory_limit: str = "256MB"):
+    DERIVED = ("residuals", "anomaly")     # written by the daily loop (model outputs), not ingested files
+
+    def __init__(self, root: str, memory_limit: str = "256MB", derived_root: Optional[str] = None):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        # The desktop reads the shared backfill (root) but keeps its own model outputs (derived_root), so it
+        # never writes into another run's residuals / anomaly scores. Same folder unless configured.
+        self.derived_root = Path(derived_root) if derived_root else self.root
         self._db = duckdb.connect(config={"threads": 1, "memory_limit": memory_limit})
         self._lock = threading.Lock()
 
     def _file(self, dataset: str, day: date) -> Path:
-        return self.root / _check_name(dataset) / f"date={day.isoformat()}" / "part-0.parquet"
+        return self._base(dataset) / f"date={day.isoformat()}" / "part-0.parquet"
+
+    def _base(self, dataset: str) -> Path:
+        return (self.derived_root if dataset in self.DERIVED else self.root) / _check_name(dataset)
 
     def write(self, dataset: str, day: date, df: pd.DataFrame) -> None:
         path = self._file(dataset, day)
@@ -58,7 +66,7 @@ class ParquetMarketStore(MarketStore):
         os.replace(tmp, path)
 
     def dates(self, dataset: str) -> list[date]:
-        base = self.root / _check_name(dataset)
+        base = self._base(dataset)
         if not base.is_dir():
             return []
         return sorted(date.fromisoformat(p.name[5:]) for p in base.iterdir()

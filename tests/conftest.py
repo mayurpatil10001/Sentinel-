@@ -10,6 +10,17 @@ import pytest
 # Desktop (Qt) tests run headless: no window server needed.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+# Tests never write a real database: any code path that opens the global SessionLocal without a fixture lands
+# in a throw-away file, not the repo's ./sentinel_dev.db (2026-11-30: a test near-miss went there and the
+# desktop's legacy import copied it into the live DB). Set before any app module is imported.
+import tempfile as _tempfile  # noqa: E402
+
+_TEST_DB_DIR = _tempfile.mkdtemp(prefix="nirikshak_pytest_")
+os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_DIR}/pytest_{os.getpid()}.db".replace("\\", "/")
+os.environ.pop("SENTINEL_MODE", None)            # tests are never live mode (the live guard tests set it)
+# ... and never see (or call the broker with) the user's real Fyers token
+os.environ["SENTINEL_TOKEN_PATH"] = f"{_TEST_DB_DIR}/no_fyers_token.json".replace("\\", "/")
+
 
 def _git_porcelain_set() -> set[str]:
     """Return the set of 'code filename' lines from git status --porcelain."""

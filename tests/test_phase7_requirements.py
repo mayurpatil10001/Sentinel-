@@ -567,7 +567,9 @@ class TestDetectorStatusAPI:
         resp = client.get("/api/system/detector-status")
         assert resp.status_code == 200, resp.text
         data = resp.json()
-        assert data["active_detectors"] == 3, f"Expected 3 active, got {data['active_detectors']}"
+        # 3 live (Fyers) + 5 end-of-day (public NSE files); the 3 order-level ones stay inactive
+        assert data["active_detectors"] == 8, f"Expected 8 active, got {data['active_detectors']}"
+        assert data["live_detectors"] == 3 and data["eod_detectors"] == 5
 
     def test_detector_status_inactive_count(self, client):
         resp = client.get("/api/system/detector-status")
@@ -582,10 +584,10 @@ class TestDetectorStatusAPI:
                 assert "not available via broker api" in det["data_note"].lower(), \
                     f"Detector {det['id']} inactive but missing expected note"
 
-    def test_total_detectors_is_six(self, client):
+    def test_total_detectors_is_eleven(self, client):
         resp = client.get("/api/system/detector-status")
         data = resp.json()
-        assert data["total_detectors"] == 6
+        assert data["total_detectors"] == 11
 
     def test_no_inactive_detector_shown_as_active(self, client):
         resp = client.get("/api/system/detector-status")

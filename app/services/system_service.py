@@ -6,6 +6,7 @@ GET /api/system/engineering-health — real test/stress numbers (from persisted 
 """
 import json
 import pathlib
+from datetime import timezone
 from typing import Optional, Any
 
 # ── Real circuit breaker singletons ──────────────────────────────────────────
@@ -49,11 +50,28 @@ from app.detection.threshold_registry import api_view as _registry_api_view
 
 # Path to persisted engineering health JSON (written by dashboard/scripts/run_and_save_health.py)
 _DASHBOARD_DATA = pathlib.Path(__file__).parent.parent.parent / "dashboard" / "data"
-_HEALTH_FILE = _DASHBOARD_DATA / "engineering_health.json"
 _DETECTOR_STATUS_FILE = _DASHBOARD_DATA / "detector_status.json"
 
 
 # ── /api/system/data-sources ──────────────────────────────────────────────────
+
+def _last_ok_scan_ts():
+    """End time (unix ts) of the latest scan that fetched data from Fyers, or None (another process may have
+    made the calls, so the in-process circuit breaker alone can't tell)."""
+    try:
+        from app.db.models import ScanRun
+        from app.db.session import SessionLocal
+        db = SessionLocal()
+        try:
+            r = (db.query(ScanRun).filter(ScanRun.status == "ok", ScanRun.symbols_scanned > 0,
+                                          ScanRun.finished_at.isnot(None))
+                 .order_by(ScanRun.finished_at.desc()).first())
+            return r.finished_at.replace(tzinfo=timezone.utc).timestamp() if r else None
+        finally:
+            db.close()
+    except Exception:
+        return None
+
 
 def data_sources() -> dict:
     """
@@ -95,10 +113,10 @@ def data_sources() -> dict:
                 "(single-account order data only — not market-wide order book)"
             ),
             "circuit_state": fyers_status.get("circuit_state", "UNKNOWN"),
-            "consecutive_failures": None,
+            "consecutive_failures": fyers_status.get("circuit_failures"),
             "failure_threshold": 5,
             "cooldown_seconds": 30,
-            "last_successful_fetch": None,
+            "last_successful_fetch": fyers_status.get("last_success_ts") or _last_ok_scan_ts(),
             "degraded": not fyers_status.get("token_valid", False),
             "token_valid": fyers_status.get("token_valid", False),
             "token_date": fyers_status.get("token_date"),
@@ -155,9 +173,14 @@ def data_sources() -> dict:
 
 # ── /api/system/detector-status ───────────────────────────────────────────────
 
+def _reg_get(name: str):
+    from app.detection import threshold_registry
+    return threshold_registry.get(name)
+
+
 def detector_status() -> dict:
     """
-    Real threshold values + validation status for all 6 detectors.
+    Real threshold values + validation status for all detectors (live, end-of-day, synthetic-only).
     Thresholds are imported directly from each detector module —
     they cannot drift out of sync with actual running logic.
     Validation status is read from dashboard/data/detector_status.json
@@ -307,16 +330,43 @@ def detector_status() -> dict:
             "threshold_labels": "UNVALIDATED GUESS",
             **vstatus("option_pinning"),
         },
+        # ── End-of-day detectors on public NSE files (daily cycle) ─────────────
+        *[{
+            "id": det_id, "file": f"app/detection/{fname}.py", "description": desc, "data_availability": "EOD",
+            "data_note": ("Runs in the daily cycle on public NSE end-of-day files (CM bhavcopy, delivery, "
+                          "bulk/block deals, announcements). No broker connection needed."),
+            "thresholds": {n: _reg_get(n) for n in names},
+            "threshold_labels": "UNVALIDATED_HEURISTIC (threshold registry)",
+            **vstatus(det_id),
+        } for det_id, fname, desc, names in (
+            ("volume_delivery_divergence", "volume_delivery_divergence",
+             "Volume far above usual while delivery % is far below (vs peers)", ("vdd_volume_z", "vdd_delivery_z")),
+            ("bulk_deal_roundtrip", "bulk_deal_roundtrip",
+             "Same client buys and sells a scrip via bulk/block deals within days",
+             ("bulk_roundtrip_days", "bulk_roundtrip_min_match")),
+            ("pump_lifecycle", "pump_lifecycle",
+             "Illiquid-scrip pump state machine: accumulation → markup → distribution → collapse",
+             ("pump_accum_volume_z", "pump_markup_return_z_sum", "pump_illiquid_turnover_cr")),
+            ("circuit_streak", "circuit_streaks", "Repeated upper circuits in an illiquid scrip while peers don't",
+             ("circuit_streak_window", "circuit_streak_min_hits", "circuit_peer_max_rate")),
+            ("pre_announcement", "pre_announcement",
+             "Abnormal return / volume before price-sensitive announcements",
+             ("preann_window_days", "preann_t_stat", "preann_volume_z")),
+        )],
     ]
 
     validated_count   = sum(1 for d in detectors if d.get("validated_against_real_manipulation"))
     neg_control_count = sum(1 for d in detectors if d.get("negative_control_tested"))
-    active_count      = sum(1 for d in detectors if d.get("data_availability") in ("ACTIVE", "ACTIVE_CONDITIONAL"))
+    live_count        = sum(1 for d in detectors if d.get("data_availability") in ("ACTIVE", "ACTIVE_CONDITIONAL"))
+    eod_count         = sum(1 for d in detectors if d.get("data_availability") == "EOD")
+    active_count      = live_count + eod_count
     inactive_count    = sum(1 for d in detectors if d.get("data_availability") == "NOT_ACTIVE")
 
     return {
         "total_detectors": len(detectors),
         "active_detectors": active_count,
+        "live_detectors": live_count,
+        "eod_detectors": eod_count,
         "inactive_detectors": inactive_count,
         "inactive_reason": (
             f"{inactive_count} detector(s) marked NOT_ACTIVE because they require "
@@ -327,8 +377,9 @@ def detector_status() -> dict:
         "validated_against_real_manipulation": validated_count,
         "negative_control_tested": neg_control_count,
         "honest_summary": (
-            f"{active_count} of 6 detectors connected to real Fyers data. "
-            f"{inactive_count} detectors INACTIVE (require order/account-level data unavailable via broker API). "
+            f"{active_count} of {len(detectors)} detectors run on real data: {live_count} live (Fyers), "
+            f"{eod_count} end of day (public NSE files). "
+            f"{inactive_count} INACTIVE, synthetic only (require order/account-level data unavailable via broker API). "
             f"{validated_count} validated against confirmed manipulation cases. "
             "All thresholds are UNVALIDATED_HEURISTIC."
         ),
@@ -344,34 +395,30 @@ def detector_status() -> dict:
 
 # ── /api/system/engineering-health ────────────────────────────────────────────
 
-def engineering_health() -> dict:
-    """
-    Real test suite and stress test numbers.
-    Reads dashboard/data/engineering_health.json, written by
-    dashboard/scripts/run_and_save_health.py after a real test run.
+STATUS_MD = pathlib.Path(__file__).resolve().parents[2] / "docs" / "STATUS.md"
 
-    Returns {"status": "no_test_run_recorded"} if no run has been saved yet.
-    NEVER returns fabricated numbers.
-    """
-    if not _HEALTH_FILE.exists():
-        return {
-            "status": "no_test_run_recorded",
-            "message": (
-                "No test run has been persisted yet. "
-                "Run: python dashboard/scripts/run_and_save_health.py"
-            ),
-        }
 
-    try:
-        data = json.loads(_HEALTH_FILE.read_text(encoding="utf-8"))
-        data["status"] = "recorded"
-        return data
-    except Exception as exc:
-        return {
-            "status": "error_reading_file",
-            "error": str(exc),
-            "file": str(_HEALTH_FILE),
-        }
+def engineering_health(status_md: Optional[pathlib.Path] = None) -> dict:
+    """
+    The latest recorded test run: the generated header of docs/STATUS.md (written by tools/regen_status.py from
+    a real pytest run). Returns {"status": "no_test_run_recorded"} when there is none. NEVER fabricates numbers.
+    """
+    import re
+    path = status_md or STATUS_MD
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    gen = re.search(r"\*\*Generated:\*\*\s*(.+?)\s*$", text, re.M)
+    res = re.search(r"\*\*Result \(last run\):\*\*\s*`([^`]+)`", text)
+    cmd = re.search(r"\*\*Suite command:\*\*\s*`([^`]+)`", text)
+    if not (gen and res):
+        return {"status": "no_test_run_recorded",
+                "message": "No test run is recorded in docs/STATUS.md (run the suite, then tools/regen_status.py)."}
+    line = res.group(1)
+    num = lambda k: int(m.group(1)) if (m := re.search(rf"(\d+) {k}", line)) else 0
+    dur = re.search(r"in ([\d.]+)s", line)
+    return {"status": "recorded", "source": "docs/STATUS.md", "recorded_at": gen.group(1),
+            "runs": {"pytest": {"passed": num("passed"), "failed": num("failed"), "skipped": num("skipped"),
+                                "duration_s": float(dur.group(1)) if dur else None,
+                                "command": cmd.group(1) if cmd else None, "returncode": None, "raw_tail": line}}}
 
 
 # ── /api/system/mode ──────────────────────────────────────────────────────────

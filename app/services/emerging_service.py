@@ -115,8 +115,11 @@ def alert_matches(db, matches: list) -> int:
     """Promoted-pattern matches → alerts (EOD only). Score = 0.45 + 0.5 × (1 − distance / radius), a heuristic."""
     from app.alerts.manager import create_or_update_alert
     from app.db.models import Instrument, InstrumentType
+    from app.services import live_guard
     n = 0
     for m in matches:
+        if not live_guard.allowed(m["symbol"]):
+            continue
         inst = db.query(Instrument).filter(Instrument.symbol == m["symbol"], Instrument.exchange == "NSE").first()
         if inst is None:     # EOD-only scrip with no instrument row yet (additive, nothing is overwritten)
             inst = Instrument(symbol=m["symbol"], exchange="NSE", instrument_type=InstrumentType.EQUITY,

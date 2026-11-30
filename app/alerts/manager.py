@@ -176,6 +176,11 @@ def create_or_update_alert(
             "Every alert must have a human-readable explanation."
         )
 
+    from app.services import live_guard
+    if not live_guard.allowed(instrument.symbol):    # synthetic / test symbols never reach a live DB
+        logger.warning("Live mode: alert for non-live symbol %s not written", instrument.symbol)
+        return None, "refused_synthetic"
+
     if score < TIER_1_SCORE:
         logger.debug(
             "Alert suppressed: score %.3f < TIER_1_SCORE %.2f for %s/%s",

@@ -1,5 +1,6 @@
 # Laptop profile (default). Selected by NIRIKSHAK_PROFILE=laptop or by leaving it unset.
 # data_dir is relative to the repository root unless absolute; NIRIKSHAK_DATA_DIR overrides it.
+# {ai_dir}: model / KB stores and derived datasets (residuals, anomaly); NIRIKSHAK_AI_DIR, default = data_dir.
 profile: laptop
 data_dir: var/nirikshak
 
@@ -7,8 +8,8 @@ data_dir: var/nirikshak
 adapters:
   clock:         {class: "app.platform.clock:SystemClock"}
   event_bus:     {class: "app.platform.adapters.laptop.runtime:InProcessEventBus"}
-  market_store:  {class: "app.platform.adapters.laptop.market_store:ParquetMarketStore", args: {root: "{data_dir}/market"}}
-  graph_store:   {class: "app.platform.adapters.laptop.sqlite_stores:SQLiteGraphStore", args: {path: "{data_dir}/ai_stores.db"}}
-  feature_store: {class: "app.platform.adapters.laptop.sqlite_stores:SQLiteFeatureStore", args: {path: "{data_dir}/ai_stores.db"}}
-  model_store:   {class: "app.platform.adapters.laptop.sqlite_stores:SQLiteModelStore", args: {path: "{data_dir}/ai_stores.db"}}
+  market_store:  {class: "app.platform.adapters.laptop.market_store:ParquetMarketStore", args: {root: "{data_dir}/market", derived_root: "{ai_dir}/market"}}
+  graph_store:   {class: "app.platform.adapters.laptop.sqlite_stores:SQLiteGraphStore", args: {path: "{ai_dir}/ai_stores.db"}}
+  feature_store: {class: "app.platform.adapters.laptop.sqlite_stores:SQLiteFeatureStore", args: {path: "{ai_dir}/ai_stores.db"}}
+  model_store:   {class: "app.platform.adapters.laptop.sqlite_stores:SQLiteModelStore", args: {path: "{ai_dir}/ai_stores.db"}}
   job_runner:    {class: "app.platform.adapters.laptop.runtime:ThreadPoolJobRunner", args: {max_workers: 2}}

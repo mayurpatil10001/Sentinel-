@@ -21,6 +21,7 @@ AVAILABILITY = {
     "ACTIVE": "live (Fyers)",
     "ACTIVE_CONDITIONAL": "live (near expiry only)",
     "NOT_ACTIVE": "synthetic only",
+    "EOD": "end of day (public NSE files)",
 }
 COLUMNS = [
     ("name", "Detector", "text"),

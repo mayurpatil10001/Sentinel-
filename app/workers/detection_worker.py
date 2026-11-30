@@ -116,6 +116,25 @@ _DISCLAIMER = (
 # Individual detectors (operate on completed sessions only)
 # ---------------------------------------------------------------------------
 
+def _bar_date(bar: Dict) -> Optional[date]:
+    """A closed bar's session date (from its date, else its epoch timestamp, as the scan uses it)."""
+    d = bar.get("date")
+    if isinstance(d, date):
+        return d
+    if isinstance(d, str):
+        try:
+            return date.fromisoformat(d[:10])
+        except ValueError:
+            pass
+    ts = bar.get("timestamp") or bar.get("ts")
+    if ts:
+        try:
+            return datetime.utcfromtimestamp(int(ts)).astimezone(IST).date()
+        except Exception:
+            pass
+    return None
+
+
 def detect_volume_spike(
     sym: str,
     session_vol: float,
@@ -434,7 +453,7 @@ def detect_sustained_volume(
         if all(r >= vol_ratio_thr for r in ratios):
             avg_ratio = sum(ratios) / len(ratios)
             score = min(0.80, 0.50 + (avg_ratio - vol_ratio_thr) * 0.10)
-            run_dates = [b.get("date", "?") for b in run_bars]
+            run_dates = [str(_bar_date(b) or "?") for b in run_bars]
             return {
                 "pattern_type": "sustained_volume",
                 "severity": _sev(score),
@@ -613,22 +632,6 @@ def run_detection_for_symbol(
         # Heuristic: if the last bar's date == today IST, treat it as partial.
         today_ist = datetime.now(IST).date()
 
-        def _bar_date(bar: Dict) -> Optional[date]:
-            d = bar.get("date")
-            if isinstance(d, date):
-                return d
-            if isinstance(d, str):
-                try:
-                    return date.fromisoformat(d[:10])
-                except ValueError:
-                    pass
-            ts = bar.get("timestamp") or bar.get("ts")
-            if ts:
-                try:
-                    return datetime.utcfromtimestamp(int(ts)).astimezone(IST).date()
-                except Exception:
-                    pass
-            return None
 
         # Drop today's partial candle if present
         completed_bars = [b for b in bars if _bar_date(b) != today_ist]

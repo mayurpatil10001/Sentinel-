@@ -18,6 +18,8 @@ class AlertOut(BaseModel):
     ml_anomaly_score: Optional[float] = None
     # score_method: how the score was computed ('rule_only')
     score_method: str = "rule_only"
+    # True when the stored row carries a score from the removed legacy model (shown as "— (removed legacy model)")
+    legacy_ml_score: bool = False
     accounts_involved: list
     window_start: datetime
     window_end: datetime

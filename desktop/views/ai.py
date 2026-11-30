@@ -533,8 +533,7 @@ class AiHealthView(_AiView):
         self.plot = pg.PlotWidget(background="#14171c")
         self.plot.setLabel("bottom", "predicted probability (bin mean)")
         self.plot.setLabel("left", "share confirmed")
-        self.plot.setXRange(0, 1)
-        self.plot.setYRange(0, 1)
+        self._fix_axes()
         self.curve_note = QLabel("")
         self.fusion_note = _note("")
         self._status = None
@@ -593,6 +592,14 @@ class AiHealthView(_AiView):
             self.table.selectRow(0)
         self._plot()
 
+    def _fix_axes(self) -> None:
+        """Probability vs share confirmed: both axes always exactly 0–1 (no auto-range, no panning out)."""
+        item = self.plot.getPlotItem()
+        item.disableAutoRange()
+        item.setLimits(xMin=0, xMax=1, yMin=0, yMax=1)
+        item.setXRange(0, 1, padding=0)
+        item.setYRange(0, 1, padding=0)
+
     def _plot(self) -> None:
         import pyqtgraph as pg
         self.plot.clear()
@@ -609,6 +616,7 @@ class AiHealthView(_AiView):
         if curve:
             self.plot.plot([b["mean_p"] for b in curve], [b["frac_pos"] for b in curve], pen=pg.mkPen("#4f9cf9", width=2),
                            symbol="o", symbolSize=6)
+        self._fix_axes()
 
 
 # -- Phase H: emerging patterns ----------------------------------------------------------------------------

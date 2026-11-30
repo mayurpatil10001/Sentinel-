@@ -86,7 +86,7 @@ def test_home_tiles_chart_and_priority_live_mode(window, qtbot, error_dialogs):
     home = w.views["home"]
     qtbot.waitUntil(lambda: home.tile_open.value.text() == "1")      # demo row excluded
     assert "1 high" in home.tile_open.sub.text()
-    assert home.tile_det.value.text() == "3 of 6"
+    assert home.tile_det.value.text() == "8 of 11"
     assert home.tile_inst.value.text() == "2"
     assert home.tile_fp.value.text() == "Not measured"
     assert home.priority_model.rowCount() == 1

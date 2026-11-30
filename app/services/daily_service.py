@@ -238,7 +238,8 @@ def run_daily_cycle(platform, day: Optional[date] = None, ingest=None, challenge
                 db.close()
     logger.info("Daily cycle %s: %s (%s); timing %s", day, out["decision"], "; ".join(out["reasons"]),
                 out.get("timing_s"))
-    from app.services import eod_alert_service
+    from app.services import baseline_service, eod_alert_service
+    out["baselines"] = baseline_service.after_cycle(platform, day)          # 30-day volume / order size
     out["eod_alerts"] = eod_alert_service.after_cycle(platform, day, out)   # top-K cases → eod_daily alerts
     out["weak_labels"] = _weak_labels(platform, day)
     from app.services import emerging_service

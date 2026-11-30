@@ -22,7 +22,7 @@ _lock = threading.Lock()
 
 
 def _file(platform) -> Path:
-    return Path(platform.data_dir) / "shadow" / "basis_l1.jsonl"
+    return Path(platform.ai_dir or platform.data_dir) / "shadow" / "basis_l1.jsonl"
 
 
 def _l1_basis_scale(platform, symbol: str):

@@ -63,8 +63,11 @@ def log_symbol_near_misses(db: Session, buf: list, source: str = "eod") -> int:
 
 def _store(db: Session, rows: list, source: str) -> int:
     """One near-miss per symbol / threshold / day (the first one is kept)."""
+    from app.services import live_guard
     n = 0
     for nm in rows:
+        if not live_guard.allowed(nm["symbol"]):     # synthetic / test symbols never reach a live DB
+            continue
         exists = db.query(DetectorCandidate.id).filter_by(symbol=nm["symbol"], threshold_name=nm["threshold_name"],
                                                           event_date=nm["event_date"]).first()
         if exists:

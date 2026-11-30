@@ -1,0 +1,65 @@
+{
+ "message": "",
+ "code": 200,
+ "d": [
+  {
+   "n": "NSE:RELIANCE-EQ",
+   "v": {
+    "ask": 1382.9,
+    "bid": 1382.8,
+    "chp": 0.01,
+    "ch": 0.2,
+    "description": "NSE:RELIANCE-EQ",
+    "exchange": "NSE",
+    "fyToken": "10100000002885",
+    "high_price": 1389,
+    "low_price": 1373.7,
+    "lp": 1382.8,
+    "open_price": 1389,
+    "original_name": "NSE:RELIANCE-EQ",
+    "prev_close_price": 1382.6,
+    "short_name": "RELIANCE-EQ",
+    "spread": 0.1,
+    "symbol": "NSE:RELIANCE-EQ",
+    "tt": "1795996800",
+    "volume": 2375739,
+    "atp": 1381.85,
+    "imbalance": 0,
+    "mkt_imbalance": 12,
+    "reference_price": 0,
+    "indicative_price": 0
+   },
+   "s": "ok"
+  },
+  {
+   "n": "NSE:NIFTY50-INDEX",
+   "v": {
+    "ask": 0,
+    "bid": 0,
+    "chp": 0.97,
+    "ch": 247.7,
+    "description": "NSE:NIFTY50-INDEX",
+    "exchange": "NSE",
+    "fyToken": "101000000026000",
+    "high_price": 25864.7,
+    "low_price": 25729.65,
+    "lp": 25854.9,
+    "open_price": 25785.7,
+    "original_name": "NSE:NIFTY50-INDEX",
+    "prev_close_price": 25607.2,
+    "short_name": "NIFTY50-INDEX",
+    "spread": 0,
+    "symbol": "NSE:NIFTY50-INDEX",
+    "tt": "1795996800",
+    "volume": 0,
+    "atp": 0,
+    "imbalance": 0,
+    "mkt_imbalance": 0,
+    "reference_price": 0,
+    "indicative_price": 0
+   },
+   "s": "ok"
+  }
+ ],
+ "s": "ok"
+}

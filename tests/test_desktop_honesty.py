@@ -188,3 +188,11 @@ def test_ai_column_tooltip():
     assert TOOLTIP.format(n=140) == "Learned from 140 human/SEBI verdicts. Not a legal determination."
     assert ai_label(0.62, "active", 140, 318) == "62% (n=140, kb v318)"
     assert ai_label(None, "insufficient_evidence", 12, 5) == "— (12/30 verdicts)"
+
+
+def test_legacy_ml_scores_never_shown(ui_text, source):
+    """Alerts imported from the old DB carry the removed Isolation Forest's score: shown as removed, never as
+    a score, and the old method label never appears."""
+    assert "heuristic+if" not in ui_text and "heuristic+if" not in source
+    assert "— (removed legacy model)" in ui_text and "removed legacy model" in ui_text
+    from app.services.alerts_service import alert_to_out  # noqa: F401  (maps ml_anomaly_score → None)
