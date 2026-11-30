@@ -34,7 +34,14 @@ class StatTile(QFrame):
         self._click = fn
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(tip)
+        self.setProperty("clickable", True)
         return self
+
+    def set_accent(self, accent: Optional[str]) -> None:
+        """Left accent strip showing the tile's state: red | amber | green | blue | None (neutral)."""
+        self.setProperty("accent", accent or "none")
+        self.style().unpolish(self)
+        self.style().polish(self)
 
     def mousePressEvent(self, event) -> None:
         if getattr(self, "_click", None) and event.button() == Qt.LeftButton:
@@ -87,11 +94,16 @@ class ScanRunChart(QFrame):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.plot = pg.PlotWidget(background="#14171c")
-        self.plot.showGrid(x=False, y=True, alpha=0.2)
+        self.plot = pg.PlotWidget(background="#171b21")
+        self.plot.showGrid(x=False, y=True, alpha=0.15)
         self.plot.setLabel("left", "count")
         self.plot.setLabel("bottom", "scan run (oldest → newest)")
-        self.plot.addLegend(offset=(10, 10))
+        self.plot.addLegend(offset=(10, 10), labelTextColor="#c9d1d9")
+        self.plot.setMenuEnabled(False)
+        self.plot.setMouseEnabled(x=False, y=False)
+        for ax in ("left", "bottom"):
+            self.plot.getAxis(ax).setTextPen("#8a94a3")
+            self.plot.getAxis(ax).setPen("#2f3843")
         self.empty = QLabel("No scan runs recorded yet.")
         self.empty.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.plot)
@@ -112,7 +124,14 @@ class ScanRunChart(QFrame):
         self.plot.setVisible(bool(runs))
         if runs:
             x = list(range(1, len(runs) + 1))
-            self.plot.plot(x, self.points["detections"], pen=pg.mkPen("#4f9cf9", width=2),
-                           symbol="o", symbolSize=5, name="detections")
+            self.plot.plot(x, self.points["detections"], pen=pg.mkPen("#4f9cf9", width=2), fillLevel=0,
+                           brush=pg.mkBrush(79, 156, 249, 40), symbol="o", symbolSize=6,
+                           symbolBrush="#4f9cf9", symbolPen=None, name="detections")
             self.plot.plot(x, self.points["alerts_created"], pen=pg.mkPen("#e3b341", width=2),
-                           symbol="o", symbolSize=5, name="new alerts")
+                           symbol="o", symbolSize=6, symbolBrush="#e3b341", symbolPen=None, name="new alerts")
+            step = max(1, len(x) // 10)              # whole scan numbers only
+            self.plot.getAxis("bottom").setTicks([[(i, str(i)) for i in x[::step]]])
+            top = max(self.points["detections"] + self.points["alerts_created"] + [1])
+            ystep = max(1, -(-top // 5))
+            self.plot.getAxis("left").setTicks([[(v, str(v)) for v in range(0, top + ystep, ystep)]])
+            self.plot.setYRange(0, top * 1.1, padding=0)

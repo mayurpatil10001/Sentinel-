@@ -44,3 +44,26 @@ QFrame#statTile QLabel { background: transparent; }
 QPushButton:disabled { color: #59616c; background: #1a1e24; border-color: #262d36; }
 QLineEdit#masterSearch { border: none; border-bottom: 1px solid #222831; background: #101317; padding: 8px 10px; }
 QLabel#clock { font-family: Consolas, "Courier New", monospace; color: #8a94a3; }
+
+/* Home dashboard (cards, accents, panels) */
+QFrame#statTile { background: #181c22; border: 1px solid #252c35; border-left: 3px solid #2f3843; border-radius: 8px; }
+QFrame#statTile[accent="red"]   { border-left: 3px solid #f85149; }
+QFrame#statTile[accent="amber"] { border-left: 3px solid #e3b341; }
+QFrame#statTile[accent="green"] { border-left: 3px solid #3fb950; }
+QFrame#statTile[accent="blue"]  { border-left: 3px solid #4f9cf9; }
+QFrame#statTile[clickable="true"]:hover { background: #1e242c; border-top-color: #3a4552; border-right-color: #3a4552; border-bottom-color: #3a4552; }
+QLabel#tileTitle { color: #8b96a5; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
+QLabel#tileValue { font-family: "Segoe UI Semibold", "Segoe UI", sans-serif; font-size: 24px; font-weight: 600; color: #e6edf3; }
+QLabel#tileSub { color: #8b96a5; font-size: 11px; }
+QLabel#viewSubtitle { color: #8b96a5; font-size: 12px; padding-bottom: 4px; }
+QLabel#sectionTitle { color: #6e7a8a; font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; padding-top: 4px; }
+QFrame#panel { background: #171b21; border: 1px solid #232a33; border-radius: 8px; }
+QFrame#panel QLabel { background: transparent; }
+QFrame#panel QTableView { border: none; background: #171b21; }
+QLabel#panelTitle { font-size: 13px; font-weight: 600; color: #e6edf3; }
+QLabel#panelHint { color: #8b96a5; font-size: 11px; }
+QLabel#pill { padding: 3px 10px; border-radius: 10px; background: #2a1f1f; color: #f0a0a0; font-weight: 600; }
+QLabel#pill[state="ok"] { background: #12301d; color: #56d364; }
+QPushButton#primary { background: #1f6feb; border: 1px solid #388bfd; color: #ffffff; font-weight: 600; padding: 6px 16px; border-radius: 6px; }
+QPushButton#primary:hover { background: #388bfd; }
+QPushButton#primary:disabled { background: #1a2b45; color: #8b96a5; border-color: #24395a; }

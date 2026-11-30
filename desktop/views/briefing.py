@@ -164,7 +164,9 @@ class ModelLabView(BaseView):
         layout.addWidget(self.plot, 1)
         layout.addWidget(self.table, 1)
         layout.addWidget(self.shadow)
-        layout.addWidget(QLabel(SYNTHETIC_NOTE))
+        note = QLabel(SYNTHETIC_NOTE)
+        note.setWordWrap(True)              # unwrapped, it forced every screen to ~2,000 px minimum width
+        layout.addWidget(note)
         self.tables = [("Champion vs challenger", self.table)]
 
     def refresh(self) -> None:

@@ -9,7 +9,7 @@ Harm at Risk" (was 0.25 Cr per high/critical alert) and the "SHA-256 sealed /
 evidentiary standards for prosecution" architecture note.
 """
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from app.services import alerts_service, instruments_service, scan_service, system_service
 from desktop.views.base import BaseView
@@ -94,6 +94,33 @@ def _learning(db, include_demo: bool) -> dict:
             "near": _safe(near)}
 
 
+def _panel(title: str, body, hint: str = "") -> QFrame:
+    """A titled card around a table or chart."""
+    frame = QFrame()
+    frame.setObjectName("panel")
+    lay = QVBoxLayout(frame)
+    lay.setContentsMargins(12, 10, 12, 12)
+    lay.setSpacing(6)
+    head = QHBoxLayout()
+    t = QLabel(title)
+    t.setObjectName("panelTitle")
+    head.addWidget(t)
+    head.addStretch(1)
+    if hint:
+        h = QLabel(hint)
+        h.setObjectName("panelHint")
+        head.addWidget(h)
+    lay.addLayout(head)
+    lay.addWidget(body, 1)
+    return frame
+
+
+def _section(text: str) -> QLabel:
+    lab = QLabel(text)
+    lab.setObjectName("sectionTitle")
+    return lab
+
+
 def _sample(row, key):
     return "SAMPLE DATA" if key == "instrument_symbol" and row.get("is_sample_data") else None
 
@@ -106,6 +133,8 @@ class HomeView(BaseView):
         super().__init__(ctx, parent)
         title = QLabel("Home")
         title.setObjectName("viewTitle")
+        subtitle = QLabel("Surveillance overview — detection, review backlog, learning and data at a glance")
+        subtitle.setObjectName("viewSubtitle")
 
         self.tile_open = StatTile("Open alerts")
         self.tile_scan = StatTile("Last scan")
@@ -121,23 +150,37 @@ class HomeView(BaseView):
         self.tile_near = StatTile("Near-misses to review").on_click(lambda: go("nearmiss"), "Open the near-miss sampler")
         self.tile_open.on_click(lambda: go("alerts"), "Open Alerts")
         tiles = QGridLayout()
+        tiles.setHorizontalSpacing(10)
+        tiles.setVerticalSpacing(6)
+        tiles.addWidget(_section("Detection"), 0, 0, 1, 5)
         for i, t in enumerate((self.tile_open, self.tile_scan, self.tile_det, self.tile_inst, self.tile_fp)):
-            tiles.addWidget(t, 0, i)
-        for i, t in enumerate((self.tile_review, self.tile_ai, self.tile_daily, self.tile_market, self.tile_near)):
             tiles.addWidget(t, 1, i)
+        tiles.addWidget(_section("Learning & data"), 2, 0, 1, 5)
+        for i, t in enumerate((self.tile_review, self.tile_ai, self.tile_daily, self.tile_market, self.tile_near)):
+            tiles.addWidget(t, 3, i)
+        for i in range(5):
+            tiles.setColumnStretch(i, 1)
 
         self.fyers_label = QLabel("Fyers: …")
+        self.fyers_label.setObjectName("pill")
         self.fyers_login = QPushButton("Login to Fyers…")
         self.fyers_login.clicked.connect(self.ctx.open_fyers_login)
         self.scan_button = QPushButton("▶ Scan now")
+        self.scan_button.setObjectName("primary")
         self.scan_button.clicked.connect(self.ctx.scan_now)
         self.scan_status = QLabel("Not scanned in this session.")
+        self.scan_status.setObjectName("panelHint")
+        heading = QVBoxLayout()
+        heading.setSpacing(0)
+        heading.addWidget(title)
+        heading.addWidget(subtitle)
         bar = QHBoxLayout()
-        bar.addWidget(self.fyers_label)
-        bar.addWidget(self.fyers_login)
+        bar.addLayout(heading)
         bar.addStretch(1)
-        bar.addWidget(self.scan_status)
-        bar.addWidget(self.scan_button)
+        for wdg in (self.fyers_label, self.fyers_login, self.scan_status, self.scan_button):
+            bar.addWidget(wdg, 0, Qt.AlignVCenter)
+            if wdg is self.fyers_login:
+                bar.addSpacing(12)
 
         self.results, self.results_model, _ = make_table(RESULT_COLUMNS)
         self.priority, self.priority_model, _ = make_table(PRIORITY_COLUMNS, decorate=_sample)
@@ -147,24 +190,30 @@ class HomeView(BaseView):
         self.demo_banner = Banner("DEMO mode: synthetic sample data is included and labelled SAMPLE DATA.",
                                   kind="sample")
 
-        grid = QGridLayout()
-        grid.addWidget(QLabel("Priority alerts (critical / high / medium) — double-click to open"), 0, 0)
-        grid.addWidget(QLabel("Scan-run history"), 0, 1)
-        grid.addWidget(self.priority, 1, 0)
-        grid.addWidget(self.chart, 1, 1)
-        grid.addWidget(QLabel("Live detection results (this session)"), 2, 0)
-        grid.addWidget(QLabel("Highest-scoring instruments (latest alert)"), 2, 1)
-        grid.addWidget(self.results, 3, 0)
-        grid.addWidget(self.heat, 3, 1)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        top.addWidget(_panel("Priority alerts", self.priority, "critical · high · medium — double-click to open"), 3)
+        top.addWidget(_panel("Scan-run history", self.chart, "last 30 runs"), 2)
+        self.results_panel = _panel("Live detection results", self.results, "this session")
+        self.results_panel.setVisible(False)          # shown once a scan in this session returns results
+        bottom = QHBoxLayout()
+        bottom.setSpacing(10)
+        bottom.addWidget(_panel("Highest-scoring instruments", self.heat, "latest alert per instrument"), 3)
+        bottom.addWidget(self.results_panel, 2)
+        grid = QVBoxLayout()
+        grid.setSpacing(10)
+        grid.addLayout(top, 3)
+        grid.addLayout(bottom, 2)
 
         self.tables = [("Priority alerts", self.priority), ("Scan results", self.results),
                        ("Highest-scoring instruments", self.heat)]
 
         layout = QVBoxLayout(self)
-        layout.addWidget(title)
+        layout.setContentsMargins(16, 8, 16, 12)
+        layout.setSpacing(10)
+        layout.addLayout(bar)
         layout.addWidget(self.demo_banner)
         layout.addLayout(tiles)
-        layout.addLayout(bar)
         layout.addLayout(grid, 1)
         layout.addWidget(Banner(
             "Every alert is a statistical outlier for analyst review — not a finding of manipulation "
@@ -183,6 +232,7 @@ class HomeView(BaseView):
             " · ".join(f"{n} {s}" for s, n in by_sev.items()),
             "#f85149" if by_sev["critical"] else None,
         )
+        self.tile_open.set_accent("red" if by_sev["critical"] else "amber" if open_alerts else "green")
         last = snap["scan_status"]
         if last.get("started_at"):
             self.tile_scan.set(last.get("status", "—"),
@@ -190,11 +240,15 @@ class HomeView(BaseView):
                                f"{last.get('symbols_scanned', 0)} symbols · {last.get('mode')}")
         else:
             self.tile_scan.set("none", "No scan has been run yet.")
+        self.tile_scan.set_accent("green" if last.get("status") == "ok" else "amber" if last.get("started_at") else None)
         d = snap["detectors"]
         self.tile_det.set(f"{d['active_detectors']} of {d['total_detectors']}",
                           f"{d.get('live_detectors', 0)} live, {d.get('eod_detectors', 0)} end of day; "
                           f"{d['inactive_detectors']} synthetic only (need market-wide order/account data)")
         self.tile_inst.set(snap["instrument_count"], "instruments in the database")
+        self.tile_det.set_accent("blue")
+        self.tile_inst.set_accent("blue")
+        self.tile_fp.set_accent("amber")
 
         priority = [a for a in alerts if a["severity"] in ("critical", "high", "medium")][:10]
         self.priority_model.set_rows(priority)
@@ -213,6 +267,7 @@ class HomeView(BaseView):
         if not dash(self.tile_review, r):
             self.tile_review.set(r["to_review"], f"open alerts without a verdict · {r['verdicts']} verdicts so far",
                                  "#e3b341" if r["to_review"] else None)
+            self.tile_review.set_accent("amber" if r["to_review"] else "green")
         a = snap["ai"]
         if not dash(self.tile_ai, a):
             sub = (f"learned from {a['learned']} verdicts · {a['active']} of {a['patterns']} patterns active · "
@@ -223,25 +278,34 @@ class HomeView(BaseView):
                 sub += " · FROZEN / rolled back — see AI Health"
             self.tile_ai.set("active" if a["active"] else "not yet trained", sub,
                              "#e3b341" if a["learned_demo"] or a["safety_rollback"] else None)
+            warn = a["learned_demo"] or a["safety_rollback"] or any(a["frozen"].values())
+            self.tile_ai.set_accent("amber" if warn else "green" if a["active"] else None)
         d = snap["daily"]
         if not dash(self.tile_daily, d):
             if d["day"]:
                 self.tile_daily.set(d["day"], f"challenger {d['decision']} · {d['cases']} cases · "
                                               f"data quality {d['quality']}")
+                self.tile_daily.set_accent("green" if d["decision"] == "promoted" else "amber")
             else:
                 self.tile_daily.set("not run", "No daily cycle yet — Daily Briefing → Run daily cycle.")
+                self.tile_daily.set_accent(None)
         m = snap["market"]
         if not dash(self.tile_market, m):
             self.tile_market.set(m["last_day"] or "none",
                                  f"{m['days']} trading days of public NSE files" if m["days"]
                                  else "No end-of-day files in the market data folder (Settings).")
+            self.tile_market.set_accent("green" if m["days"] else "amber")
         n = snap["near"]
         if not dash(self.tile_near, n):
             self.tile_near.set(n["unreviewed"], "checks that almost fired — reviewing them lets thresholds loosen")
+            self.tile_near.set_accent("amber" if n["unreviewed"] else None)
 
     def set_fyers(self, fyers: dict) -> None:
         ok = bool(fyers.get("token_valid"))
-        self.fyers_label.setText("Fyers session: active today" if ok else "Fyers session: not logged in")
+        self.fyers_label.setText("● Fyers: active today" if ok else "● Fyers: not logged in")
+        self.fyers_label.setProperty("state", "ok" if ok else "off")
+        self.fyers_label.style().unpolish(self.fyers_label)
+        self.fyers_label.style().polish(self.fyers_label)
         self.fyers_login.setText("Re-authenticate…" if ok else "Login to Fyers…")
 
     def set_scan_running(self, running: bool) -> None:
@@ -251,6 +315,7 @@ class HomeView(BaseView):
     def set_scan_result(self, result: dict) -> None:
         self.scan_status.setText(scan_summary(result))
         self.results_model.set_rows(scan_result_rows(result))
+        self.results_panel.setVisible(True)
 
     def _open_alert(self, index) -> None:
         row = self.priority_model.row(self.priority.model().mapToSource(index).row())
