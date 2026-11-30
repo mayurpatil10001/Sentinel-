@@ -1,1302 +1,533 @@
-# NIRIKSHAK: AIML-Powered Financial Market Surveillance and Manipulation Detection System
+# NIRIKSHAK — Market Manipulation Surveillance and Self-Adapting Detection for Indian Markets
 
 <div align="center">
 
 [![Python](https://img.shields.io/badge/python-3.11-blue.svg)]()
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.111-teal.svg)]()
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)]()
-[![SEBI PFUTP](https://img.shields.io/badge/SEBI-PFUTP%202003-orange.svg)]()
-[![Status](https://img.shields.io/badge/status-proof--of--concept-yellow.svg)]()
+[![Desktop](https://img.shields.io/badge/desktop-PySide6-41cd52.svg)]()
+[![ML](https://img.shields.io/badge/ML-NumPy%2C%20from%20scratch-orange.svg)]()
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Status](https://img.shields.io/badge/status-research%20prototype-yellow.svg)]()
 
-**An AIML-powered financial market surveillance and manipulation detection system for Indian capital markets.**  
-Detects manipulation before it reaches retail investors. Backed by real SEBI case research and academic event-study methodology.
+**A Windows desktop surveillance system that watches Indian market data, flags manipulation-like patterns for an analyst, and learns from the analyst's (and SEBI's) verdicts — with every self-change versioned, bounded and reversible.**
 
 </div>
 
+> **⚠️ Read this first.** NIRIKSHAK is a research prototype. Every alert is a **statistical outlier for analyst review — not a finding of manipulation and not a legal or regulatory determination**. All detection thresholds are labelled `UNVALIDATED_HEURISTIC`. The learning system has so far been tested **only on synthetic verdicts**; it has not yet learned from a single real analyst or SEBI verdict. SEBI case summaries below are the authors' paraphrases of public orders for research context.
+
 ---
 
-> **⚠️ Important Disclosure**  
-> This is a proof-of-concept research platform. Detection thresholds are documented as unvalidated estimates. No output constitutes a legal or regulatory determination. All SEBI case references are from publicly available enforcement orders — they are cited for research context, not reproduced at length. See [Limitations](#17-limitations) before any production use.
+## At a glance
+
+| What | Status today |
+|---|---|
+| **Live intraday surveillance** (Fyers API, a 26-symbol watchlist: 23 large NSE equities + NIFTY 50 / BANKNIFTY / FINNIFTY) | Runs. Volume spike, price z-score, thin-volume pump, momentum reversal, sustained volume, OI concentration, plus 3 derivative detectors (OI manipulation, basis distortion, option pinning) |
+| **End-of-day surveillance on public NSE files** (CM + F&O bhavcopy, delivery, bulk/block deals, ASM/GSM, price bands) | Runs daily. 5 public-data detectors + a self-adapting normality layer (L1) + unsupervised anomaly scoring (L3); the top 20 daily cases become alerts |
+| **Order-level detectors** (spoofing / layering, circular trading, coordinated pump) | Code complete and tested **on synthetic order flow only** — market-wide order and account data is only available to exchanges and SEBI |
+| **Nirikshak AI** (learning from human/SEBI verdicts, adaptive thresholds, versioned knowledge base) | Built and tested on **synthetic verdicts**; waiting for real reviews |
+| **Real-data replay** of 2024-01-01 → today on public data | **Partial** (2024-01-01 → 2024-12-16, 236 trading days) — see [Measured results](#13-measured-results) |
+| Tests | Latest recorded per-commit run: **933 passed, 2 skipped** ([`docs/STATUS.md`](docs/STATUS.md), generated from real pytest output) |
 
 ---
 
 ## Table of Contents
 
-1. [The Problem This Solves](#1-the-problem-this-solves)
-2. [How This Will Impact the Indian Stock Market](#2-how-this-will-impact-the-indian-stock-market)
-3. [Real SEBI Cases: The Original Motivation](#3-real-sebi-cases-the-original-motivation)
-4. [Architecture Overview](#4-architecture-overview)
-5. [Detection Engines — Deep Dive](#5-detection-engines--deep-dive)
-6. [Machine Learning Layer](#6-machine-learning-layer)
-7. [Alert Lifecycle & SEBI SAR Generation](#7-alert-lifecycle--sebi-sar-generation)
-8. [Security, PII & Regulatory Compliance](#8-security-pii--regulatory-compliance)
-9. [Harm Quantification Engine](#9-harm-quantification-engine)
-10. [Backtest Against Real SEBI Cases](#10-backtest-against-real-sebi-cases)
-11. [Desktop App (the user interface)](#11-desktop-app-the-user-interface)
-12. [Demo System](#12-demo-system)
-13. [Data Ingestion Layer](#13-data-ingestion-layer)
-14. [API Reference](#14-api-reference)
-15. [Repository Structure](#15-repository-structure)
-16. [Getting Started](#16-getting-started)
-17. [Test Suite](#17-test-suite)
-18. [Design Principles](#18-design-principles)
-19. [Limitations & What Comes Next](#19-limitations--what-comes-next)
-20. [References & Citations](#20-references--citations)
+1. [The problem this solves](#1-the-problem-this-solves)
+2. [Real SEBI cases: the original motivation](#2-real-sebi-cases-the-original-motivation)
+3. [What public data can and cannot show](#3-what-public-data-can-and-cannot-show)
+4. [Architecture](#4-architecture)
+5. [L0 — Data ingestion and quality gate](#5-l0--data-ingestion-and-quality-gate)
+6. [L1 — Normality: what is "usual" for each stock](#6-l1--normality-what-is-usual-for-each-stock)
+7. [L2 — Detectors](#7-l2--detectors)
+8. [L3 — Unsupervised anomaly scoring](#8-l3--unsupervised-anomaly-scoring)
+9. [The daily self-adaptation loop](#9-the-daily-self-adaptation-loop)
+10. [L4 — Nirikshak AI: learning from verdicts](#10-l4--nirikshak-ai-learning-from-verdicts)
+11. [L5 / L6 — Ranking and governance of self-adaptation](#11-l5--l6--ranking-and-governance-of-self-adaptation)
+12. [Alerts, SAR drafts, security and the harm engine](#12-alerts-sar-drafts-security-and-the-harm-engine)
+13. [Measured results](#13-measured-results)
+14. [The desktop app](#14-the-desktop-app)
+15. [Getting started](#15-getting-started)
+16. [Tests](#16-tests)
+17. [Repository structure](#17-repository-structure)
+18. [Design principles](#18-design-principles)
+19. [How it was built](#19-how-it-was-built)
+20. [Limitations and what comes next](#20-limitations-and-what-comes-next)
+21. [References](#21-references)
 
 ---
 
-## 1. The Problem This Solves
+## 1. The problem this solves
 
-### The Structural Gap in Indian Market Surveillance
-
-Every year, thousands of retail investors in India lose money not because they made bad investment decisions — but because the market they were trading in was being artificially manipulated around them. The manipulation follows a predictable lifecycle:
+Manipulation of small and illiquid Indian stocks follows a recognisable lifecycle:
 
 ```
-Phase 1 — Accumulation (invisible to public data)
-  Coordinated accounts quietly accumulate a scrip below any disclosure threshold.
-  Price drifts up. Volume increases slightly. Nothing looks obviously wrong yet.
-
-Phase 2 — Amplification (partially visible in price charts)
-  Volume spikes. Price moves sharply. Retail investors notice and pile in.
-  This is when SEBI's existing surveillance typically first flags the activity.
-
-Phase 3 — Distribution (fully visible, too late)
-  The manipulating network sells into the retail demand they created.
-  The scrip collapses. Retail investors are left holding worthless shares.
-  SEBI investigates. Orders are passed 1–6 years later.
+Phase 1 — Accumulation    Connected accounts quietly build a position, each trade below disclosure
+                          thresholds. Volume creeps up; delivery stays high; price is quiet.
+Phase 2 — Markup          Price is pushed up — circular trades, upper circuits, "tips" to retail.
+Phase 3 — Distribution    The network sells into the retail demand it created; delivery drops.
+Phase 4 — Collapse        Support is withdrawn; retail holders are left with the losses.
+                          SEBI investigates; orders typically follow 1–6 years later.
 ```
 
-**The existing system catches manipulation at Phase 2 or Phase 3 — after retail investors have already been harmed.**
+Traditional surveillance mostly notices Phase 2–3, when the damage is already done. NIRIKSHAK tries to do two things:
 
-### Why Order-Level Surveillance Changes This
+- **Watch earlier signals** that public data does carry — volume rising with *high* delivery while price is quiet (accumulation), volume far above usual while delivery collapses (distribution), persistent one-sided drift captured by CUSUM statistics, repeated upper circuits in an illiquid scrip while its peers don't move — and order-level patterns (spoofing, rings, coordinated buying) where order data exists.
+- **Get better from every review.** Each analyst verdict (and each SEBI order outcome) teaches the system which kinds of alert tend to be real, which thresholds are too loose or too strict, and how to rank the daily case list — without ever rewriting its own code, and with every change logged and reversible.
 
-The defining insight behind NIRIKSHAK is that **spoofing, layering, and coordinated buying are visible in the order book before they are visible in prices**. A spoofer who places ₹2 crore in sell orders and cancels them the moment anyone tries to fill them creates a measurable pattern in order lifecycle data — placed → cancelled within seconds — before any price impact occurs.
+India's retail investor base grew from about 1.4 crore registered investors in 2019 to over 16 crore in 2024. Small-cap manipulation disproportionately harms exactly these investors, which is why the system is designed around their stocks: illiquid scrips, peer-relative baselines, liquidity-aware thresholds.
 
-NIRIKSHAK is built to read that order book signal at Phase 1, not Phase 3.
+---
 
-| Surveillance Type | Detects At | Data Required | Retail Harm Prevented? |
+## 2. Real SEBI cases: the original motivation
+
+NIRIKSHAK was designed against three public, verifiable SEBI enforcement cases ([sebi.gov.in/enforcement/orders.html](https://www.sebi.gov.in/enforcement/orders.html)).
+
+### Kavit Industries Limited (KIL) — 2019
+**SEBI adjudication order, 28 Feb 2025** · manipulation 1 Aug – 23 Dec 2019 · BSE · Vijay Pujara, Ajay Pujara, Natvarbhai Vegda + 20 trading accounts.
+A 20-account network made **synchronised, circular and reversal trades** — A sells to B, B to C, C back to A — creating volume and a rising chart (about +113%, ₹44 → ₹93.80) with no real change in ownership. This is exactly what `app/detection/circular_trading.py` looks for: build a directed trade graph and find closed rings (Johnson's algorithm). **Not testable with public data:** the scrip is BSE-only (its NSE absence is log-verified in `backtest/results/KIL-2019_diagnostic_v2.log`) and account-level trades are not public.
+
+### Mauria Udyog / Hanif Shekh cluster — 2017–2020
+**SEBI ex-parte interim order, 19 Jun 2023** · 222 entities barred · disgorgement **₹143.79 crore** + interest · scrips Mauria Udyog, 7NR Retail, GBL Industries, Darjeeling Ropeway, Vishal Fabrics.
+The network built positions in illiquid small-caps **with every transaction below the 0.5 % bulk-deal disclosure threshold**, inflated prices by coordinated and circular trading, then ran **bulk SMS "buy" campaigns** citing the very price action it had manufactured, and sold into the retail demand. 1,900+ NSE archive fetches confirmed that none of the five scrips traded on NSE in the period (0 rows in 2,500+ daily files) — the operation ran on BSE.
+
+### Gravity India Limited (GIL) — 2003–2004
+**SEBI adjudication order ORDER/SBM/KL/2021-22/15788, 31 Mar 2022** · BSE · connected clients generated about **71 % of gross market volume** among themselves. Pre-dates reliable digital archives, but shows the same circular-trading playbook used 16 years before KIL.
+
+### What all three demand
+
+| Requirement | KIL-2019 | Mauria Udyog 2017–20 | GIL 2003–04 |
 |---|---|---|---|
-| Traditional price chart review | Phase 2–3 | OHLCV | ❌ Usually not |
-| Exchange tick data analysis | Phase 1–2 | Tick data | Partially |
-| **NIRIKSHAK — Order lifecycle** | **Phase 1** | **Order book** | **✅ Yes, at source** |
+| BSE data | critical | critical | critical |
+| Account-level trade data | critical | critical | critical |
+| Harm estimation (once data exists) | guard-approved | guard-approved | guard-approved |
+| Circular-trading / pump detector | algorithm ready | algorithm ready | algorithm ready |
+
+Every confirmed case the project was designed around needs BSE and account-level data. That is the clearest statement of what public data cannot do — and why the project then turned to what public NSE data *can* show (sections 3–9).
 
 ---
 
-## 2. How This Will Impact the Indian Stock Market
+## 3. What public data can and cannot show
 
-### 2.1 The Scale of the Problem
-
-India's retail investor base has grown from approximately **1.4 crore** registered investors in 2019 to over **16 crore** in 2024 — an 11× increase in five years, driven largely by mobile trading platforms and pandemic-era savings. This explosion of retail participation has also expanded the pool of potential manipulation victims:
-
-- SEBI's own enforcement statistics show hundreds of adjudication orders per year related to price and volume manipulation
-- The Mauria Udyog case alone involved **222 entities**, **Rs. 143.79 crore** in confirmed disgorgement, and a multi-year operation specifically designed to exploit retail investors through SMS campaigns
-- Small-cap and penny-stock manipulation disproportionately harms retail investors who lack access to institutional-grade research
-
-### 2.2 The Specific Impact NIRIKSHAK Is Designed to Have
-
-#### A — Closing the Detection Latency Gap
-
-SEBI currently identifies most manipulation cases through **post-hoc investigation** — a complaint is filed, or a statistical anomaly is noticed, and an investigation begins. The time between manipulation and enforcement order is typically **1–6 years** (Kavit Industries: manipulation in 2019, order in 2025; Mauria Udyog: manipulation in 2017–2020, interim order in 2023). During this window, the manipulators operate freely.
-
-NIRIKSHAK is designed to reduce this latency from years to **hours** by continuously monitoring order flow for the structural signatures of manipulation, not just price outcomes.
-
-#### B — Making "Designed to Stay Below Threshold" Harder
-
-A documented strategy in the Mauria Udyog case was that the coordinated buying was **deliberately kept below the bulk deal disclosure threshold** (< 0.5% of issued capital per transaction) so no publicly visible disclosure was triggered. Existing surveillance misses this because it relies on disclosed data.
-
-NIRIKSHAK's `coordinated_pump.py` specifically targets this evasion strategy by analyzing **account-level buying coordination across independently small orders** — aggregating the pattern that is individually below threshold but collectively revealing.
-
-#### C — Generating Evidence SEBI Can Act On
-
-SEBI's enforcement process requires well-documented evidence. Currently, building this evidence package is largely manual. NIRIKSHAK's **draft SAR generator** (`sebi_report.py`) automatically compiles the surveillance evidence into an 8-section dossier matching the SEBI ISD format — including PFUTP regulation clause references, quantitative evidence summaries, and account network maps.
-
-This doesn't replace analyst judgment, but it reduces the time from "alert fired" to "SEBI-ready filing" from weeks to hours.
-
-#### D — Providing a Restitution Baseline for Harmed Investors
-
-When manipulation is confirmed, victims currently have no systematic way to understand how much they were harmed. SEBI's disgorgement orders focus on what the manipulators gained, not what retail investors lost. NIRIKSHAK's **harm estimation engine** uses the academic event-study methodology (MacKinlay 1997) to reconstruct a counterfactual price path — what the scrip would have traded at without the manipulation — and estimate the harm to each trade that occurred at the inflated/deflated price.
-
-This gives harmed retail investors a principled, citable basis for understanding their loss, and gives regulators a cross-check on disgorgement calculations.
-
-#### E — Forcing Transparency About What Indian Surveillance Can and Cannot Do
-
-One of NIRIKSHAK's most important contributions is its **honest documentation of what public Indian market data allows and does not allow**:
-
-- Historical NSE order books: **not publicly available** (never published)
-- Historical option chain OI snapshots: **not publicly available**
-- Account-level historical trade data: **not publicly available** for manipulation cases designed to stay below bulk deal thresholds
-
-This honesty matters because it identifies precisely where regulatory data-sharing policy changes would have the most impact. A formal NSE/BSE data-sharing agreement with SEBI-registered surveillance tools would immediately unlock the account-level data that makes NIRIKSHAK's most powerful detectors testable.
-
-### 2.3 The Market Integrity Effect
-
-Markets where manipulation is detected quickly and reliably become less attractive targets for manipulators. If NIRIKSHAK (or systems like it) were deployed at scale:
-
-1. **Cost of manipulation rises** — the window between manipulation start and detection shrinks, reducing the profit opportunity
-2. **Small-cap liquidity improves** — retail investors currently avoid small-cap stocks precisely because they know they are manipulation targets; reliable surveillance reduces this risk premium
-3. **Price discovery improves** — artificial prices distort the capital allocation mechanism; removing manipulation brings prices closer to fundamental value
-4. **Retail investor confidence grows** — the explosive growth in retail participation seen in 2020–2024 is fragile; a major manipulation scandal could reverse it; surveillance infrastructure protects it
-
----
-
-## 3. Real SEBI Cases: The Original Motivation
-
-NIRIKSHAK was built against three real, publicly verifiable SEBI enforcement cases. These are not hypothetical scenarios — they are documented in SEBI's enforcement order database, verifiable at [sebi.gov.in/enforcement/orders.html](https://www.sebi.gov.in/enforcement/orders.html).
-
-These cases are why this project needs to move forward, and they define exactly what capabilities the next phase must deliver.
-
----
-
-### Case 1: Kavit Industries Limited (KIL) — 2019
-
-**SEBI Reference**: Adjudication Order, February 28, 2025  
-**Manipulation Period**: August 1, 2019 – December 23, 2019  
-**Exchange**: BSE  
-**Entities Named**: Vijay Pujara, Ajay Pujara, Natvarbhai Vegda + 20 trading accounts
-
-#### What SEBI Found
-
-A network of 20 trading accounts, managed by three individuals, engaged in a systematic pattern of **synchronized trades, circular trades, and reversal trades** in the Kavit Industries Limited scrip on BSE. The trades were designed to create the *appearance* of market activity without genuine change in beneficial ownership:
-
-- Account A would sell to Account B at a certain price
-- Account B would sell back to Account C (or A) shortly after
-- The ring would repeat, generating artificial volume and a steadily rising price chart
-- External observers saw high volume and rising prices — the classic signals of a "discovery story"
-- The scrip's price rose **approximately 113%** over 5 months (Rs. 44 → Rs. 93.80)
-- Retail investors who bought into this "story" were left holding shares at artificially inflated prices when the network stopped supporting the price
-
-#### Why This Case Defines What NIRIKSHAK Must Do
-
-Circular trading is **exactly** what `app/detection/circular_trading.py` is designed to detect. The algorithm works: given account-level trade data, it builds a directed graph and finds closed rings using Johnson's algorithm. For the KIL case, the 20-account ring would produce textbook cycle patterns.
-
-**The problem**: The scrip traded on BSE. NIRIKSHAK's current data pipeline fetches NSE bhavcopy. The scrip is confirmed absent from NSE archives (log-verified: `backtest/results/KIL-2019_diagnostic_v2.log`). Additionally, account-level historical trade data is not publicly available for BSE.
-
-**What needs to happen for this case to be fully testable**:
-1. Build a BSE bhavcopy fetcher (`www.bseindia.com/download/BhavCopy/`)
-2. Obtain a formal data agreement with BSE for account-level historical trades, or obtain this via SEBI's investigation powers
-
-**What NIRIKSHAK established about this case**:
-- The case is on the harm estimation allow-list (SEBI adjudication legally confirmed manipulation occurred)
-- The guard system correctly approves harm estimation for this case
-- Once BSE price data is available, the market-model event study can reconstruct the counterfactual price path for the 113% price rise and estimate harm to every retail investor who bought during August–December 2019
-
----
-
-### Case 2: Mauria Udyog / Hanif Shekh Cluster — 2017–2020
-
-**SEBI Reference**: Ex Parte Ad Interim Order-cum-Show Cause Notice, June 19, 2023; Final Order June 2026  
-**Manipulation Period**: 2017–2020 (scrip-specific sub-periods)  
-**Exchange**: NSE/BSE (mostly BSE-listed)  
-**Entities Named**: Hanif Shekh (alleged mastermind) + 222 entities barred  
-**Disgorgement**: Rs. 143.79 crore + interest
-
-**Scrips**:
-- Mauria Udyog Ltd.
-- 7NR Retail Ltd.
-- GBL Industries Ltd.
-- Darjeeling Ropeway Company Ltd.
-- Vishal Fabrics Ltd.
-
-#### What SEBI Found
-
-This is arguably the most complex and revealing case in the catalog — it shows exactly how sophisticated multi-year manipulation operations work:
-
-**Phase 1 — Network construction**: Hanif Shekh allegedly built a network of 200+ connected entities (family members, business associates, nominee accounts) holding coordinated positions in multiple illiquid small-cap scrips. Each individual transaction was kept **below the 0.5% bulk deal disclosure threshold** — meaning no publicly visible disclosure was ever triggered.
-
-**Phase 2 — Artificial price inflation**: The network engaged in coordinated buying and circular trading among themselves, creating both artificial volume and a steadily rising price. The scrips were thinly traded, so even modest buying pressure produced significant price movement.
-
-**Phase 3 — Retail lure via SMS campaigns**: This is the part that distinguishes this case from simple circular trading. The network ran **bulk SMS campaigns** recommending these scrips as strong "buy" opportunities to retail investors. These SMSes cited the very price action and volume that the network itself had manufactured as evidence that the stocks were "moving."
-
-**Phase 4 — Distribution**: As retail investors bought in response to the SMS campaigns, the network offloaded their holdings at the inflated prices. Retail investors were left holding stocks that rapidly collapsed once the coordinated support was withdrawn.
-
-**Why Rs. 143.79 crore matters**: This is confirmed disgorgement — what the manipulators *made*. The harm to retail investors who bought at inflated prices is likely significantly higher. Sentinel's harm estimation engine, once BSE data is available, can reconstruct that retail harm figure with 95% confidence intervals.
-
-#### What NIRIKSHAK Established About This Case
-
-Through 1,900+ real NSE archive fetches:
-
-| Symbol Attempted | NSE Bhavcopy Files Fetched | Rows Found | Finding |
+| Tier | Data | Who can access it | What it unlocks here |
 |---|---|---|---|
-| MAURIUDYOG | 490 files, all HTTP 200 | **0 rows** | Not NSE-listed |
-| 7NRRETAIL | 490 files, all HTTP 200 | **0 rows** | Not NSE-listed |
-| GBLIND | 514 files, all HTTP 200 | **0 rows** | Not NSE-listed |
-| VISHALFAB | 553 files, all HTTP 200 | **0 rows** | Not listed during 2017–2020 |
-| DARJROPE | 490 files, all HTTP 200 | **0 rows** | Not NSE-listed |
+| **T1 — Public end-of-day** | NSE CM + F&O bhavcopy (UDiFF), security-wise delivery %, bulk/block deals, ASM/GSM lists, price-band changes, corporate announcements | Anyone, free | Pump lifecycle, volume–delivery divergence, bulk-deal round trips, circuit streaks, pre-announcement abnormal returns, EOD basis checks, L1/L3 models |
+| **T2 — Broker** | Fyers API: quotes, daily/intraday candles, option chains, top-5 depth | One trading account | Intraday volume/price anomalies, OI concentration and decoupling, basis distortion, option pinning |
+| **T3 — Regulator** | Every order event of every member, trades with client codes, PAN/KYC linkage | SEBI / exchanges only | Spoofing, layering, circular trading, collusion networks |
 
-Cross-referenced against NSE's `EQUITY_L.csv` (2,570 currently-listed symbols): none of the 5 scrips appear in the current NSE listing for the investigation period.
-
-**What this tells us**: The manipulation was conducted primarily on BSE — consistent with the choice of illiquid small-caps that would have minimal NSE institutional scrutiny. This is a pattern, not a coincidence: BSE's smaller-cap segments have historically had less automated surveillance than NSE.
-
-**Why this case defines the BSE fetcher priority**: SEBI's largest recent disgorgement case — Rs. 143.79 crore — cannot be backtested without BSE data. This is the single most impactful infrastructure gap to close.
+The laptop builds and tests the T3 code path on **synthetic** order flow (`demo/generate_synthetic_orderflow.py`) so it is ready if real access ever exists; every T3 number is labelled synthetic. Details and source-by-source limits: [`docs/NSE_ACCESS_LIMITATIONS.md`](docs/NSE_ACCESS_LIMITATIONS.md).
 
 ---
 
-### Case 3: Gravity India Limited (GIL) — 2003-2004
+## 4. Architecture
 
-**SEBI Reference**: Adjudication Order ORDER/SBM/KL/2021-22/15788, March 31, 2022  
-**Manipulation Period**: December 23, 2003 – March 3, 2004  
-**Exchange**: BSE  
-**Entities Named**: Sunil Kumar Purohit + connected trading entities
+### Ports and adapters: one brain, laptop today, cluster later
 
-#### What SEBI Found
+All AI code (`app/nirikshak_ai/`) talks only to seven ports (`app/platform/ports.py`): `Clock`, `EventBus`, `MarketStore`, `GraphStore`, `FeatureStore`, `ModelStore`, `JobRunner`. A profile (`config/profiles/*.yaml`) picks the adapters:
 
-A group of connected clients, trading through various BSE members, generated trades among themselves that represented approximately **71% of gross market volumes** in the Gravity India scrip during the period. This is textbook circular trading taken to an extreme: more than two-thirds of all observable market activity in the scrip was manufactured.
-
-**Historical significance**: This case predates NIRIKSHAK's scope (manipulation in 2003, digital archives unreliable for pre-2007 dates), but it is included because it illustrates the **longevity** of this manipulation pattern. The same circular trading technique identified in 2003 was used in the KIL case in 2019 — sixteen years later. The pattern is persistent because it works and because it is difficult to detect without account-level data.
-
-**Why this case matters for NIRIKSHAK's future**: When NIRIKSHAK's circular trading detector is eventually validated against real account-level data, GIL (or similar well-documented BSE cases) should be in the validation set. The detector's Johnson's algorithm would have found the 71% volume cycle immediately given the trade data.
-
----
-
-### The Common Thread: What All Three Cases Demand
-
-| Requirement | KIL-2019 | PUMP-DUMP 2017-2020 | GIL 2003-2004 |
-|---|---|---|---|
-| BSE bhavcopy fetcher | ✅ Critical | ✅ Critical | ✅ Critical |
-| Account-level trade data | ✅ Critical | ✅ Critical | ✅ Critical |
-| Harm estimation (once data available) | ✅ Ready (guard-approved) | ✅ Ready (guard-approved) | ✅ Ready (guard-approved) |
-| Full circular trading / pump detector | ✅ Algorithm ready | ✅ Algorithm ready | ✅ Algorithm ready |
-
-**Every single real SEBI case that NIRIKSHAK was designed to validate requires BSE data access.** This is the clearest possible statement of what needs to happen next.
-
----
-
-## 4. Architecture Overview
-
-```
-╔══════════════════════════════════════════════════════════════════╗
-║                   MARKET DATA INGESTION LAYER                   ║
-║  ┌─────────────────┐  ┌──────────────────┐  ┌───────────────┐  ║
-║  │ NSE Bhavcopy    │  │ NSE Bulk & Block │  │ Option Chain  │  ║
-║  │ (EOD OHLCV)     │  │ Deals (CSV)      │  │ (Live OI/IV)  │  ║
-║  └────────┬────────┘  └────────┬─────────┘  └───────┬───────┘  ║
-║           │                    │                     │          ║
-║  ┌────────┴────────────────────┴─────────────────────┴───────┐  ║
-║  │            Broker Order Stream (Kite Connect WS)          │  ║
-║  └─────────────────────────────┬─────────────────────────────┘  ║
-╚═════════════════════════════════╪════════════════════════════════╝
-                                  │  data/ingest/
-                                  ▼
-╔═══════════════════════════════════════════════════════════════════╗
-║                      DATABASE LAYER (SQLite/PostgreSQL)          ║
-║  ┌────────────┐  ┌─────────────────────────┐  ┌──────────────┐  ║
-║  │ Instruments│  │ Orders (+ salted hash)   │  │    Trades    │  ║
-║  └────────────┘  └─────────────────────────┘  └──────────────┘  ║
-║                      app/db/models.py                           ║
-╚═══════════════════════════════════╪═══════════════════════════════╝
-                                    │
-                                    ▼
-╔═══════════════════════════════════════════════════════════════════╗
-║                   DETECTION ENGINES  app/detection/             ║
-║                                                                  ║
-║  ┌──────────────────────────────────────────────────────────┐   ║
-║  │  spoofing.py        Liquidity-normalized order cancel     │   ║
-║  │  circular_trading.py  Johnson's algorithm on graphs       │   ║
-║  │  coordinated_pump.py  Multi-account burst coordination    │   ║
-║  │  oi_manipulation.py   OI concentration + IV decoupling    │   ║
-║  │  basis_distortion.py  Cost-of-carry deviation             │   ║
-║  │  option_pinning.py    Expiry-day strike clustering         │   ║
-║  └──────────────────────────────────────────────────────────┘   ║
-╚═══════════════════════════════════╪═══════════════════════════════╝
-                                    │
-                                    ▼
-╔═══════════════════════════════════════════════════════════════════╗
-║                  ML SCORING LAYER  app/ml/                      ║
-║  ┌───────────────────────┐  ┌─────────────────┐                 ║
-║  │  20-Feature Extraction│  │ Rule-only scorer│                 ║
-║  │  (versioned schema)   │  │ + Expert Baseline│                ║
-║  └───────────────────────┘  └─────────────────┘                 ║
-╚═══════════════════════════════════╪═══════════════════════════════╝
-                                    │
-                                    ▼
-╔═══════════════════════════════════════════════════════════════════╗
-║            ALERT LIFECYCLE & GOVERNANCE  app/alerts/            ║
-║  ┌──────────────┐  ┌────────────────────┐  ┌─────────────────┐  ║
-║  │Deduplication │  │ 3-Tier Escalation  │  │ Draft SAR (8-   │  ║
-║  │State Machine │  │ (open→escalated)   │  │ section SEBI)   │  ║
-║  └──────────────┘  └────────────────────┘  └─────────────────┘  ║
-╚══════════════════╤════════════════════════════════════╤══════════╝
-                   │                                    │
-         ┌─────────▼──────────┐           ┌────────────▼──────────┐
-         │  SECURITY & PII    │           │   HARM QUANTIFICATION │
-         │  app/security/     │           │   app/harm_estimation/│
-         │  SHA-256 hashing   │           │   MacKinlay 1997 OLS  │
-         │  Evidence audit log│           │   CAR + 95% CI        │
-         │  7-yr retention    │           │   Guard allow-list    │
-         └────────────────────┘           └───────────────────────┘
-                   │                                    │
-         ╔═════════▼════════════════════════════════════▼══════════╗
-         ║               DESKTOP APP (PySide6)                     ║
-         ║        desktop/   — python -m desktop                   ║
-         ╚══════════════════════════════════════════════════════════╝
-```
-
----
-
-## 5. Detection Engines — Deep Dive
-
-All six detectors are in [`app/detection/`](app/detection/). Each produces:
-- A **normalized score (0–1)**
-- A **human-readable explanation string** with mandatory disclaimer
-- A reference to the **auditable evidence slice** used (via `evidence.py`)
-- An explicit **false-positive warning** where relevant
-
----
-
-### 5.1 Spoofing and Layering — `spoofing.py`
-
-**PFUTP basis**: Reg 4(2)(a) — placing orders not intended to be executed; Reg 4(2)(n) — artificial appearance of trading activity.
-
-**The manipulation pattern**: A trader places a large visible sell order at ₹105 when the stock is trading at ₹100. Other market participants, seeing apparent supply at ₹105, hold back buying. The stock drifts down to ₹98. The spoofer cancels the sell order and buys at ₹98. Then repeats in reverse with a fake buy order to push the price back up and sell.
-
-**Algorithm (step by step)**:
-```
-1. Group orders by account × instrument × time window
-2. cancellation_ratio = Σ(cancelled_value) / Σ(placed_value)
-3. order_size_ratio = peak_order_size / instrument_30d_avg_order_size
-4. order_lifespan = median time-to-cancel for cancelled orders (seconds)
-5. Detect opposite-side execution within the window (profit realization)
-6. score = w1 × cancellation_ratio + w2 × order_size_ratio +
-           w3 × (1 / order_lifespan) + w4 × opposite_side_flag
-```
-
-**Threshold calibration**:
-
-| Parameter | Value | Label |
+| Port | Laptop adapter (runs today) | Cluster component (design only, [`docs/ARCHITECTURE_CLUSTER.md`](docs/ARCHITECTURE_CLUSTER.md)) |
 |---|---|---|
-| `cancellation_ratio ≥` | 0.70 | HEURISTIC — SEBI case review |
-| `order_size_multiplier ≥` | 3.0× instrument baseline | HEURISTIC |
-| `min_price_impact ≥` | 0.5% | HEURISTIC |
-| Score → HIGH | ≥ 0.65 | HEURISTIC |
-| Score → CRITICAL | ≥ 0.80 | HEURISTIC |
+| `MarketStore` | DuckDB over date-partitioned Parquet (`ParquetMarketStore`) | Hot columnar store + data lake |
+| `EventBus` | In-process, synchronous | Partitioned log (e.g. Kafka) by instrument |
+| `ModelStore` / `FeatureStore` / `GraphStore` | SQLite files, JSON state only (no pickle) | Model registry, point-in-time feature store, graph store |
+| `JobRunner` | Thread pool | Cluster scheduler |
 
-**Key design**: Thresholds are normalized against each instrument's **rolling 30-day median order size and ADV**. A fixed absolute threshold would generate massive false positives on liquid large-caps (where large orders are normal) while missing manipulation in thinly-traded scrips (where even small orders are anomalous).
+The cluster adapters are stubs that raise `NotImplementedError`; the design document makes no performance claims.
 
-**Validated**: Negative control — 0% false positives on 252 trading days across NSE large-caps.
+### The Brain: seven layers
+
+```
+ Public NSE files ──► L0 ingest + quality gate ──► L1 normality (baselines, peers, regime, CUSUM)
+ Fyers (watchlist) ─┐                                   │ residuals: "how unusual vs itself and peers"
+                    │                                   ▼
+                    └──────────────────────────► L2 detectors (rules) ──┐
+                                                L3 anomaly (HST + Mahalanobis) ──┤
+                                                                       ▼
+                                L4 verdict learning (Nirikshak AI) ──► L5 fusion: case_priority
+                                         ▲                                      │
+                                         │                                      ▼
+                      analyst / SEBI verdicts ◄── Review Queue ◄── Daily Case List & alerts
+                                         │
+                                L6 governance: versioned KB, bounded & reversible self-change
+```
+
+The full layer specification is in [`NIRIKSHAK_AI_ARCHITECTURE.md`](NIRIKSHAK_AI_ARCHITECTURE.md); the build instructions it was implemented from are in [`NIRIKSHAK_BUILD_PROMPT.md`](NIRIKSHAK_BUILD_PROMPT.md).
 
 ---
 
-### 5.2 Circular / Wash Trading — `circular_trading.py`
+## 5. L0 — Data ingestion and quality gate
 
-**PFUTP basis**: Reg 4(2)(b) — entering transactions without genuine change in beneficial ownership; Reg 4(2)(c) — fictitious transactions.
+`app/ingest/` — resumable, idempotent backfill of public NSE files into the market store:
 
-**The manipulation pattern** (exactly what happened in KIL-2019 and GIL-2003-2004):
 ```
-Account A → sells 10,000 shares to Account B at ₹50
-Account B → sells 10,000 shares to Account C at ₹51
-Account C → sells 10,000 shares to Account A at ₹52
-↓
-Net result: All three accounts are back where they started (minus fees).
-Apparent market result: 30,000 shares of volume, price moved ₹2.
-External observer: "This scrip is in play — volume + price action."
+python -m app.ingest.backfill --from 2024-01-01 --to today
 ```
 
-**Algorithm**:
-```python
-# Build directed trade graph
-G = nx.DiGraph()
-for trade in session_trades:
-    G.add_edge(trade.seller_account, trade.buyer_account,
-               weight=trade.value, price=trade.price)
-
-# Find all closed rings (Johnson's cycle detection)
-cycles = list(nx.simple_cycles(G))
-
-# Score each cycle
-for cycle in cycles:
-    volume_in_cycle = sum_edge_weights(G, cycle)
-    volume_concentration = volume_in_cycle / total_scrip_volume
-    price_stability = std(prices_in_cycle) / mean(prices_in_cycle)
-    net_inventory_change = compute_net_position_change(cycle, G)
-
-    # Red flags: high volume concentration, low price variance, near-zero net position
-    score = f(volume_concentration, price_stability, net_inventory_change)
-```
-
-**Thresholds**:
-
-| Parameter | Value | Label |
-|---|---|---|
-| Minimum cycle volume | ≥ 25% of total scrip volume | HEURISTIC |
-| Minimum cycle participants | ≥ 3 accounts | HEURISTIC |
-| Maximum price variation within cycle | ≤ 2% | HEURISTIC |
-
-**False-positive protection**: Illiquid stocks can have natural counterparty matching that mirrors circular loops. The detector automatically flags `is_illiquid=True` for instruments with < 50,000 shares/day average and discounts anomaly scores with an explicit warning.
+- **Sources** (`config/nse_sources.yaml`): CM bhavcopy (legacy and UDiFF formats detected from the header), F&O bhavcopy, security-wise delivery, bulk and block deals, ASM/GSM lists, price-band changes, corporate announcements, and NSE's trading-holiday list.
+- **Polite fetching:** every raw file is cached on disk and never downloaded twice; per-host rate limits; a refusal marks the source unavailable — blocks are never bypassed.
+- **Quality gate per day and source:** row counts against the recent median, required columns, price sanity; an F&O day whose settlement prices are all zero is dropped and counted; a lasting change in the file (5 consecutive days) re-baselines instead of failing forever. A day that fails the gate is excluded from learning.
+- **Missing is not zero:** a feature that is absent (e.g. no F&O contract) stays missing all the way through L1–L4, never 0.
+- **30-day instrument baselines** (`app/services/baseline_service.py`): average daily volume and turnover from the stored CM files; average trade size = traded quantity ÷ executed trades from the raw UDiFF file. Refreshed after every daily cycle.
 
 ---
 
-### 5.3 Coordinated Pump — `coordinated_pump.py`
+## 6. L1 — Normality: what is "usual" for each stock
 
-**PFUTP basis**: Reg 4(2)(d) — advancing price by series of transactions; Reg 4(2)(e) — concealing material facts; Reg 3(b) — price manipulation.
+`app/nirikshak_ai/normality/` (NumPy only, deterministic, JSON state). Seven daily features per instrument: log return, log volume, delivery %, log turnover, intraday range, OI change, futures basis.
 
-**The manipulation pattern** (exactly what happened in PUMP-DUMP-2017-2020):
-- 200+ connected entities coordinate to buy a thinly-traded scrip
-- Each individual order stays below the 0.5% bulk deal disclosure threshold
-- Combined, they represent overwhelming one-sided demand
-- Price rises 50%, 100%, 200% over weeks or months
-- SMS campaigns launch, directing retail attention to the "high-performing" stock
-- The network sells into retail demand, price collapses
-
-**Algorithm**:
-```python
-def detect_coordinated_pump(orders, window_hours=48):
-    # Count distinct coordinated buyers within the window
-    buying_accounts = distinct_accounts_with_buy_orders(orders, window_hours)
-
-    # Compute volume surge relative to baseline
-    window_volume = sum_buy_volume(orders, window_hours)
-    baseline_volume = instrument_30d_avg_daily_volume
-    volume_surge = window_volume / baseline_volume
-
-    # Compute price appreciation in the window
-    price_change = (window_high - window_start_price) / window_start_price
-
-    # Dormancy check: flag accounts inactive for > 30 days before this activity
-    dormant_accounts = [a for a in buying_accounts if days_since_last_trade(a) > 30]
-    dormancy_score = len(dormant_accounts) / len(buying_accounts)
-
-    # Composite score
-    score = (
-        0.30 × normalize(buying_accounts, min=5) +
-        0.25 × normalize(volume_surge, min=3.0) +
-        0.25 × normalize(price_change, min=0.15) +
-        0.20 × dormancy_score
-    )
-```
-
-**Thresholds**:
-
-| Parameter | Value | Label |
-|---|---|---|
-| Min coordinated accounts | ≥ 5 | UNVALIDATED GUESS |
-| Volume surge threshold | ≥ 3× 30-day ADV | UNVALIDATED GUESS |
-| Min price appreciation | ≥ 15% in window | UNVALIDATED GUESS |
-
-> These are marked `UNVALIDATED GUESS` because no real pump-and-dump case with account-level data was available for calibration. Calibration against real exchange data is the single highest-priority accuracy improvement.
-
----
-
-### 5.4 Open Interest Manipulation — `oi_manipulation.py`
-
-**PFUTP basis**: Reg 4(2)(h) — manipulating prices of futures and options.
-
-**The manipulation pattern**: Large OI positions at a specific strike create financial incentives to pin the underlying to that strike. A dominant OI holder at the 18,000 CE strike benefits enormously if NIFTY closes near 18,000 — and has the capital to attempt to make that happen.
-
-**Algorithm — Two components**:
-
-*Component A: OI Concentration*
-```
-concentration_score(strike) = OI_at_strike / total_OI_across_all_strikes
-
-If concentration_score ≥ 0.35 AND strike is deep OTM:
-    → High suspicion (deep OTM concentration is abnormal)
-If concentration_score ≥ 0.35 AND strike is ATM:
-    → Low suspicion (natural hedging concentration at ATM)
-```
-
-*Component B: OI–IV Decoupling*
-```
-# Rapid OI increase with sharp IV decrease = naked option writing
-oi_surge = (current_OI - yesterday_OI) / yesterday_OI
-iv_change = (current_IV - yesterday_IV) / yesterday_IV
-
-If oi_surge > 0.20 AND iv_change < -0.15:
-    → OI-IV decoupling detected (unhedged writing signal)
-```
-
----
-
-### 5.5 Cash-Futures Basis Distortion — `basis_distortion.py`
-
-**PFUTP basis**: Reg 4(2)(h) — artificial basis manipulation.
-
-**The manipulation**: Futures prices should track spot prices through the cost-of-carry relationship. Sustained deviation from this theoretical fair value indicates either synthetic demand/supply manipulation or deliberate mispricing exploited for cross-market profit.
-
-**Fair value formula (recorded on every signal for audit reproducibility)**:
-```
-Fair Value = Spot × (1 + r × DTE/365)
-
-Where:
-  r   = risk-free rate (default: 6.5% RBI repo rate; configurable)
-  DTE = days to expiry of the futures contract
-```
-
-**Signal**:
-```
-basis_gap = (actual_futures_price - fair_value) / fair_value
-basis_gap_zscore = (basis_gap - rolling_30d_mean) / rolling_30d_std
-
-If |basis_gap_zscore| > 2.5:
-    → Basis distortion alert
-```
-
-Every output records the `r` value and `DTE` used so that any analyst can independently verify the fair value calculation.
-
----
-
-### 5.6 Expiry-Day Option Pinning — `option_pinning.py`
-
-**PFUTP basis**: Reg 4(2)(h) — expiry-day price manipulation.
-
-**The manipulation**: In the final 48 hours before option contract expiry, a large holder of options at a specific strike has strong financial incentive to "pin" the underlying near that strike. A ₹100 crore OI position at 18,000 CE would be worth ₹0 if NIFTY expires at 17,950 but worth significant premium if NIFTY expires at 18,050. This creates incentive to push the spot price toward 18,000.
-
-**Algorithm**:
-```
-1. Find the top-OI strike in the expiring contract
-2. Compute distance: |spot_price - top_OI_strike| / top_OI_strike
-3. Check temporal condition: within 48 hours of expiry
-4. Compute Max-Pain strike (the strike minimizing total option buyer losses)
-5. Cross-check: if spot is also near Max-Pain, natural delta hedging is a plausible explanation
-
-Pinning signal = short_distance AND near_expiry AND (high_OI_strike ≠ Max-Pain)
-```
-
-**Critical false-positive note** (built into every explanation string): Natural market-maker delta/gamma hedging near expiry can produce superficially identical spot-clustering patterns. The detector flags this explicitly and requires analyst review before escalation.
-
----
-
-## 6. Machine Learning Layer
-
-**Alert scores still come only from the rule detectors** (`score_method = "rule_only"`, `ml_anomaly_score = None`, "—" in the ML column). The earlier Isolation Forest and stage-2 classifier were removed (audit findings E10/E11) because they were trained on the detectors' own outputs.
-
-What exists instead is **Nirikshak AI's verdict learning** (build prompt Phases 3–7), written from scratch in NumPy (no ML libraries, no LLMs, no pickle):
-
-- **Labels come only from people and SEBI.** Analyst verdicts (Review Queue, or closing an alert with an outcome) and imported SEBI order outcomes go into an append-only `verdicts` table. The engine's own scores are never used as labels.
-- **Features are frozen when the alert is created** (`alert_features`): the detector features, context (liquidity, expiry distance, session time, demo flag), and the instrument's L1 peer residuals, CUSUM values and L3 anomaly score from the day before.
-- **The learners:** online logistic regression (AdaGrad) and Gaussian Naive Bayes, combined by a Hedge ensemble with Platt calibration. There is one set per pattern plus a global set, evaluated prequentially (each verdict is predicted before it is learned). A separate weak-label head learns from exchange surveillance lists and price-band cuts; it never counts as a verdict.
-- **The output is an "estimated probability an analyst/SEBI would confirm"**, with its top features, similar past cases, the knowledge-base version and the number of verdicts it learned from. A pattern shows "insufficient evidence" until it has 30 verdicts with at least 8 of each outcome. It is not a legal determination.
-- **Every change is a versioned knowledge-base event:** a verdict learned, drift detected, a threshold proposed, applied or rejected, a rollback, a freeze. The state can be rebuilt by replaying the log. A rollback writes a new event and keeps the history, and an automatic safety rollback fires if the log-loss degrades.
-- **Adaptive thresholds only propose changes.** They are based on reviewed alerts and reviewed near-misses, per liquidity/instrument segment, within fixed limits, at most 10 % per change and once a week. By default a human approves each one. Adapted values stay `UNVALIDATED_HEURISTIC`.
-
-**Status:** everything above is tested only on **synthetic verdicts**. No real analyst or SEBI verdicts have been learned yet, so there is no measured real-world performance. Whenever any learned verdict came from demo data, the UI says "Trained on synthetic/demo verdicts".
-
----
-
-## 7. Alert Lifecycle & SEBI SAR Generation
-
-### 7.1 Alert State Machine — `manager.py`
-
-```
-       ┌─────────┐
-       │  open   │ ← Alert created by detector
-       └────┬────┘
-            │ analyst reviews
-            ▼
-    ┌──────────────┐
-    │ investigating│ ← Analyst has claimed the alert
-    └──────┬───────┘
-           │ patterns confirmed
-           ▼
-     ┌───────────┐
-     │ escalated │ ← SAR draft generated; senior review required
-     └─────┬─────┘
-           │ submitted to SEBI / or cleared
-           ▼
-       ┌────────┐
-       │ closed │
-       └────────┘
-```
-
-**Deduplication**: Alerts are deduplicated on `(instrument_id, pattern_type, event_date)` with `event_date` defined as a strict `NOT NULL` trading date. Alert generation routes through atomic upsert (`create_or_update_alert`) that catches concurrent `IntegrityError` race conditions, updating `occurrences` and `last_seen_at` without duplicate insertions. Verified across 50/50 consecutive concurrent stress test runs in `tests/stress/test_concurrent_access.py`.
-
-### 7.2 Three-Tier Escalation
-
-| Tier | Score | Severity | Action | Timeline |
-|---|---|---|---|---|
-| **Tier 1** | ≥ 0.45 | ≥ Medium | Internal analyst queue assignment | Within 1 business day |
-| **Tier 2** | ≥ 0.70 | ≥ High | Supervisor review; evidence log exported | Within 2 business days |
-| **Tier 3** | ≥ 0.85 | Critical | Draft SAR generated; human sign-off mandatory | Immediate |
-
-### 7.3 Draft SAR — `sebi_report.py`
-
-**8-section dossier** matching SEBI ISD format:
-
-```
-Section 1: Reference & Filing Metadata
-  ├── Alert ID, generation timestamp, system version
-  ├── Analyst name (to be filled)
-  └── Filing classification (Suspicious Activity Report)
-
-Section 2: Target Entity & Instrument Details
-  ├── Instrument symbol, exchange, ISIN
-  ├── Instrument type (equity/F&O)
-  └── Alert window (start → end timestamps)
-
-Section 3: Alleged PFUTP Violations
-  ├── Specific regulation citations (Reg 3(a), 3(b), 4(1), 4(2)(a)-(n))
-  └── Pattern characterization in PFUTP vocabulary
-
-Section 4: Quantitative Evidence Summary
-  ├── Key metrics (volume multiples, CAR%, cancellation ratios)
-  ├── Composite anomaly score with breakdown
-  └── Statistical significance statement
-
-Section 5: Trade & Order Execution Timeline
-  ├── Chronological event log
-  └── Key inflection points highlighted
-
-Section 6: Account Network
-  ├── Accounts involved (hashed IDs)
-  ├── Coordination patterns identified
-  └── Network diagram description
-
-Section 7: Pattern Explanation & False Positive Notes
-  ├── Why this pattern was flagged
-  ├── Legitimate explanations considered and ruled out
-  └── Confidence assessment
-
-Section 8: Compliance Sign-off
-  ├── Analyst attestation
-  ├── Supervisor review
-  └── Submission checklist (SEBI SCORES portal)
-```
-
-> **NIRIKSHAK does not auto-file with SEBI.** Every draft SAR requires analyst verification and authorized compliance personnel sign-off before any submission.
-
----
-
-## 8. Security, PII & Regulatory Compliance
-
-Located in [`app/security/`](app/security/).
-
-### 8.1 Account ID Pseudonymization — `pii.py`
-
-```python
-# Dual-column architecture
-account_id:       "CLIENT_AB12345"         # raw — retained for SEBI verification
-account_id_hash:  "sha256(salt + id)"     # hashed — used in all exports & logs
-```
-
-The raw `account_id` is **never removed** — SEBI exchange verification genuinely requires the real ID. The design makes outputting raw IDs a **deliberate, logged choice** via `EVIDENCE_LOG_USE_HASHED_ID` flag, not an uncontrolled default.
-
-Salt is provided via environment variable `ACCOUNT_ID_SALT` — never hardcoded.
-
-### 8.2 Evidence Access Audit — `access_log.py`
-
-Every access to raw order/trade evidence creates an immutable record:
-
-```
-{
-  "analyst_id": "analyst_007",
-  "ip_address": "10.0.0.45",
-  "alert_id": "alert-uuid-here",
-  "reason": "SEBI investigation - Order ref: WTM/AB/2026/ISD/01",
-  "accessed_at": "2026-09-17T03:00:00Z",
-  "raw_ids_exposed": false
-}
-```
-
-### 8.3 Data Retention — `retention.py`
-
-**7-year retention** (2,555 days) — benchmarked against SEBI Stock Brokers Regulations 1992, Reg 17. Deletion is logged before execution. Dry-run mode provided for pre-execution compliance review.
-
----
-
-## 9. Harm Quantification Engine
-
-Located in [`app/harm_estimation/`](app/harm_estimation/). This is the most ethically constrained module — it can only run after SEBI has legally confirmed manipulation occurred.
-
-### 9.1 Why This Module Exists
-
-When SEBI issues a disgorgement order, it calculates what the **manipulators gained**. What is almost never calculated is what **retail investors lost** — the harm to every person who bought at an artificially inflated price (or sold at an artificially deflated one) during the manipulation window.
-
-NIRIKSHAK's harm engine fills that gap. For every retail trade that occurred during a confirmed manipulation window, it estimates:
-
-1. What price the stock *would have* traded at without manipulation (counterfactual path)
-2. How much that specific trade cost the investor relative to the counterfactual
-
-### 9.2 Academic Methodology
-
-**Primary reference**: MacKinlay, A.C. (1997). Event Studies in Economics and Finance. *Journal of Economic Literature*, 35(1), 13–39.
-
-**Test statistics**: Brown, S.J. & Warner, J.B. (1985). Using daily stock returns. *Journal of Financial Economics*, 14(1), 3–31.
-
-**Step-by-step pipeline**:
-
-```
-Step 1 — Estimation Window (200 trading days before manipulation)
-  Fit:  R_stock(t) = α + β × R_market(t) + ε(t)    [OLS, statsmodels]
-  Where: R_market = Nifty 50 (or Sensex) actual returns
-  Output: α̂, β̂, σ̂ (residual std)
-  
-  ⚠️ Estimation window must NOT overlap manipulation window —
-     contaminated estimation window is a documented methodological failure.
-
-Step 2 — Abnormal Return (each day in manipulation window)
-  AR(t) = R_stock(t) − (α̂ + β̂ × R_market(t))
-  Uses ACTUAL market returns during the event — never a flat assumption.
-
-Step 3 — Cumulative Abnormal Return
-  CAR = Σ AR(t)   for t in manipulation window
-
-Step 4 — 95% Confidence Interval (Brown & Warner 1985, Eq. 5)
-  Var(CAR) = T_event × σ̂² × (1 + 1/T_est + Σ(R_mkt_event − R̄_mkt)² / SS_mkt)
-  
-  t-stat = CAR / √Var(CAR)    [df = T_est - 2]
-  95% CI = CAR ± t_crit × √Var(CAR)
-
-Step 5 — Counterfactual Price Path
-  P_cf(t) = P_pre_event × Π(1 + E[R(s)])   for s in manipulation window
-  → P_cf_low(t), P_cf_central(t), P_cf_high(t) for each day
-
-Step 6 — Per-Trade Harm
-  buyer_harm  = (actual_price − cf_price) × qty   [positive = overpaid]
-  seller_harm = (cf_price − actual_price) × qty   [positive = under-received]
-  
-  → harm_low, harm_central, harm_high for every trade
-```
-
-### 9.3 The Hard Rules
-
-**Rule 1 — Allow-list guard** (`guards.py`):  
-The module cannot run unless the instrument is:
-- On the SEBI confirmed cases list (adjudication order exists), OR
-- Explicitly labeled synthetic (scenario ID starts with `SYNTHETIC_`)
-
-Every call is written to `guard_audit.log`. Bypass is logged at ERROR level — not silent.
-
-**Rule 2 — Ranges, never point estimates**:  
-```
-CORRECT:   "Estimated harm: ₹12L–₹18L (95% CI), central estimate ₹15L"
-INCORRECT: "Estimated harm: ₹15L"
-```
-The `format_harm_report_text()` function physically cannot produce a report without the CI bounds.
-
-**Rule 3 — Mandatory disclaimer on every output**:  
-*"This is a statistical estimate using market-model event-study methodology. It is NOT a legal or financial determination of actual harm."*
-
-### 9.4 Current Status
-
-| Test | Status |
+| Component | What it does |
 |---|---|
-| Injected CAR=+30% recovered within 95% CI | ✅ Verified |
-| Large effect statistically significant | ✅ Verified |
-| Zero-injection → CAR ≈ 0 | ✅ Verified |
-| CI widens with longer event window | ✅ Verified |
-| Guard system (allow/refuse/bypass) | ✅ Verified |
-| KIL-2019 real case execution | ⚠️ Guard-approved; blocked by BSE data gap |
-| PUMP-DUMP-2017-2020 real case | ⚠️ Guard-approved; blocked by BSE data gap |
+| **Robust baselines** | EWMA mean + EWMA of absolute deviations (MAD-style), with bias corrections and a per-feature warm-up (20 observations) |
+| **Peer groups** | Incremental k-medoids on behaviour, so a stock is compared with stocks that normally move like it; a market model is the fallback until a group is warm |
+| **Market regime** | Online k-means on market-wide features; baselines are conditioned on the regime |
+| **Seasonality** | Weekday / expiry-week / month-end effects |
+| **Quarantine** | A day that looks anomalous does not update the baseline at full weight — otherwise a slow pump would teach the model that pumping is normal (a test shows exactly this failure with quarantine off) |
+| **Scale floor and caps** | A cross-sectional floor (10 %) on each scale so a near-constant feature can't create 100σ "events"; z-scores capped at ±10, every cap logged |
+| **CUSUM persistence** | One-sided CUSUM (k = 0.5, h = 5) on volume-up, delivery-down and return-up residuals: catches a slow, persistent drift no single day reveals |
+
+Output: a `residuals` table — per instrument per day, each feature's robust z vs its own history and vs its peers, the regime, and the CUSUM values. The **Normality Explorer** screen charts a stock against its baseline bands and peer group.
 
 ---
 
-## 10. Backtest Against Real SEBI Cases
+## 7. L2 — Detectors
 
-### 10.1 What Was Done
+**11 detectors** in `app/detection/`, plus six live watchlist checks in `app/workers/detection_worker.py`. Every threshold lives in one registry ([`app/detection/threshold_registry.py`](app/detection/threshold_registry.py)) with its provenance, labelled `UNVALIDATED_HEURISTIC` — after an audit found that numbers once labelled "SEBI CASE" had no verifiable source. The exact values are not repeated here so this README cannot drift from the code.
 
-1,900+ real HTTP requests to `archives.nseindia.com` across the investigation periods of all three SEBI cases. Every request was logged. Results are in `backtest/results/`.
-
-### 10.2 The Integrity Enforcement Rule
-
-`_enforce_log_file_integrity()` in `backtest/run_backtest.py` is a hard gatekeeper:
-
-> Any result file that states a firm conclusion must reference a real, on-disk log file. Results without a `log_file` field are automatically downgraded to `VERDICT: INCONCLUSIVE`.
-
-This prevented an unverified "fetched 1,494 rows — zero matches" claim from remaining in the methodology documentation. That claim was later found to be contradicted by a simultaneous diagnostic reporting `connectivity_ok: false`. The log-file integrity rule forces every claim to have a greppable paper trail.
-
-### 10.3 Backtest Results Summary
-
-| Case | Business Days Attempted | Days Found in NSE | Verdict |
+| Detector | Data | Status | What it looks for |
 |---|---|---|---|
-| KIL-2019 (KAVIT) | 103 | **0** | UNTESTABLE — BSE-only; NSE absence log-verified |
-| PUMP-DUMP (5 scrips) | 2,695 | **0** | UNTESTABLE — BSE-only; NSE absence log-verified |
-| GIL-2003-2004 | 0 (skipped) | N/A | UNTESTABLE — pre-archive period |
+| OI manipulation (concentration + OI–IV decoupling) | Fyers option chain | **live** | One strike holding an unusual share of OI; OI growing while IV moves the "wrong" way (needs two snapshots, so from the second scan) |
+| Basis distortion | Fyers quotes + chain | **live** | Futures far from cost-of-carry fair value (`spot × (1 + r·DTE/365)`; r and DTE recorded on every signal) |
+| Option pinning | Fyers option chain | **live, near expiry** | Spot held close to the max-OI strike in the last 2 days before expiry, with max-pain cross-check |
+| Volume–delivery divergence | EOD public | **end of day** | Volume far above usual vs peers while delivery % is far below — volume that didn't change hands |
+| Bulk/block-deal round trip | EOD public | **end of day** | The same client buying and selling a scrip via disclosed deals within days |
+| Pump lifecycle | EOD public | **end of day** | A state machine per illiquid scrip: dormant → accumulation → markup → distribution → collapse, using peer residuals, upper circuits and CUSUM; the signal fires at markup, before distribution |
+| Circuit streak | EOD public | **end of day** | Repeated upper circuits in an illiquid scrip while its peers don't hit circuits |
+| Pre-announcement | EOD public | **end of day** | Abnormal return (market-model CAR t-stat) or volume before a price-sensitive announcement |
+| Spoofing / layering | order lifecycle | **synthetic only** | Cancel-heavy, oversized orders with price impact, normalised to each instrument's order-size baseline |
+| Circular trading | trades with accounts | **synthetic only** | Closed rings in the account trade graph (Johnson's algorithm) with near-zero net position |
+| Coordinated pump | orders with accounts | **synthetic only** | Many (often dormant) accounts buying one illiquid scrip at once, each below disclosure size |
 
-### 10.4 Negative Control Results
+**Live watchlist checks** (on completed daily sessions from Fyers candles): volume spike, price z-score, thin-volume pump, momentum reversal, sustained volume, OI concentration. Session dates are computed in Asia/Kolkata from the candle timestamps.
 
-90 real large-cap NSE trading days across RELIANCE, TCS, HDFCBANK, INFY, ICICIBANK:
-
-```
-RELIANCE:  18 days tested | 0 flagged  | FP rate: 0.0%
-TCS:       18 days tested | 0 flagged  | FP rate: 0.0%
-HDFCBANK:  18 days tested | 0 flagged  | FP rate: 0.0%
-INFY:      18 days tested | 0 flagged  | FP rate: 0.0%
-ICICIBANK: 18 days tested | 0 flagged  | FP rate: 0.0%
-─────────────────────────────────────────────────────
-TOTAL:     90 days tested | 0 flagged  | FP rate: 0.0%
-```
-
-The 0% false positive rate on clean large-cap data means the detector does not fire spuriously on legitimately high-volume events on liquid stocks.
+**Near-misses.** Every check whose key value reached ≥ 70 % of its firing threshold without firing is recorded in `detector_candidates` (never an alert). Analysts review a random sample in the **Near-misses** screen; confirmed near-misses are the only evidence that can make a threshold *looser*.
 
 ---
 
-## 11. Desktop App (the user interface)
+## 8. L3 — Unsupervised anomaly scoring
 
-The user interface is a native Windows app built with PySide6 (`desktop/`). The old HTML
-dashboard (`dashboard/static/`) and console (`console/`) were retired after a feature-by-feature
-parity check ([`docs/PARITY_CHECKLIST.md`](docs/PARITY_CHECKLIST.md)).
+`app/nirikshak_ai/anomaly/` — from scratch in NumPy, streaming updates, JSON state:
 
-- **Home**: open alerts, last scan (time, mode, duration), Fyers connection, scheduler state
-- **Alerts**: filterable table; detail with explanation, scores, status history and evidence log
-  (opening it is written to the evidence-access audit log); status changes follow
-  open → investigating → escalated → closed (plus open → closed and closed → open), each with a
-  reason of at least 20 characters; closing records an outcome
-  (confirmed manipulation / false positive / inconclusive); draft SAR view and .txt/.pdf export
-- **Watchlist** with live quotes and "Scan now"; **Instruments**, **Detectors**, **Backtest**,
-  **Sources**, **Audit**, **System**
-- Every table exports to CSV (File → Export, Ctrl+E); master search with "/"
-- Optional sound when a scan creates a new high or critical alert (Settings, off by default)
+- **Half-Space Trees** on the five cash-market features (AUC > 0.85 on synthetic outlier streams; ranking agrees with scikit-learn's IsolationForest in a test-only cross-check).
+- **Masked Mahalanobis distance** per peer group (missing features masked, never zero-filled), falling back to a market model until a group is warm.
+- **Per-feature attribution** on every score ("most unusual: OI change, futures basis").
+- Optional **PyTorch sequence autoencoder** behind `ENABLE_DEEP` (skipped cleanly when PyTorch isn't installed).
 
-Run it with `python -m desktop` (requirements-desktop.txt), or build `Nirikshak.exe` with
-`build_desktop.bat`.
+**How the final scoring rule was chosen.** Four ways of fusing the model outputs were compared on 20 real trading days (2024) with synthetic manipulation templates injected into real data, sized at 3σ / 5σ / 8σ of each feature's real spread. The promotion metric is medium-strength recall@100 **on the case list analysts actually see**:
 
----
-
-## 12. Demo System
-
-Located in [`demo/`](demo/). A complete demonstration pipeline that proves end-to-end functionality without requiring exchange access.
-
-| Script | Purpose | Uses Real Data? |
+| Scoring config | Case-list recall@100 (medium) | L3-only recall@100 |
 |---|---|---|
-| `generate_synthetic_orderflow.py` | Generates realistic order flows with embedded spoofing and layering | No — synthetic only |
-| `generate_trading_day.py` | Full synthetic trading day with configurable manipulation injection | No — fictional instruments |
-| `generate_watchlist_samples.py` | Sample watchlist data for all 6 detector types | No — synthetic |
-| `generate_all_detector_samples.py` | Batch generation across all pattern types | No — synthetic |
-| `build_demo.py` | Builds static stakeholder demo HTML from detection results | N/A |
-| `build_extended_demo.py` | Extended demo with SEBI case context | N/A |
-| `build_interactive_demo.py` | Interactive demo with alert drill-down | N/A |
-| `run_demo.py` | Runs the full pipeline end-to-end | No — synthetic |
-| `sentinel_stakeholder_demo.html` | Pre-built self-contained demo (no server required) | No — sample data |
+| Mean of model z | 0.74 | 0.59 |
+| **Coverage-weighted percentile (chosen)** | **0.79** | 0.47 |
+| Bonferroni specialist + CUSUM | 0.47 | 0.47 |
+| Empirical per-channel calibration | 0.50 | 0.50 |
 
-**Ethical rule — strictly enforced**:
-> Real company names (RELIANCE, TCS, HDFCBANK, etc.) appear **only** as clean negative-control baselines — proving the system doesn't flag legitimate trading. **All manipulation scenarios use clearly fictional instrument names (KAVITIND, etc.) that cannot be confused with real entities.**
+All numbers are **SYNTHETIC injections** — a regression test of the models, not real-world accuracy. Full tables, per-template results and the reasoning: [`docs/BENCHMARK_DIAGNOSIS.md`](docs/BENCHMARK_DIAGNOSIS.md).
 
 ---
 
-## 13. Data Ingestion Layer
+## 9. The daily self-adaptation loop
 
-Located in [`data/ingest/`](data/ingest/).
+`app/nirikshak_ai/daily_loop.py`, run after NSE publishes end-of-day files (scheduled, or **Daily Briefing → Run daily cycle**), at most once per date across processes:
 
-| Module | Source | What It Fetches | Format |
-|---|---|---|---|
-| `nse_bhavcopy.py` | `archives.nseindia.com` | EOD OHLCV + delivery % for all NSE EQ series | ZIP/CSV |
-| `nse_bulk_deals.py` | NSE bulk/block deal page | Large disclosed transactions (≥ 0.5% issued capital) | CSV |
-| `nse_option_chain.py` | NSE option chain API | Strike OI, IV, bid/ask, PCR — live snapshot | JSON |
-| `broker_order_stream.py` | Kite Connect WebSocket | Real-time order lifecycle events (placed/modified/cancelled/executed) | WS stream |
-| `errors.py` | — | Typed exception hierarchy | — |
+1. **Ingest + gate** today's files (a failed gate = learn nothing, keep yesterday's model).
+2. **Score** with the champion (L1 residuals, L3 anomaly), run the public-data detectors.
+3. **Adapt**: a challenger copy learns today's data.
+4. **Evaluate**: both are scored on synthetic injections into today's real data; the challenger is **rejected** if its case-list recall falls by more than 0.05, its state is corrupted, or it suddenly produces > 3× the usual number of cases.
+5. **Promote or keep**, writing a KB event either way.
+6. **Report**: the Daily Briefing (cases, regime, data quality, decision and why).
+7. **After the cycle**: refresh instrument baselines; promote the **top 20 cases into `eod_daily` alerts** (so analysts can review them and their verdicts count); learn weak labels; cluster unexplained anomalies (emerging patterns).
 
-**Exception hierarchy**:
-```
-IngestError (base)
-├── BhavcopyFetchError    (HTTP 403/500 on archive request)
-├── BhavcopyParseError    (malformed CSV/ZIP)
-├── OptionChainFetchError (NSE API failure)
-└── BrokerStreamError     (WebSocket disconnect)
-```
-
-**Hard rules — never violated**:
-- `403/500` → recorded as `FETCH_ERROR`, never silently interpolated with synthetic data
-- `404` on specific date → `NON_TRADING_DAY` (expected; market holiday)
-- NSE homepage (`www.nseindia.com`) returns `403`; access `archives.nseindia.com` directly (`200`)
-- `_INTER_FETCH_DELAY_SECONDS = 1.5` between successive archive requests to avoid rate-limiting
-- Resilient retry with exponential backoff (Phase 6) on transient errors
+Each case carries a **case priority with a layer breakdown** (detector, anomaly, AI head, weak head, persistence) and the L3 winning channel.
 
 ---
 
-## 14. API Reference
+## 10. L4 — Nirikshak AI: learning from verdicts
 
-FastAPI server with interactive OpenAPI docs at `http://127.0.0.1:8000/docs`
+An online-learning decision engine, built from scratch in NumPy (no ML libraries, no LLMs, no pickle). It is **not** a chatbot and never rewrites its own code — it changes only its knowledge and parameters.
 
-### Legacy Endpoints
+**Five non-negotiable principles**
 
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/health` | Liveness check — API + DB connectivity |
-| `POST` | `/detect/spoofing` | Run spoofing/layering detection for an instrument |
-| `GET` | `/alerts` | Paginated alert retrieval with severity/status filters |
-| `GET` | `/alerts/{id}/evidence-log` | Export raw, auditable order slice behind an alert |
+1. **Labels come only from people and SEBI** — analyst verdicts (Review Queue, or closing an alert with an outcome) and imported SEBI order outcomes, in an append-only `verdicts` table. The engine's own outputs are never labels.
+2. **Features are frozen at detection time** (`alert_features`): detector features, context (liquidity bucket, days to expiry, session time, demo flag), the instrument's L1 residuals, CUSUM values and L3 score from the day *before* the alert — no look-ahead.
+3. **Event-sourced knowledge**: the state is rebuilt by replaying the verdict log with fixed seeds; rebuilding gives bit-identical state.
+4. **Every self-change is bounded, logged and reversible.**
+5. **Every output is explainable**: probability, top contributing features, similar past cases, KB version, number of verdicts learned from.
 
-### Extended API Endpoints (`/api/`)
+**The learners.** Online logistic regression (AdaGrad, L2, NaN-masked; matches scikit-learn's SGD to 1e-6 in tests) and online Gaussian Naive Bayes (weighted Welford), combined by a **Hedge** ensemble with **online Platt** calibration — one set per pattern plus a global set, blended by verdict count. Evaluation is **prequential** (each verdict is predicted before it is learned): log-loss, Brier, precision@0.5, calibration error. **Drift**: Page-Hinkley on log-loss and ADWIN on the positive rate; on drift the learning rate is raised temporarily and the UI warns. A separate **weak-label head** learns from public signals (the scrip entering ASM/GSM or a price-band cut within 30 days) and never counts toward activation.
 
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/api/instruments` | List all monitored instruments |
-| `GET/POST` | `/api/alerts` | Full alert CRUD with extended filters |
-| `PATCH` | `/api/alerts/{id}` | Update alert status (open→investigating→escalated→closed) |
-| `POST` | `/api/alerts/{id}/escalate` | Trigger SAR draft generation + state transition |
-| `GET` | `/api/audit` | Evidence access audit log |
-| `GET` | `/api/system` | System health, data freshness, DB stats |
-| `GET` | `/api/backtest` | Backtest case catalog and results |
+**Verdict rules.** Corrections supersede (never edit); a SEBI order overrides an analyst verdict; "inconclusive" is stored but never trained on; weights analyst 1.0, SEBI final 3.0, SEBI interim 2.0; **no reviewer may hold more than 60 % of a pattern's training weight**. A pattern's model is *active* only after **30 verdicts with at least 8 of each outcome**; until then the UI shows "AI not yet trained for this pattern (n/30 verdicts)".
+
+**What the analyst sees:** *"Estimated probability an analyst/SEBI would confirm: 62% (n=140, kb v318)"* — never "confidence that a crime occurred". Whenever any learned verdict came from demo data: **"Trained on synthetic/demo verdicts."**
 
 ---
 
-## 15. Repository Structure
+## 11. L5 / L6 — Ranking and governance of self-adaptation
 
-```
-Sentinel/
-│
-├── app/                              # Core application
-│   ├── alerts/
-│   │   ├── manager.py               # Deduplication, state machine, escalation
-│   │   └── sebi_report.py           # 8-section SEBI SAR draft generator
-│   ├── api/
-│   │   ├── routes.py                # Legacy FastAPI endpoints
-│   │   ├── instruments.py           # Instrument management API
-│   │   ├── alerts_ext.py            # Extended alert API with PATCH/escalation
-│   │   ├── audit.py                 # Evidence access audit API
-│   │   ├── system.py                # System health API
-│   │   └── backtest_api.py          # Backtest results API
-│   ├── db/
-│   │   ├── models.py                # SQLAlchemy ORM: Instrument, Order, Trade, Alert
-│   │   └── session.py               # Engine & session factory
-│   ├── detection/
-│   │   ├── basis_distortion.py      # Cost-of-carry fair value deviation
-│   │   ├── circular_trading.py      # Johnson's algorithm — trade ring detection
-│   │   ├── coordinated_pump.py      # Multi-account synchronized buy burst
-│   │   ├── evidence.py              # Auditable raw evidence slice builder
-│   │   ├── oi_manipulation.py       # OI concentration + OI-IV decoupling
-│   │   ├── option_pinning.py        # Expiry-day strike pinning
-│   │   └── spoofing.py              # Liquidity-normalized spoofing/layering
-│   ├── harm_estimation/
-│   │   ├── guards.py                # Hard-coded allow-list + audit log
-│   │   ├── event_study.py           # OLS market model, AR/CAR, CI, counterfactual path
-│   │   └── trade_harm.py            # Per-trade and instrument-level harm ranges
-│   ├── ml/
-│   │   ├── features.py              # 20-dimensional versioned feature extraction
-│   │   └── scorer.py                # Rule-only weighted score (no ML model)
-│   ├── schemas/
-│   │   └── schemas.py               # Pydantic request/response validation
-│   ├── security/
-│   │   ├── access_log.py            # Evidence access audit logging
-│   │   ├── pii.py                   # Salted SHA-256 account ID hashing
-│   │   └── retention.py             # 7-year regulatory retention enforcement
-│   └── main.py                      # FastAPI entrypoint (python -m app.main)
-│
-├── backtest/                        # Real SEBI case backtesting
-│   ├── sebi_case_catalog.py         # Case definitions with verifiable SEBI order refs
-│   ├── run_backtest.py              # Integrity-enforced runner
-│   ├── case_backtest_runner.py      # Per-case detection execution
-│   ├── historical_data_puller.py    # NSE bhavcopy range fetcher
-│   ├── diagnostic_kil_2019.py       # KIL-2019 NSE absence probe
-│   ├── negative_control_runner.py   # Large-cap false-positive testing
-│   └── results/
-│       ├── KIL-2019_result.json
-│       ├── KIL-2019_diagnostic_v2.log
-│       ├── PUMP-DUMP-2017-2020_result.json
-│       ├── PUMP-DUMP-2017-2020_diagnostic_v2.log
-│       └── negative_controls.json
-│
-├── dashboard/
-│   ├── data/                        # engineering_health.json (read by the System screen)
-│   └── scripts/                     # run_and_save_health.py
-│
-├── desktop/                         # PySide6 desktop app (python -m desktop)
-│
-├── data/
-│   └── ingest/
-│       ├── broker_order_stream.py   # Kite Connect WS adapter
-│       ├── errors.py                # Typed exception hierarchy
-│       ├── nse_bhavcopy.py          # EOD OHLCV parser
-│       ├── nse_bulk_deals.py        # Bulk/block deal parser
-│       └── nse_option_chain.py      # Live option chain scraper
-│
-├── demo/                            # Synthetic demonstration pipeline
-│   ├── generate_synthetic_orderflow.py
-│   ├── generate_trading_day.py
-│   ├── generate_watchlist_samples.py
-│   ├── generate_all_detector_samples.py
-│   ├── build_demo.py
-│   ├── build_extended_demo.py
-│   ├── build_interactive_demo.py
-│   ├── run_demo.py
-│   ├── verify_demo.py
-│   ├── sentinel_stakeholder_demo.html
-│   └── sample_data/
-│
-├── docs/
-│   └── METHODOLOGY.md               # Full methodology, thresholds, validation status v0.3.0
-│
-├── tests/
-│   ├── test_ingest_phase1.py        # 30 ingestion tests
-│   ├── test_detection_phase2.py     # 19 multi-account detection tests
-│   ├── test_detection_phase3.py     # 27 derivatives detector tests
-│   ├── test_ml_phase4.py            # 29 ML feature & scoring tests
-│   ├── test_alerts_phase5.py        # 29 alert lifecycle & SAR tests
-│   ├── test_security_pii.py         # 37 PII, retention & audit tests
-│   ├── test_harm_estimation.py      # 29 harm engine tests (known-answer synthetic)
-│   ├── test_resilience.py           # Network resilience & retry tests
-│   └── stress/                      # Concurrent access & load tests
-│
-├── pytest.ini
-└── requirements.txt
-```
+**L5 fusion** (`fusion.py`): `case_priority` combines detector score, anomaly score, the verdict head (when active), the weak head and the three CUSUM channels. It starts as a transparent formula (which orders exactly like the earlier anomaly + detector rule) and, once 30 reviewed cases exist, learns weights online to maximise **precision@20** (the analyst's daily budget), moving at most 0.05 of weight per step; weights stay in [0, 1] and sum to 1. On synthetic verdicts the learned fusion beats the fixed formula on held-out data, and the CUSUM channels earn weight when persistence drives the label.
+
+**L6 governance** (`ai_service.py`, `threshold_service.py`, `knowledge_base.py`):
+
+| Mechanism | Rule |
+|---|---|
+| **Versioned knowledge base** | Every change is a numbered `kb_versions` event: verdict learned, drift, threshold proposed / applied / rejected, fusion weights changed, feature activated / retired, pattern promoted, rollback, freeze. Snapshots every 50 versions speed up rebuilds |
+| **Rollback / freeze / export** | Rollback writes a new event and keeps history; rolled-back verdicts are never silently re-learned; freeze records verdicts but learns nothing; audit export/import as JSON |
+| **Automatic safety rollback** | If log-loss over the last 50 verdicts is > 25 % worse than 50 updates earlier, learners roll back and threshold adaptation freezes |
+| **Adaptive thresholds** | Per threshold × segment (liquidity bucket × instrument type). A Beta posterior of precision proposes *stricter* when its 90 % upper bound < 0.5 with ≥ 20 reviewed alerts; ≥ 3 confirmed near-misses propose *looser*. At most 10 % per change, within fixed min/max, once per 7 days, never with < 20 reviewed samples. **Default mode: suggest — a human approves each one.** The registry file is never edited; adapted values stay `UNVALIDATED_HEURISTIC (adapted from N verdicts)` |
+| **Feature library** | A fixed catalogue of 23 derived features (5-day means, maxima, lags of L1 residuals); features are activated or retired by mutual information with verdicts, **only from the catalogue**, at most 2 changes a week |
+| **Emerging patterns** | Weekly clustering of cases with high L3 anomaly that **no** rule detector explains; a cluster seen in ≥ 3 weeks with ≥ 5 members becomes a candidate. Only a human can name and promote it (it then gets its own learner and its matches become alerts) or dismiss it |
 
 ---
 
-## 16. Getting Started
+## 12. Alerts, SAR drafts, security and the harm engine
 
-### Prerequisites
-- Python 3.11+
-- SQLite (default, local development) or PostgreSQL (production)
-- Git
+**Alert lifecycle** (`app/alerts/manager.py`): open → investigating → escalated → closed (plus open → closed, closed → open), every change with a reason of ≥ 20 characters; closing records an outcome (confirmed manipulation / false positive / inconclusive) that becomes an analyst verdict. Alerts are deduplicated on `(instrument, pattern, event_date)` with an atomic upsert (50/50 concurrent stress runs pass). Three escalation tiers by score (≥ 0.45 / ≥ 0.70 / ≥ 0.85).
 
-### Installation
+**Draft SAR** (`sebi_report.py`): an 8-section dossier (reference, entity and instrument, PFUTP regulation references, quantitative evidence, timeline, accounts, pattern explanation and false-positive notes, sign-off) for view and .txt/.pdf export. **NIRIKSHAK never files anything with SEBI**; every draft needs human sign-off. PFUTP clause text appears only in the SAR export, never in alert rows.
+
+**Security and privacy** (`app/security/`): salted SHA-256 account pseudonymisation for logs and exports; every evidence access audited (who, when, why); 7-year retention with logged deletions; the Fyers secret is read from `.env` only and never shown or stored in settings; a pre-commit scanner blocks committed secrets. In live mode a guard refuses to write synthetic or test symbols, and the test suite always runs against a throw-away database with no access to the real broker token.
+
+**Harm quantification** (`app/harm_estimation/`) — runs only for cases on a hard-coded allow-list of SEBI-confirmed manipulation (or `SYNTHETIC_` scenarios); every call is audit-logged. Method: MacKinlay (1997) market-model event study — OLS over a 200-day estimation window that never overlaps the event, abnormal returns with actual market returns, CAR with a 95 % confidence interval (Brown & Warner 1985), a counterfactual price path, and per-trade harm **ranges** (the code cannot print a central estimate without its interval). Implemented in NumPy and checked against recorded SciPy/statsmodels results. Injected CAR = +30 % is recovered inside its 95 % CI in tests. Real-case runs (KIL, Mauria Udyog) are guard-approved but blocked by the BSE data gap.
+
+**Backtest against the real SEBI cases** (`backtest/`): 1,900+ real archive requests, every claim tied to an on-disk log (results without a log file are automatically downgraded to INCONCLUSIVE). All three cases: **UNTESTABLE** on NSE data (BSE-only or pre-archive). Negative control: 90 real large-cap trading days (RELIANCE, TCS, HDFCBANK, INFY, ICICIBANK), 0 flagged by the OHLCV detectors. See [`backtest/REPORT.md`](backtest/REPORT.md).
+
+---
+
+## 13. Measured results
+
+Every number here comes from a generated report; none is typed by hand.
+
+### Real-data replay — **partial** ([`docs/REAL_DATA_RUN.md`](docs/REAL_DATA_RUN.md))
+Public NSE data 2024-01-01 → 2026-11-27 is backfilled (716 CM days, 590 F&O days, 734 delivery days). The full replay stopped after **236 trading days (2024-01-01 → 2024-12-16)** on low memory; it predates later fixes and must be re-run fresh. From those days: challenger **promoted 224 / rejected 12** (all for the case-volume check); median **57 cases/day** above the case threshold (list capped at 20); median cycle **8.1 s**; detector signals: volume–delivery divergence 7,895, circuit streak 4,185, pump lifecycle 217, bulk-deal round trip 0 and pre-announcement 0 (no history for those sources). **Two issues the partial run exposed and the report states openly:** top cases with anomaly z of 70–160 driven by OI-change/basis features that only appear from October 2024 (a model artifact of a feature appearing, not real 70σ events), and a synthetic benchmark recall@20 of 0.00 on those days. Later commits added the per-feature warm-up, scale floor and z-cap aimed at exactly this; the re-run will show whether they worked. **No case in the report has been reviewed; none is a finding.**
+
+### Synthetic benchmark — section 8 and [`docs/BENCHMARK_DIAGNOSIS.md`](docs/BENCHMARK_DIAGNOSIS.md)
+
+### Order-level (T3) code path on synthetic order flow ([`docs/SCALE_TEST.md`](docs/SCALE_TEST.md))
+Laptop (12 logical CPUs), 40 instruments × 6 windows = 10,368 events through the in-process event bus into the spoofing, pump and circular detectors: **~67,000 events/s** sustained; window detection latency p50 0.52 ms, p95 0.80 ms; 24 of 24 injected patterns of each type flagged. **SYNTHETIC** — it measures the code path on this machine, not detection quality.
+
+### Live market check (30 Nov 2026)
+With a valid Fyers session: quotes parse correctly (a recorded response is a test fixture), daily candles are stamped 00:00 UTC and intraday candles 03:45–09:45 UTC, and all session dates map to the correct IST date.
+
+---
+
+## 14. The desktop app
+
+A native Windows app (`desktop/`, PySide6 + pyqtgraph, no web views). Run `python -m desktop`, or build `Nirikshak.exe` with `build_desktop.bat`. Settings and the database live in `%APPDATA%\Nirikshak\`.
+
+| Screen | What it shows |
+|---|---|
+| **Home** | Open alerts by severity, last scan, detectors on real data (8 of 11), instruments; **review queue, AI state, daily cycle, market-data freshness, near-misses to review** (each tile opens its screen); Fyers session, Scan now, priority alerts, scan history, highest-scoring instruments |
+| **Watchlist** | Live quotes (LTP, change, volume) and Scan now |
+| **Alerts** | Filter by pattern, severity, status and **source**; detail with explanation, scores, AI estimate, status history, evidence log (audited), draft SAR |
+| **Instruments / Detectors / Backtest / Sources / Audit / System** | Instrument baselines; all 11 detectors with live / end-of-day / synthetic-only status and thresholds; SEBI case backtest; data-source health and last successful fetch; evidence-access log; database, scheduler and the last recorded test run (from `docs/STATUS.md`) |
+| **Normality** | A stock's features against its baseline bands and peer group |
+| **Daily Briefing / Model Lab** | Today's ranked case list with layer breakdown, regime, data quality, promote/reject decision; champion vs challenger over time |
+| **Review Queue** | Open alerts without a verdict — **"Most uncertain first"** (best for teaching the AI) or **"Most urgent first"** (case priority); explanation, top features, similar cases; keys 1/2/3 write a verdict |
+| **Near-misses** | Random sample of checks that almost fired (live, end-of-day, derivative) to review |
+| **SEBI Import** | CSV of SEBI order outcomes → preview matches and unmatched rows → write verdicts |
+| **AI Knowledge** | KB timeline, diff between versions, rollback, freeze, export (all confirmed) |
+| **Threshold Proposals** | Pending changes with evidence and posterior; approve / reject; base vs adapted values |
+| **AI Health** | Verdicts per pattern, active models, ensemble weights, metrics with their verdict window, calibration curve (0–1 axes), drift and safety-rollback warnings, fusion weights |
+| **Emerging Patterns** | Candidate clusters of unexplained anomalies; name-and-promote or dismiss |
+
+Honesty rules are enforced by `tests/test_desktop_honesty.py` over every user-visible string: no fabricated metrics, no "confidence" wording, "Rule Score" never presented as a probability, legacy ML scores shown as "— (removed legacy model)", demo data labelled SAMPLE DATA, AI text always with its verdict count.
+
+---
+
+## 15. Getting started
+
+**Requirements:** Windows (the desktop app; the backend also runs on Linux/macOS), Python 3.11, ~8 GB RAM.
 
 ```bash
 git clone https://github.com/mayurpatil10001/Sentinel-.git
 cd Sentinel
-
 python -m venv .venv
-
-# Windows
-.venv\Scripts\activate
-# Linux / macOS
-source .venv/bin/activate
-
-# Core dependencies (FastAPI, SQLAlchemy, etc.)
+.venv\Scripts\activate                     # Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
-
-# Optional broker SDKs (Fyers API v3, Zerodha Kite Connect)
-pip install -r requirements-brokers.txt
-
-# Optional desktop app (PySide6 / Qt)
-pip install -r requirements-desktop.txt
+pip install -r requirements-desktop.txt    # desktop app
+pip install -r requirements-brokers.txt    # optional: Fyers / Kite SDKs
 ```
 
-### Desktop app (Phase 1 skeleton)
+**`.env`** in the project root (never committed):
 
 ```bash
-python -m desktop
-```
-
-Opens the native window: a sidebar with the 9 screens (stubs until Phase 2) and a status bar showing LIVE/DEMO, Fyers login state, last scan, scheduler state and the database path. The scheduler is **off** when the app opens; use the Start/Stop button in the status bar, or turn on "Auto-start scheduler" in Settings. If the API server and the desktop app share a database, only one of them runs scheduled scans; the other shows "Scheduler running in another process". Settings and the database live in `%APPDATA%\Nirikshak\`. The Fyers secret is read from `.env` only.
-
-### Environment Configuration
-
-Create a `.env` file in the project root:
-
-```bash
-# Required: cryptographic salt for account ID pseudonymization
-ACCOUNT_ID_SALT=your-cryptographic-salt-here-minimum-32-chars
-
-# Optional: Fyers API v3 configuration for live surveillance
-FYERS_APP_ID=your_fyers_app_id
-FYERS_SECRET_ID=your_fyers_secret_id
+ACCOUNT_ID_SALT=<long random secret>          # pseudonymisation of account IDs
+FYERS_APP_ID=<your app id>                    # optional: live data
+FYERS_SECRET_ID=<your secret>                 # read from .env only, never shown in the app
 FYERS_REDIRECT_URI=https://trade.fyers.in/api-login/redirect-uri/index.html
-# Token storage path defaults to ~/.sentinel/fyers_token.json (never committed)
-SENTINEL_TOKEN_PATH=~/.sentinel/fyers_token.json
-
-# Required for the HTTP API's state-changing endpoints (and evidence/audit reads):
-# any long random string; clients send it as the X-API-Key header. Unset → 503.
-SENTINEL_API_KEY=make-up-a-long-random-string
-
-# Optional: Zerodha Kite Connect for broker order stream
-KITE_API_KEY=your_api_key
-KITE_ACCESS_TOKEN=your_access_token
+SENTINEL_API_KEY=<long random string>         # required by the HTTP API's state-changing endpoints
 ```
 
-> **Security note**: Never commit the `.env` file. Add it to `.gitignore`. The `ACCOUNT_ID_SALT` value must be treated as a secret — it protects the pseudonymization of client account identifiers.
-
-### Running the Demo (No Exchange Access Needed)
+**Run**
 
 ```bash
-# Generate synthetic order flow and run detection pipeline
-python demo/run_demo.py
-
-# Build the interactive stakeholder demo
-python demo/build_interactive_demo.py
-
-# Open the pre-built demo (Windows)
-start demo/sentinel_stakeholder_demo.html
-# macOS
-open demo/sentinel_stakeholder_demo.html
+python -m desktop                                   # the app (log in to Fyers from the app)
+python -m app.ingest.backfill --from 2024-01-01 --to today   # public NSE data → var/nirikshak/
+python -m app.main                                  # optional headless API on 127.0.0.1:8000 (/docs)
+python demo/run_demo.py                             # synthetic end-to-end demo, no exchange access
 ```
 
-### Running the API Server
+In the app's **Settings**: reviewer name (recorded on verdicts), market data folder (defaults to the backfill in `var/nirikshak` when present), scan interval, live/demo mode. The app keeps its own models beside its database and never writes into the replay's outputs; when a finished replay exists it offers once to copy the replay's champion model.
 
-```bash
-python -m app.main          # headless API on 127.0.0.1:8000 (PORT to change)
+**Real-data replay** (long; run overnight):
 
-# OpenAPI docs: http://127.0.0.1:8000/docs
-# The user interface is the desktop app: python -m desktop
+```bat
+cd /d D:\Sentinel
+set NIRIKSHAK_DATA_DIR=D:\Sentinel\var\nirikshak
+set DATABASE_URL=sqlite:///D:/Sentinel/var/real_run_alerts.db
+.venv\Scripts\python -m tools.real_data_replay --fresh
+.venv\Scripts\python -m tools.real_data_report
 ```
 
-### Running the Backtest (Real NSE Data)
-
-```bash
-# Runs against real SEBI cases — makes ~1,900 HTTP requests to NSE archives
-python -m backtest.run_backtest
-
-# Outputs to backtest/results/
-```
+Other tools: `tools/t3_replay.py --write` (synthetic scale test), `tools/benchmark_diagnosis.py` + `tools/diagnosis_summary.py` (scoring comparison), `tools/regen_status.py` (STATUS.md from a real test run).
 
 ---
 
-## 17. Test Suite
-
-The latest measured test run (command, pass count, duration) is recorded in [`docs/STATUS.md`](docs/STATUS.md), generated from real `pytest` output. Counts are not typed by hand here.
+## 16. Tests
 
 ```bash
-# Full suite
-pytest tests/ -q --tb=short
-
-# Specific suites
-pytest tests/test_alert_rate_noise.py -v
-pytest tests/test_desktop_honesty.py -v
-pytest tests/test_harm_estimation.py -v
-pytest tests/test_detection_phase2.py -v
-
-# Stress / concurrency tests
-pytest tests/stress/ -v
-
-# With coverage
-pytest --cov=app --cov-report=html
+pytest tests/ -q -n auto -m "not slow"     # fast suite (between changes)
+pytest tests/ -q -n auto                   # per-commit suite
+pytest tests/ -q -m nightly -n 2           # the two 60-day replay tests
+pytest tests/ -q -m live                   # real network calls (deselected by default)
 ```
 
-| Test File | What It Tests |
+The latest measured run (command, counts, duration) is in [`docs/STATUS.md`](docs/STATUS.md), generated by `tools/regen_status.py` from real pytest output. Notable suites:
+
+| Area | Tests |
 |---|---|
-| `test_alert_rate_noise.py` | False-alert rate on 300 heavy-tailed noise series ($\le 5\%$ budget, verified at 4.3%), pump sensitivity |
-| `test_desktop_honesty.py` | UI honesty guards for every desktop string (ported from the retired HTML dashboard tests) |
-| `test_phase7_requirements.py` | Package dependency resolution, split broker SDK requirements, version constraint safety |
-| `test_phase8_backtest.py` | Backtest runner execution with synthetic OHLCV baseline (>0 symbol-days verified) |
-| `test_repo_cleanliness.py` | Git working tree cleanliness regression assertion after test suite execution |
-| `test_security_secrets.py` | Automated scanner ensuring no live tokens, secrets, or broker IDs are committed |
-| `test_security_pii.py` | Salted SHA-256 pseudonymization, dual-column storage, evidence audit log, 7-year retention |
-| `test_alerts_phase5.py` | Alert state machine, NOT NULL event_date deduplication, draft SAR generation |
-| `test_detection_phase2.py` | Multi-account buy bursts, circular trade rings (Johnson's cycles) |
-| `test_detection_phase3.py` | Derivatives manipulation (OI concentration, IV decoupling, basis distortion, option pinning) |
-| `test_phase3_derivative_detectors.py` | Additional derivative detector unit coverage |
-| `test_phase1_detection.py` | OHLCV price z-score, volume spike, and momentum reversal units |
-| `test_phase4_provenance.py` | Threshold registry provenance, UNVALIDATED_HEURISTIC enforcement |
-| `test_phase5_reports.py` | SEBI format draft SAR generation and compliance sign-off structure |
-| `test_harm_estimation.py` | MacKinlay OLS market model, 95% CI CAR recovery, allow-list guardrails |
-| `test_ingest_phase1.py` | Ingestion exception hierarchy, bhavcopy parsing, option chain normalization |
-| `test_ml_phase4.py` | Feature vector versioning, rule-only scoring |
-| `test_resilience.py` | Network backoff, circuit breaking, database retry mechanisms |
-| `stress/test_concurrent_access.py` | Multi-threaded concurrent alert upsert race conditions (passes 50/50 runs) |
-| `stress/test_database_failure.py` | Rollback safety, connection interruption, atomic transaction commits |
-| `stress/test_detector_edge_cases.py` | Illiquid, zero-volume, single-trade, and NaN mathematical edge cases |
-| `stress/test_malformed_data.py` | Corrupt JSON, truncated responses, malformed CSV protection |
-| `stress/test_ingestion_volume.py` | High-volume order stream throughput and memory safety |
+| Honesty of every UI string | `test_desktop_honesty.py` |
+| Noise budget (≤ 5 % false alerts on 300 heavy-tailed noise series; measured 4.3 %) | `test_alert_rate_noise.py` |
+| L1 normality, quarantine, missing ≠ zero | `test_normality_*`, `test_missing_not_zero.py` |
+| L3 anomaly, benchmark sizing, specialist/CUSUM, empirical calibration | `test_anomaly_phase_e.py`, `test_benchmark_sizing.py`, `test_specialist_cusum.py`, `test_empirical_calibration.py` |
+| Daily loop: champion/challenger, deterministic replay, memory flat over cycles | `test_daily_loop_phase_f.py`, `test_daily_cycle_*` |
+| Nirikshak AI phases 3–7, fusion, emerging patterns, feature library | `test_ai_phase3…7.py`, `test_fusion_phase_g.py`, `test_phase_h.py` |
+| Near-misses, eod_daily alerts, live-test fixes, IST session dates | `test_near_miss_eod.py`, `test_eod_daily_alerts.py`, `test_live_findings_2026_11_30.py`, `test_session_dates_ist.py` |
+| Harm engine known-answer tests | `test_harm_estimation.py` |
+| Security: secrets, PII, retention | `test_security_secrets.py`, `test_security_pii.py` |
+| Concurrency, DB failure, malformed data | `tests/stress/` |
 
-### Known-Answer Validation (Harm Engine)
+---
 
-The `TestCARKnownAnswer` class uses the "inject known effect, verify recovery" standard (MacKinlay 1997, Section 3.3):
+## 17. Repository structure
 
-```python
-# Inject a known CAR=+30% into 20 trading days of synthetic data
-# with true_alpha=0.0001, true_beta=1.05, residual_vol=0.8%
-
-result = run_event_study(stock_with_30pct_injection, market, event_start, event_end)
-
-assert result.car_low <= 0.30 <= result.car_high  # ✅ Passes
-assert result.significant_at_95                    # ✅ Passes
-assert result.car_low > 0                          # ✅ Passes (CI entirely positive)
+```
+Sentinel/
+├── app/
+│   ├── alerts/              lifecycle, dedup, escalation, draft SAR
+│   ├── api/                 FastAPI routes (headless server)
+│   ├── db/                  SQLAlchemy models, additive migrations
+│   ├── detection/           11 detectors, threshold registry, near-miss capture, evidence slices
+│   ├── harm_estimation/     allow-list guard, NumPy event study, per-trade harm ranges
+│   ├── ingest/              public NSE sources, quality gate, holidays, resumable backfill
+│   ├── nirikshak_ai/
+│   │   ├── normality/       L1: baselines, peers, regime, seasonality, quarantine, CUSUM
+│   │   ├── anomaly/         L3: Half-Space Trees, Mahalanobis, optional deep autoencoder
+│   │   ├── learners/        L4: logistic, Naive Bayes, Hedge, Platt
+│   │   ├── daily_loop.py    champion/challenger cycle      benchmark.py   synthetic injections
+│   │   ├── engine.py        verdict-learning engine        fusion.py      L5 case priority
+│   │   ├── drift.py  metrics.py  case_memory.py  thresholds.py  knowledge_base.py
+│   │   └── feature_library.py  emerging.py  schema.py  explain.py
+│   ├── platform/            ports, laptop adapters, cluster stubs, profiles
+│   ├── security/            PII hashing, evidence-access audit, retention
+│   ├── services/            all business logic used by the app and API
+│   └── workers/             live watchlist detection worker
+├── backtest/                real SEBI-case backtest with log-file integrity rule
+├── config/                  profiles, daily loop, Nirikshak AI, NSE sources
+├── data/ingest/             Fyers adapter, NSE bhavcopy/option-chain parsers, resilience
+├── demo/                    synthetic order flow and demo pipeline
+├── desktop/                 PySide6 app: views, widgets, settings, workers
+├── docs/                    STATUS, PROGRESS, METHODOLOGY, REAL_DATA_RUN, BENCHMARK_DIAGNOSIS,
+│                            SCALE_TEST, ARCHITECTURE_CLUSTER, NSE_ACCESS_LIMITATIONS, …
+├── tests/                   ~900 tests (+ stress/, fixtures/)
+├── tools/                   real-data replay/report, benchmark diagnosis, T3 replay, STATUS generator
+├── NIRIKSHAK_BUILD_PROMPT.md       NIRIKSHAK_AI_ARCHITECTURE.md       NIRIKSHAK_JKL_SPEC.md
+└── requirements*.txt  build_desktop.bat  pytest.ini
 ```
 
 ---
 
-## 18. Design Principles
+## 18. Design principles
 
-These are not aspirational — they are enforced in code.
+Enforced in code and tests, not aspirational:
 
-### 1. No Silent Fallbacks
-`403` on NSE archive → `BhavcopyFetchError`. `404` on a date → `NON_TRADING_DAY`. Nothing is silently replaced with synthetic data. Ever.
-
-### 2. Order-Level Primacy
-The `Alert` table references `evidence_log_ref` pointing to the raw order/trade slice used for detection. An alert with no evidence backing cannot be created.
-
-### 3. Log-File Integrity Enforcement
-`_enforce_log_file_integrity()` in `backtest/run_backtest.py` — any result claiming a firm conclusion without a greppable log file is automatically downgraded to `VERDICT: INCONCLUSIVE`. This caught and corrected an unverified claim that 1,494 NSE rows were fetched when the simultaneous diagnostic reported `connectivity_ok: false`.
-
-### 4. No Implied Accusations Against Real Companies
-The harm estimation module's allow-list is hard-coded — not configurable in a settings file. Adding a new SEBI case requires editing `guards.py` with a real, citable SEBI adjudication/final order reference. The `SYNTHETIC_` prefix rule enforces that fictional scenarios can never be confused with real findings.
-
-### 5. Honest Threshold Labeling
-Every detection threshold is labeled one of:
-- `HEURISTIC` — informed estimate based on SEBI case review
-- `UNVALIDATED GUESS` — not calibrated against any real data
-
-No threshold is ever presented as empirically validated unless it has been calibrated against confirmed cases.
-
-### 6. CI Ranges Always Travel With Central Estimates
-`format_harm_report_text()` in `trade_harm.py` is structured so that the central harm estimate cannot be printed without the CI bounds on the same line. There is no `print_harm_central()` function.
-
-### 7. Bypass Is Logged, Not Silent
-`bypass_guard=True` in `guards.py` logs `ERROR` to Python logging and writes to `guard_audit.log`. It cannot be set without creating a visible paper trail. This is by design — the paper trail is the whole point.
+1. **Honest about data.** Nothing is silently replaced with synthetic data; a failed fetch is an error, a missing value stays missing. Synthetic results are labelled synthetic everywhere.
+2. **Every claim has a paper trail.** STATUS numbers come from real test runs; reports are generated from stored results; backtest conclusions need an on-disk log.
+3. **Thresholds are heuristics until proven.** One registry, every value `UNVALIDATED_HEURISTIC`, changed only by approved, bounded, logged proposals.
+4. **The machine learns only from people and SEBI**, never from its own outputs; features are frozen at detection time.
+5. **Every self-change is versioned and reversible**, and the system rolls itself back when it gets worse.
+6. **No implied accusations.** Alerts are outliers for review; harm estimates run only on SEBI-confirmed cases and always carry confidence intervals; demo scenarios use fictional names.
+7. **Privacy by default.** Pseudonymised IDs, audited evidence access, secrets only in `.env`, tests isolated from real data and credentials.
+8. **No black boxes.** NumPy models written from scratch with JSON state — no pickle, no LLM, no pretrained weights.
 
 ---
 
-## 19. Limitations & What Comes Next
+## 19. How it was built
 
-### Current Limitations
+The project was built in phases, each ending with a passing test suite, a commit and an entry in [`docs/PROGRESS.md`](docs/PROGRESS.md):
 
-| Limitation | Impact | Path to Fix |
+| Phase | What it added |
+|---|---|
+| 0–2 | Bug fixes from an external audit (14 findings, [`docs/STATUS.md`](docs/STATUS.md)); service layer; native desktop app at feature parity with the retired HTML dashboard |
+| A–B | Ports/adapters/profiles; public NSE ingestion, market store, quality gate, backfill |
+| C | L1 normality layer and Normality Explorer |
+| D | Five public-data detectors (noise-tested) |
+| E | L3 unsupervised anomaly; NSE holiday download |
+| F | Daily loop, champion/challenger, synthetic benchmark, Daily Briefing, Model Lab |
+| Fixes | Memory-flat daily cycles, F&O gate, missing ≠ zero, warm-up, scale floor, benchmark redesign, four-way scoring comparison |
+| 3–7 | Nirikshak AI: frozen features and verdicts, online learners, engine with drift, adaptive thresholds and versioned KB, AI desktop screens |
+| G–I | L5 fusion, emerging patterns + feature library, cluster design + T3 scale test |
+| After | Near-misses for all detectors, Review Queue ordering, daily cases → `eod_daily` alerts, live-market fixes (quotes, baselines, data folder, leak guard), IST session dates |
+
+The next specification, [`NIRIKSHAK_JKL_SPEC.md`](NIRIKSHAK_JKL_SPEC.md) (entity networks from disclosures, a case library from SEBI orders, playbook forecasting), is written but not started.
+
+---
+
+## 20. Limitations and what comes next
+
+| Limitation | Effect | Path forward |
 |---|---|---|
-| BSE data pipeline missing | All confirmed SEBI cases are BSE-only; backtesting blocked | Build `bse_bhavcopy.py` fetcher |
-| No account-level public data | Full circular trading and pump detectors cannot be validated | Formal NSE/BSE data agreement or SEBI integration |
-| Detection thresholds unvalidated | False positive/negative rates unknown for real manipulation | Calibrate against labeled exchange data |
-| Historical option chain OI not archived | OI manipulation and pinning detectors cannot be backtested | No public solution; requires real-time archive building |
-| Historical order books not public | Spoofing detector cannot be backtested | No public solution; requires exchange integration |
-| Single-instrument event study only | Harm engine cannot handle portfolio-level manipulation | Extend to cross-sectional method (MacKinlay 1997, §4.4) |
-
-### The Two Fixes That Would Change Everything
-
-**Fix 1: BSE Bhavcopy Fetcher** (1–2 weeks of engineering)
-- Source: `www.bseindia.com/download/BhavCopy/Equity/EQ_DDMMYYYY_CSV.ZIP`
-- Impact: Immediately makes KIL-2019 (113% price manipulation, adjudication confirmed) testable for price/volume anomaly signals
-- Impact: Immediately enables harm estimation run for both confirmed SEBI cases
-
-**Fix 2: NSE/BSE Formal Data Agreement**
-- Source: Exchange data licensing program / SEBI integration pathway
-- Impact: Unlocks account-level historical trade data → full validation of circular trading and pump detectors
-- Impact: Transforms NIRIKSHAK from "validated on synthetic data" to "validated on real manipulation cases"
-
-### Roadmap
-
-```
-Current State
-└── Phase 9: BSE bhavcopy fetcher + ISIN symbol resolution
-    └── Phase 10: First real case harm estimation (KIL-2019 on BSE data)
-        └── Phase 11: Formal data agreement / exchange integration
-            └── Phase 12: Full detector calibration on labeled real cases
-                └── Phase 13: Production deployment with live exchange feed
-```
+| No real verdicts yet | The AI is untrained on real reviews; fusion and thresholds still run on their fixed starting values | Review the `eod_daily` and live alerts in the Review Queue; import SEBI order outcomes |
+| Real-data replay is partial and predates later fixes | No full-period evidence yet that the L1/L3 fixes removed the feature-appearance artifact | Re-run `tools.real_data_replay --fresh`, then the report |
+| BSE data missing | All three motivating SEBI cases are untestable | A BSE bhavcopy fetcher |
+| No account-level or order-book data | Spoofing, circular trading and coordinated pump run on synthetic data only | Exchange/SEBI data access (the cluster design is ready for it) |
+| Historical option chains and some public sources have no archive | OI/pinning can't be backtested; bulk/block deals and ASM/GSM history start from the backfill date | Archive forward from now |
+| Thresholds unvalidated | Real false-positive / false-negative rates are unknown | Reviewed alerts + near-misses feed the adaptive-threshold proposals |
+| Laptop resources | ~8 GB RAM limits replay length and parallel tests | Run the replay overnight; tests run with fewer workers |
 
 ---
 
-## 20. References & Citations
+## 21. References
 
-### Regulatory Framework
-1. SEBI Act, 1992 — Sections 11B, 12A — https://www.sebi.gov.in/legal/acts/
-2. SEBI (Prohibition of Fraudulent and Unfair Trade Practices) Regulations, 2003 — Regulations 3, 4 — https://www.sebi.gov.in/legal/regulations/
-3. SEBI Circular ISD/CIR/RR/AML/2/06 (2006) — Prevention of Market Abuse
-4. SEBI Circular SEBI/HO/ISD/ISD_OAED/P/CIR/2022/155 — ASM/GSM Framework
-5. SEBI Stock Brokers Regulations, 1992 — Regulation 17 (Record Retention)
-6. Securities Contracts (Regulation) Act, 1956 — Section 12A
+**Regulation:** SEBI Act 1992 (ss. 11B, 12A); SEBI (Prohibition of Fraudulent and Unfair Trade Practices) Regulations 2003, Regs 3–4; SEBI Circular ISD/CIR/RR/AML/2/06; SEBI ASM/GSM framework circulars; SEBI Stock Brokers Regulations 1992 (record retention); SCRA 1956 s. 12A.
 
-### SEBI Enforcement Orders (All Publicly Verifiable)
-7. SEBI Adjudication Order — Kavit Industries Limited, February 28, 2025 — Search "Kavit Industries" at sebi.gov.in/enforcement/orders.html
-8. SEBI Ex Parte Ad Interim Order — Mauria Udyog / Hanif Shekh cluster, June 19, 2023 — Search "Mauria Udyog" or "Hanif Shekh"
-9. SEBI Adjudication Order — Gravity India Limited (ORDER/SBM/KL/2021-22/15788), March 31, 2022
+**SEBI orders (public):** Kavit Industries Ltd, adjudication order 28 Feb 2025 · Mauria Udyog / Hanif Shekh cluster, ex-parte ad-interim order 19 Jun 2023 · Gravity India Ltd, ORDER/SBM/KL/2021-22/15788, 31 Mar 2022.
 
-### Academic References
-10. **MacKinlay, A.C. (1997).** Event Studies in Economics and Finance. *Journal of Economic Literature*, 35(1), 13–39.
-11. **Brown, S.J. & Warner, J.B. (1985).** Using daily stock returns: The case of event studies. *Journal of Financial Economics*, 14(1), 3–31.
-12. **Liu, F.T., Ting, K.M. & Zhou, Z.H. (2008).** Isolation Forest. *Proceedings of ICDM 2008*, 413–422.
-13. **Aggarwal, R.K. & Wu, G. (2006).** Stock market manipulations. *Journal of Business*, 79(4), 1915–1953.
-14. **Aitken, M., Cumming, D. & Zhan, F. (2015).** Exchange trading rules, surveillance and suspected insider trading. *Journal of Banking & Finance*, 52, 220–235.
-15. **Comerton-Forde, C. & Putniņš, T.J. (2015).** Stock price manipulation: Prevalence and determinants. *Review of Finance*, 19(4), 1493–1520.
-16. **Ni, S.X., Pearson, N.D. & Poteshman, A.M. (2005).** Stock price clustering on option expiration dates. *Journal of Financial Economics*, 78(1), 49–87.
-17. **Budhiraja, Gupta & Pathak (2025).** Buyback Abnormal Returns in Indian Markets. SSRN Working Paper.
-18. **Johnson, D.B. (1975).** Finding all the elementary circuits of a directed graph. *SIAM Journal on Computing*, 4(1), 77–84. *(Basis for circular trading detection algorithm.)*
+**Methods:**
+MacKinlay (1997) *Event Studies in Economics and Finance*, J. Econ. Lit. 35(1) ·
+Brown & Warner (1985) *Using daily stock returns*, J. Fin. Econ. 14(1) ·
+Johnson (1975) *Finding all the elementary circuits of a directed graph*, SIAM J. Comput. 4(1) ·
+Tan, Ting & Liu (2011) *Fast anomaly detection for streaming data* (Half-Space Trees), IJCAI ·
+Liu, Ting & Zhou (2008) *Isolation Forest*, ICDM ·
+Page (1954) *Continuous inspection schemes* (CUSUM / Page-Hinkley), Biometrika ·
+Bifet & Gavaldà (2007) *Learning from time-changing data with adaptive windowing* (ADWIN), SDM ·
+Freund & Schapire (1997) *A decision-theoretic generalization of on-line learning* (Hedge), JCSS ·
+Duchi, Hazan & Singer (2011) *Adaptive subgradient methods* (AdaGrad), JMLR ·
+Platt (1999) *Probabilistic outputs for support vector machines* ·
+Aggarwal & Wu (2006) *Stock market manipulations*, J. Business 79(4) ·
+Comerton-Forde & Putniņš (2015) *Stock price manipulation: prevalence and determinants*, Rev. Finance 19(4) ·
+Ni, Pearson & Poteshman (2005) *Stock price clustering on option expiration dates*, J. Fin. Econ. 78(1) ·
+Aitken, Cumming & Zhan (2015) *Exchange trading rules, surveillance and suspected insider trading*, J. Bank. Fin. 52.
 
 ---
 
-## License
+MIT License — see [LICENSE](LICENSE).
 
-MIT License — see [LICENSE](LICENSE) for details.
-
----
-
-<div align="center">
-
-**Built to protect retail investors in Indian capital markets.**  
-*One confirmed SEBI case at a time.*
-
-**[View the Methodology →](docs/METHODOLOGY.md)** | **[View the Backtest Report →](backtest/REPORT.md)** | **[Open the Demo →](demo/sentinel_stakeholder_demo.html)**
-
-</div>
-
----
-
-> **Final Disclaimer**: NIRIKSHAK is a research and proof-of-concept platform. Its outputs do not constitute financial advice, legal determinations, or regulatory findings. All detection scores are statistical anomaly indicators requiring analyst review. SEBI case summaries are the authors' own paraphrases for research context — they are not reproductions of SEBI's findings. Any operational use requires independent validation, expert review, compliance with SEBI regulations, and appropriate regulatory authorization.
+> **Disclaimer.** NIRIKSHAK's outputs are not financial advice, legal determinations or regulatory findings. All scores are statistical indicators requiring analyst review. Any operational use requires independent validation, expert review, compliance with SEBI regulations and appropriate authorisation.

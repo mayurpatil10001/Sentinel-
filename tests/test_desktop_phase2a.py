@@ -92,6 +92,15 @@ def test_home_tiles_chart_and_priority_live_mode(window, qtbot, error_dialogs):
     assert home.priority_model.rowCount() == 1
     assert home.chart.points == {"detections": [2, 3], "alerts_created": [1, 2]}  # oldest first
     assert not home.demo_banner.isVisible()
+    # learning-side tiles: review backlog, AI state, daily cycle, market data, near-misses
+    assert home.tile_review.value.text() == "1" and "without a verdict" in home.tile_review.sub.text()
+    assert home.tile_ai.value.text() == "not yet trained" and "learned from 0 verdicts" in home.tile_ai.sub.text()
+    assert home.tile_daily.value.text() == "not run"
+    assert home.tile_market.value.text() == "none" and home.tile_near.value.text() == "0"
+    from PySide6.QtCore import QPoint, Qt
+    qtbot.mouseClick(home.tile_review, Qt.LeftButton, pos=QPoint(5, 5))
+    assert w.stack.currentWidget() is w.views["review"]
+    qtbot.waitUntil(lambda: w.views["review"].counts.text() != "", timeout=20000)   # its load finished
     assert error_dialogs == []
 
 

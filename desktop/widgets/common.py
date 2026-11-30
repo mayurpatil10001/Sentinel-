@@ -29,6 +29,18 @@ class StatTile(QFrame):
         self.value.setStyleSheet(f"color: {color};" if color else "")
         self.sub.setText(sub)
 
+    def on_click(self, fn, tip: str = "") -> "StatTile":
+        """Make the tile open a screen (click anywhere on it)."""
+        self._click = fn
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(tip)
+        return self
+
+    def mousePressEvent(self, event) -> None:
+        if getattr(self, "_click", None) and event.button() == Qt.LeftButton:
+            self._click()
+        super().mousePressEvent(event)
+
 
 class Banner(QLabel):
     """Visible disclaimer / warning strip (kind: info | warn | sample)."""

@@ -1,6 +1,8 @@
 """
 Home (command center): stat tiles, Fyers session, Scan now + results,
-priority alerts, scan-run history chart, highest-scoring instruments.
+priority alerts, scan-run history chart, highest-scoring instruments, and a
+second tile row for the learning side: review queue, Nirikshak AI state, the
+daily cycle, market-data freshness and near-misses (each tile opens its screen).
 
 Dropped from the HTML on purpose (fabricated numbers): "Quantified Retail
 Harm at Risk" (was 0.25 Cr per high/critical alert) and the "SHA-256 sealed /
@@ -44,7 +46,52 @@ def home_snapshot(db, include_demo: bool) -> dict:
         "scan_runs": scan_service.scan_runs(db, 30)["runs"],
         "heatmap": scan_service.heatmap(db)["instruments"][:24],
         "detectors": {k: det[k] for k in ("total_detectors", "active_detectors", "live_detectors", "eod_detectors", "inactive_detectors")},
+        **_learning(db, include_demo),
     }
+
+
+def _safe(fn):
+    """One dashboard section; a failure (no market data, no AI tables yet…) shows '—', never breaks Home."""
+    try:
+        return fn()
+    except Exception as e:      # noqa: BLE001
+        return {"error": str(e)[:200]}
+
+
+def _learning(db, include_demo: bool) -> dict:
+    from app.db.models import Alert, DetectorCandidate, Verdict
+
+    def review():
+        done = {r[0] for r in db.query(Verdict.alert_id).distinct()}
+        q = db.query(Alert.id).filter(Alert.status.in_(OPEN))
+        if not include_demo:                 # same rule as the open-alerts tile
+            q = q.filter(Alert.source != "synthetic_demo")
+        ids = [r[0] for r in q.all()]
+        return {"to_review": sum(1 for i in ids if i not in done), "verdicts": db.query(Verdict).count()}
+
+    def ai():
+        from app.services import ai_service
+        st = ai_service.status(db)
+        return {"learned": st["learned"], "learned_demo": st["learned_demo"], "kb_version": st["kb_version"],
+                "active": sum(1 for p in st["patterns"].values() if p["active"]), "patterns": len(st["patterns"]),
+                "frozen": st["frozen"], "safety_rollback": bool(st.get("safety_rollback"))}
+
+    def daily():
+        from app.services.daily_service import latest_briefing
+        b = latest_briefing() or {}
+        return {"day": b.get("day"), "decision": b.get("decision"), "cases": len(b.get("cases") or []),
+                "quality": b.get("data_quality")}
+
+    def market():
+        from app.platform.profile import get_platform
+        days = get_platform().market_store.dates("cm_bhavcopy")
+        return {"last_day": days[-1].isoformat() if days else None, "days": len(days)}
+
+    def near():
+        return {"unreviewed": db.query(DetectorCandidate).filter(DetectorCandidate.review_label.is_(None)).count()}
+
+    return {"review": _safe(review), "ai": _safe(ai), "daily": _safe(daily), "market": _safe(market),
+            "near": _safe(near)}
 
 
 def _sample(row, key):
@@ -66,9 +113,18 @@ class HomeView(BaseView):
         self.tile_inst = StatTile("Monitored instruments")
         self.tile_fp = StatTile("False-positive rate")
         self.tile_fp.set("Not measured", "No empirical measurement — all thresholds are UNVALIDATED_HEURISTIC.")
+        go = self.ctx.go_to
+        self.tile_review = StatTile("Review queue").on_click(lambda: go("review"), "Open the Review Queue")
+        self.tile_ai = StatTile("Nirikshak AI").on_click(lambda: go("aihealth"), "Open AI Health")
+        self.tile_daily = StatTile("Daily cycle").on_click(lambda: go("briefing"), "Open the Daily Briefing")
+        self.tile_market = StatTile("Market data (EOD)").on_click(lambda: go("sources"), "Open Sources")
+        self.tile_near = StatTile("Near-misses to review").on_click(lambda: go("nearmiss"), "Open the near-miss sampler")
+        self.tile_open.on_click(lambda: go("alerts"), "Open Alerts")
         tiles = QGridLayout()
         for i, t in enumerate((self.tile_open, self.tile_scan, self.tile_det, self.tile_inst, self.tile_fp)):
             tiles.addWidget(t, 0, i)
+        for i, t in enumerate((self.tile_review, self.tile_ai, self.tile_daily, self.tile_market, self.tile_near)):
+            tiles.addWidget(t, 1, i)
 
         self.fyers_label = QLabel("Fyers: …")
         self.fyers_login = QPushButton("Login to Fyers…")
@@ -144,6 +200,44 @@ class HomeView(BaseView):
         self.priority_model.set_rows(priority)
         self.chart.set_runs(snap["scan_runs"])
         self.heat_model.set_rows(snap["heatmap"])
+        self._learning(snap)
+
+    def _learning(self, snap: dict) -> None:
+        def dash(tile, part) -> bool:
+            if "error" in part:
+                tile.set("—", "unavailable: " + part["error"])
+                return True
+            return False
+
+        r = snap["review"]
+        if not dash(self.tile_review, r):
+            self.tile_review.set(r["to_review"], f"open alerts without a verdict · {r['verdicts']} verdicts so far",
+                                 "#e3b341" if r["to_review"] else None)
+        a = snap["ai"]
+        if not dash(self.tile_ai, a):
+            sub = (f"learned from {a['learned']} verdicts · {a['active']} of {a['patterns']} patterns active · "
+                   f"KB v{a['kb_version']}")
+            if a["learned_demo"]:
+                sub += " · trained on synthetic/demo verdicts"
+            if a["safety_rollback"] or any(a["frozen"].values()):
+                sub += " · FROZEN / rolled back — see AI Health"
+            self.tile_ai.set("active" if a["active"] else "not yet trained", sub,
+                             "#e3b341" if a["learned_demo"] or a["safety_rollback"] else None)
+        d = snap["daily"]
+        if not dash(self.tile_daily, d):
+            if d["day"]:
+                self.tile_daily.set(d["day"], f"challenger {d['decision']} · {d['cases']} cases · "
+                                              f"data quality {d['quality']}")
+            else:
+                self.tile_daily.set("not run", "No daily cycle yet — Daily Briefing → Run daily cycle.")
+        m = snap["market"]
+        if not dash(self.tile_market, m):
+            self.tile_market.set(m["last_day"] or "none",
+                                 f"{m['days']} trading days of public NSE files" if m["days"]
+                                 else "No end-of-day files in the market data folder (Settings).")
+        n = snap["near"]
+        if not dash(self.tile_near, n):
+            self.tile_near.set(n["unreviewed"], "checks that almost fired — reviewing them lets thresholds loosen")
 
     def set_fyers(self, fyers: dict) -> None:
         ok = bool(fyers.get("token_valid"))
