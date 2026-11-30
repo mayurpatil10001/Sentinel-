@@ -91,3 +91,4 @@ graphify-out/
 
 # Nirikshak AI local data (Parquet market store, model/feature stores)
 var/
+!docs/screens/**/*.png
