@@ -154,9 +154,6 @@ class FocusCard(QWidget):
         top.addWidget(sym)
         top.addWidget(pill(case["pattern_type"].replace("_", " ")))
         top.addWidget(severity_pill(case["severity"]))
-        top.addWidget(source_pill(case.get("source") or ""))
-        if case.get("is_sample_data"):
-            top.addWidget(pill("SAMPLE DATA"))
         top.addStretch(1)
         prio = QLabel(f"priority {case['case_priority']:.2f}")
         prio.setObjectName("mono")
@@ -177,9 +174,16 @@ class FocusCard(QWidget):
                          "no stored price history for this symbol")
         mid.addWidget(spark, 1)
         lay.addLayout(mid)
+        bottom = QHBoxLayout()                 # provenance row: source / sample-data pills, event, AI
+        bottom.setSpacing(8)
+        bottom.addWidget(source_pill(case.get("source") or ""))
+        if case.get("is_sample_data"):
+            bottom.addWidget(pill("SAMPLE DATA"))
         meta = QLabel(f"event {case['event_date'] or '—'} · AI {case['ai']}")
         meta.setObjectName("muted")
-        lay.addWidget(meta)
+        meta.setWordWrap(True)
+        bottom.addWidget(meta, 1)
+        lay.addLayout(bottom)
 
 
 class HomeView(BaseView):
@@ -192,6 +196,7 @@ class HomeView(BaseView):
         # ── header ──
         self.headline = QLabel("…")
         self.headline.setObjectName("viewSubtitle")
+        self.headline.setWordWrap(True)
         self.review_button = QPushButton("Start review")
         self.review_button.setObjectName("primary")
         self.review_button.clicked.connect(lambda: go("review"))
@@ -217,15 +222,15 @@ class HomeView(BaseView):
         self.reviewed_bar = progress_bar(0, 20)
         self.tile_reviewed.below.addWidget(self.reviewed_bar)
         self.tile_ai = KpiTile("AI readiness", ai=True, on_click=lambda: go("aihealth"), tip="Open AI Health")
-        self.ai_ring = ProgressRing(ai=True)
+        self.ai_ring = ProgressRing(ai=True, size=60)
         self.tile_ai.extra.addWidget(self.ai_ring)
         self.tile_scan = KpiTile("Last scan", on_click=lambda: go("system"), tip="Open System")
         self.tile_fresh = KpiTile("Data freshness", on_click=lambda: go("sources"), tip="Open Sources")
         tiles = QGridLayout()
         tiles.setHorizontalSpacing(12)
-        for i, t in enumerate((self.tile_open, self.tile_reviewed, self.tile_ai, self.tile_scan, self.tile_fresh)):
-            tiles.addWidget(t, 0, i)
-            tiles.setColumnStretch(i, 1)
+        tiles.setVerticalSpacing(12)
+        self.tiles, self._tile_cols = tiles, 0
+        self._reflow_tiles(5)
 
         # ── left: analyst focus ──
         self.focus_list = QVBoxLayout()
@@ -239,6 +244,7 @@ class HomeView(BaseView):
         scroll.setWidget(focus_body)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.focus_scroll = scroll
         self.focus_empty = EmptyState("Nothing waiting for review. New cases appear here after a scan or the daily "
                                       "cycle.", action="Run daily cycle",
@@ -269,15 +275,22 @@ class HomeView(BaseView):
                                    ai=True)
         self.ai_lay.addWidget(self.ai_empty)
         self.ai_lay.addStretch(1)
-        right = QVBoxLayout()
+        right_body = QWidget()
+        right = QVBoxLayout(right_body)
+        right.setContentsMargins(0, 0, 4, 0)
         right.setSpacing(12)
         right.addWidget(scan_card, 1)
         right.addWidget(self.ai_card, 1)
+        right_scroll = QScrollArea()              # short windows: the right column scrolls instead of squashing
+        right_scroll.setWidget(right_body)
+        right_scroll.setWidgetResizable(True)
+        right_scroll.setFrameShape(QScrollArea.NoFrame)
+        right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         body = QHBoxLayout()
         body.setSpacing(20)
         body.addLayout(left, 6)
-        body.addLayout(right, 4)
+        body.addWidget(right_scroll, 4)
 
         self.tables = [("Scan results", self.results)]
         layout = QVBoxLayout(self)
@@ -289,6 +302,21 @@ class HomeView(BaseView):
         layout.addLayout(body, 1)
         self.banner = InfoBanner(HONESTY)
         layout.addWidget(self.banner)
+
+    def _reflow_tiles(self, cols: int) -> None:
+        """Five KPI tiles in one row, or two rows (3 + 2) when the view is narrow."""
+        if cols == self._tile_cols:
+            return
+        self._tile_cols = cols
+        for i, t in enumerate((self.tile_open, self.tile_reviewed, self.tile_ai, self.tile_scan, self.tile_fresh)):
+            self.tiles.removeWidget(t)
+            self.tiles.addWidget(t, i // cols, i % cols)
+        for c in range(5):
+            self.tiles.setColumnStretch(c, 1 if c < cols else 0)
+
+    def resizeEvent(self, e) -> None:
+        self._reflow_tiles(5 if e.size().width() >= 1300 else 3)
+        super().resizeEvent(e)
 
     def refresh(self) -> None:
         self.demo_banner.setVisible(self.demo)
@@ -330,7 +358,8 @@ class HomeView(BaseView):
             self.tile_ai.set(ai["active"], f"of {ai['patterns']} patterns active",
                              f"learned from {ai['learned']} verdicts · KB v{ai['kb_version']}"
                              + (" · trained on synthetic/demo verdicts" if ai["learned_demo"] else ""))
-            self.ai_ring.set_fraction(ai["active"] / ai["patterns"] if ai["patterns"] else 0)
+            self.ai_ring.set_fraction(ai["active"] / ai["patterns"] if ai["patterns"] else 0,
+                                      f"{ai['active']} / {ai['patterns']}")
         # last scan
         last = snap["scan_status"]
         if last.get("started_at"):

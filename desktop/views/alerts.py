@@ -79,11 +79,12 @@ class AlertDetail(InvestigationPanel):
     """The investigation page with the alert workflow as a sticky action bar."""
 
     def __init__(self, view, parent=None):
-        self.btn_investigate = QPushButton("Mark under investigation…  I")
+        self.btn_investigate = QPushButton("Investigate…  I")
+        self.btn_investigate.setToolTip("Mark under investigation (asks for a reason).")
         self.btn_close = QPushButton("Close…  C")
         self.btn_close.setToolTip("Asks for the outcome: confirmed manipulation / false positive / inconclusive.")
-        self.btn_sar = QPushButton("Generate draft SAR  G")
-        self.btn_sar.setToolTip("View, copy or save a draft. Does not change the alert.")
+        self.btn_sar = QPushButton("Draft SAR  G")
+        self.btn_sar.setToolTip("Generate a draft SAR: view, copy or save a draft. Does not change the alert.")
         self.btn_escalate = QPushButton("Escalate…  E")
         self.btn_reopen = QPushButton("Reopen…  R")
         self.btn_investigate.setObjectName("primary")
@@ -96,14 +97,18 @@ class AlertDetail(InvestigationPanel):
                                "closed": self.btn_close, "open": self.btn_reopen}
         bar = QFrame()
         bar.setObjectName("card")
-        bl = QHBoxLayout(bar)
-        bl.setContentsMargins(12, 8, 12, 8)
+        outer = QVBoxLayout(bar)
+        outer.setContentsMargins(12, 8, 12, 8)
+        outer.setSpacing(4)
+        bl = QHBoxLayout()
         for b in (self.btn_investigate, self.btn_close, self.btn_sar, self.btn_escalate, self.btn_reopen):
             bl.addWidget(b)
         bl.addStretch(1)
+        outer.addLayout(bl)
         self.workflow = QLabel("Every status change needs a reason (≥ 20 characters); closing needs an outcome.")
         self.workflow.setObjectName("muted")
-        bl.addWidget(self.workflow)
+        self.workflow.setWordWrap(True)              # wraps instead of setting the window's minimum width
+        outer.addWidget(self.workflow)
         super().__init__(view, bar, parent)
         self.btn_evidence = QPushButton("Load evidence log")
         self.btn_evidence.clicked.connect(view.load_evidence)
@@ -167,6 +172,7 @@ class AlertsView(BaseView):
         )
         self.count_label = QLabel("")
         self.count_label.setObjectName("muted")
+        self.count_label.setWordWrap(True)
 
         self.table, self.model, self.proxy = make_table(COLUMNS, decorate=_sample_badge,
                                                         empty_text="No alerts match these filters.")

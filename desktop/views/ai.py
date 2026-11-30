@@ -177,7 +177,7 @@ class ReviewQueueView(_AiView):
         self.table.setSortingEnabled(False)            # keep the queue order
         self.tables = [("review_queue", self.table)]
         self.table.selectionModel().selectionChanged.connect(self._selected)
-        for c in range(4, len(QUEUE_COLUMNS)):
+        for c in range(3, len(QUEUE_COLUMNS)):        # compact list: scrip, pattern, severity
             self.table.setColumnHidden(c, True)
         self.list_toggle.toggled.connect(lambda on: (self.table.setVisible(on),
                                                      self.list_toggle.setText("Cases ◂" if on else "Cases ▸")))
@@ -200,6 +200,7 @@ class ReviewQueueView(_AiView):
         self.notes.setPlaceholderText("Notes (optional) — N to focus")
         hints = QLabel("J / K next / previous · S skip · every verdict teaches the AI")
         hints.setObjectName("muted")
+        hints.setWordWrap(True)
         nrow = QHBoxLayout()
         nrow.addWidget(self.notes, 1)
         nrow.addWidget(hints)
@@ -214,7 +215,7 @@ class ReviewQueueView(_AiView):
         split.addWidget(self.detail)
         split.setStretchFactor(0, 2)
         split.setStretchFactor(1, 7)
-        split.setSizes([260, 940])
+        split.setSizes([420, 1100])
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 14, 24, 12)
         lay.setSpacing(10)
@@ -224,10 +225,17 @@ class ReviewQueueView(_AiView):
         lay.addWidget(split, 1)
         lay.addWidget(self.empty, 1)
         self.split = split
+        self._list_auto = True
         self._shortcuts(self, self.write_verdict)
         for key, fn in (("J", lambda: self._step(1)), ("K", lambda: self._step(-1)), ("S", lambda: self._step(1)),
                         ("N", self.notes.setFocus)):
             QShortcut(QKeySequence(key), self, activated=fn, context=Qt.WidgetWithChildrenShortcut)
+
+    def showEvent(self, e) -> None:
+        if self._list_auto:                      # first show only: narrow windows start with the case list collapsed
+            self._list_auto = False
+            self.list_toggle.setChecked(self.window().width() >= 1500)
+        super().showEvent(e)
 
     def _set_order(self, order: str) -> None:
         self._order = order

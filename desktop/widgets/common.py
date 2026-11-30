@@ -87,6 +87,7 @@ class CellDelegate(QStyledItemDelegate):
             painter.fillRect(r, theme.color("bg.raised", 25))
         text = str(index.data(Qt.DisplayRole) or "")
         raw = index.data(Qt.UserRole + 2)
+        mark = index.data(Qt.UserRole + 3)
         if kind == "severity" and text not in ("", "—"):
             tok = theme.severity_token(text)
             painter.setRenderHint(QPainter.Antialiasing)
@@ -106,10 +107,24 @@ class CellDelegate(QStyledItemDelegate):
             painter.setPen(Qt.NoPen)
             painter.setBrush(theme.color("accent.teal", 55))
             painter.drawRoundedRect(bar, 1.5, 1.5)
-        painter.restore()
         opt = option
         opt.state &= ~QStyle.State_Selected        # background already painted
         opt.state &= ~QStyle.State_MouseOver
+        opt.textElideMode = Qt.ElideRight
+        if mark:                                   # synthetic row: small dashed "S" after the text
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setFont(option.font)
+            opt.rect = r.adjusted(0, 0, -28, 0)        # the text elides before the marker
+            tw = min(painter.fontMetrics().horizontalAdvance(text) + 8, opt.rect.width())
+            box = QRectF(r.x() + tw + 6, r.center().y() - 8, 16, 16)
+            dash = QPen(theme.color("ai.gold"))
+            dash.setStyle(Qt.DashLine)
+            painter.setPen(dash)
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(box, 4, 4)
+            painter.setFont(theme.ui(9.5, 700))
+            painter.drawText(box, Qt.AlignCenter, "S")
+        painter.restore()
         super().paint(painter, opt, index)
 
 
@@ -148,15 +163,27 @@ def make_table(columns, decorate=None, parent=None, empty_text: str = "Nothing t
     view.verticalHeader().setDefaultSectionSize(ROW_HEIGHT)
     view.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
     view.horizontalHeader().setStretchLastSection(True)
+    view.horizontalHeader().setMinimumSectionSize(56)
+    view.horizontalHeader().setResizeContentsPrecision(40)   # size columns from 40 rows, not every row
+    view.setTextElideMode(Qt.ElideRight)
     view.horizontalHeader().setHighlightSections(False)
     view.setShowGrid(False)
     view.setWordWrap(False)
 
+    head = view.horizontalHeader()
+    stretch = next((c for c, (k, _h, _t) in enumerate(columns) if k in ("pattern_type", "pattern")), None)
+
     def fit_columns():
         view.resizeColumnsToContents()
-        for c, (_k, _h, kind) in enumerate(columns):   # long text (explanations) stays readable
-            w = min(view.columnWidth(c) + 16, 420)
-            view.setColumnWidth(c, max(w, 96) if kind == "severity" else w)   # room for the pill
+        fm = head.fontMetrics()
+        for c, (_k, h, kind) in enumerate(columns):   # long text (explanations) stays readable
+            w = max(min(view.columnWidth(c) + 16, 420), fm.horizontalAdvance(h) + 28)   # header never cut
+            if decorate is not None and c == 0:
+                w += 30                            # room for the dashed "S" marker
+            view.setColumnWidth(c, max(w, 104) if kind == "severity" else w)   # room for "CRITICAL" pill
+        if stretch is not None:                    # Pattern takes the spare width, elides when short of it
+            head.setStretchLastSection(False)
+            head.setSectionResizeMode(stretch, QHeaderView.Stretch)
 
     model.modelReset.connect(fit_columns)
     return view, model, proxy
@@ -170,11 +197,19 @@ class ScanRunChart(QFrame):
         import pyqtgraph as pg
 
         self.last_n = last_n
+        self.setObjectName("chartFrame")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        sq = "<span style='color:{c}'>■</span>&nbsp;{t}"
+        self.legend = QLabel("&nbsp;&nbsp;&nbsp;".join(sq.format(c=theme.css(tok), t=t) for tok, t in
+                                                       ((theme.series(0), "detections"), (theme.series(1), "new alerts"))))
+        self.legend.setObjectName("muted")
+
+        layout.addWidget(self.legend)
         self.plot = pg.PlotWidget()
+        self.plot.setMinimumHeight(180)
         theme.style_plot(self.plot)
-        self.plot.addLegend(offset=(-8, 4), labelTextColor=theme.color("text.secondary"), colCount=2)
         self.plot.setMenuEnabled(False)
         self.plot.setMouseEnabled(x=False, y=False)
         self.plot.hideButtons()
@@ -197,6 +232,7 @@ class ScanRunChart(QFrame):
         self.plot.clear()
         self.empty.setVisible(not runs)
         self.plot.setVisible(bool(runs))
+        self.legend.setVisible(bool(runs))
         if not runs:
             return
         x = list(range(1, len(runs) + 1))
@@ -204,11 +240,6 @@ class ScanRunChart(QFrame):
                                           brush=theme.color(theme.series(0)), pen=None, name="detections"))
         self.plot.addItem(pg.BarGraphItem(x=[i + 0.18 for i in x], height=self.points["alerts_created"],
                                           width=0.34, brush=theme.color(theme.series(1)), pen=None, name="new alerts"))
-        legend = self.plot.getPlotItem().legend
-        if legend is not None:
-            legend.clear()
-            for tok, label in ((theme.series(0), "detections"), (theme.series(1), "new alerts")):
-                legend.addItem(pg.BarGraphItem(x=[0], height=[0], width=0, brush=theme.color(tok)), label)
         step = max(1, len(x) // 10)              # whole scan numbers only
         self.plot.getAxis("bottom").setTicks([[(i, str(i)) for i in x[::step]]])
         top = max(self.points["detections"] + self.points["alerts_created"] + [1])

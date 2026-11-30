@@ -23,7 +23,10 @@ STATUS = {"mode": "demo", "db_path": "test.db", "last_scan": {}, "open_alerts": 
 @pytest.fixture
 def make(qtbot, memory_db, error_dialogs):
     import desktop.main_window as mw
+    from PySide6.QtWidgets import QApplication
+    from desktop import theme
     from desktop.settings import Settings
+    theme.apply(QApplication.instance())        # measure sizes with the real fonts and stylesheet
 
     def _make(seed: int = 0, reviewer: str = "test analyst"):
         db = memory_db()
@@ -64,12 +67,14 @@ def test_every_screen_opens_and_switching_is_fast(make, qtbot, error_dialogs, ca
         for key, title, _v in VIEWS:
             t0 = time.perf_counter()
             w.go_to(key)
-            qtbot.wait(1)
+            w.repaint()            # switch + first paint; data from workers arrives later, by design
             times[key] = (time.perf_counter() - t0) * 1000
+            qtbot.wait(1)
             assert w.stack.currentWidget() is w.views[key] and w.topbar.title.text() == title
         _settle(qtbot, 500)
         passes.append(times)
     cold, warm = passes
+    assert w.width() == 1366, w.width()        # no screen forces the window wider than a 1366 px laptop
     with capsys.disabled():
         for name, t in (("cold", cold), ("warm", warm)):
             print(f"\nscreen switch {name} (ms): " + ", ".join(f"{k} {v:.0f}" for k, v in t.items()))
@@ -114,6 +119,8 @@ def test_review_queue_keys_write_verdicts(make, qtbot, memory_db):
     q = w.views["review"]
     qtbot.waitUntil(lambda: q.model.rowCount() == 3 and q.detail.alert is not None, timeout=15000)
     first = q.selected
+    assert not q.table.isVisible()                     # 1366 px wide: the case list starts collapsed
+    q.list_toggle.setChecked(True)
     q.table.setFocus()
     qtbot.keyClick(q.table, Qt.Key_J)                  # next
     qtbot.waitUntil(lambda: q.selected != first)

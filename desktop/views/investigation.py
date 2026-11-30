@@ -11,7 +11,7 @@ import re
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QScrollArea, QTextEdit, QVBoxLayout, QWidget,
+    QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QScrollArea, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from desktop import theme
@@ -62,6 +62,27 @@ def _market(symbol: str, event_date) -> dict:
     return out
 
 
+class RichText(QLabel):
+    """Read-only rich text that is exactly as tall as its content (QTextEdit-like setHtml / toPlainText)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("richText")
+        self.setWordWrap(True)
+        self.setTextFormat(Qt.RichText)
+        self.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+
+    def setHtml(self, html: str) -> None:
+        self.setText(html)
+
+    def toPlainText(self) -> str:
+        from PySide6.QtGui import QTextDocument
+        doc = QTextDocument()
+        doc.setHtml(self.text())
+        return doc.toPlainText()
+
+
 class InvestigationPanel(QWidget):
     """`view` is the owning BaseView (it runs the workers); `actions` is the sticky action-bar widget."""
 
@@ -86,6 +107,7 @@ class InvestigationPanel(QWidget):
         self.scores = QLabel("")
         self.scores.setObjectName("scores")
         self.scores.setTextFormat(Qt.PlainText)
+        self.scores.setWordWrap(True)
         b.addWidget(self.title)
         b.addLayout(self.pills)
         b.addWidget(self.meta)
@@ -93,23 +115,21 @@ class InvestigationPanel(QWidget):
         # 2 evidence chart
         chart_card, cl = card("Price and volume around the event", hint="60 stored trading days · unadjusted")
         self.chart = EvidenceChart()
-        self.chart.setMaximumHeight(300)          # leave room for the why / peers / AI cards
+        self.chart.setMinimumHeight(300)          # the panel scrolls; the chart never squashes below this
+        self.chart.setMaximumHeight(340)
         cl.addWidget(self.chart)
         b.addWidget(chart_card)
         # 3 why it was flagged
         why_card, wl = card("Why it was flagged")
-        self.explanation = QTextEdit()
-        self.explanation.setReadOnly(True)
-        self.explanation.setFrameShape(QFrame.NoFrame)
-        self.explanation.setMinimumHeight(90)
-        self.explanation.setMaximumHeight(170)
+        self.explanation = RichText()             # sized to its text: no empty box under a one-line reason
         wl.addWidget(self.explanation)
         wl.addWidget(self.scores)
         wl.addWidget(Banner(HONESTY, kind="info"))
         b.addWidget(why_card)
         # 4 compared with peers + 5 AI card, side by side
-        row = QHBoxLayout()
+        row = QBoxLayout(QBoxLayout.LeftToRight)     # stacked on narrow panels (see resizeEvent)
         row.setSpacing(12)
+        self.pair_row = row
         peer_card, self.peer_lay = card("Compared with peers", hint="z vs own baseline")
         self.peer_grid = QGridLayout()
         self.peer_grid.setHorizontalSpacing(16)
@@ -154,6 +174,7 @@ class InvestigationPanel(QWidget):
         scroll.setWidget(body)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.empty = EmptyState("Select a case to investigate it.", icon="search")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -165,6 +186,10 @@ class InvestigationPanel(QWidget):
         self.set_alert(None)
 
     # ── content ──────────────────────────────────────────────────────────────
+    def resizeEvent(self, e) -> None:
+        self.pair_row.setDirection(QBoxLayout.LeftToRight if e.size().width() >= 880 else QBoxLayout.TopToBottom)
+        super().resizeEvent(e)
+
     def set_alert(self, alert) -> None:
         same = bool(alert and self.alert and alert["id"] == self.alert["id"])
         self.alert = alert

@@ -65,6 +65,7 @@ class WatchlistView(BaseView):
 
         # Live quotes
         self.quote_status = QLabel("")
+        self.quote_status.setWordWrap(True)
         self.quote_login = QPushButton("Login to Fyers…")
         self.quote_login.clicked.connect(self.ctx.open_fyers_login)
         self.quote_refresh = QPushButton("↻ Refresh live ticks")
@@ -80,9 +81,12 @@ class WatchlistView(BaseView):
         self.scan_button = QPushButton("▶ Scan now")
         self.scan_button.clicked.connect(self.ctx.scan_now)
         self.scan_status = QLabel("Not scanned in this session.")
+        self.scan_status.setWordWrap(True)
         sbar = QHBoxLayout()
-        sbar.addWidget(QLabel(f"Scan watchlist: {len(scan_service.SCAN_WATCHLIST)} symbols "
-                              f"(Scan now covers the first {ctx.SCAN_LIMIT})"))
+        scope = QLabel(f"Scan watchlist: {len(scan_service.SCAN_WATCHLIST)} symbols "
+                       f"(Scan now covers the first {ctx.SCAN_LIMIT})")
+        scope.setWordWrap(True)
+        sbar.addWidget(scope, 1)
         sbar.addWidget(self.scan_status, 1)
         sbar.addWidget(self.scan_button)
         self.results, self.results_model, _ = make_table(RESULT_COLUMNS)

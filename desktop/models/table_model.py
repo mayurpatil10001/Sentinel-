@@ -14,6 +14,7 @@ from desktop import theme
 NUMERIC = {"int", "float3", "money"}
 SORT_ROLE = Qt.UserRole + 1
 RAW_ROLE = Qt.UserRole + 2          # the unformatted value (the table delegate draws score bars from it)
+MARK_ROLE = Qt.UserRole + 3         # decoration text (e.g. "SAMPLE DATA"); the delegate draws it as a dashed marker
 
 
 def format_value(value: Any, kind: str) -> str:
@@ -68,8 +69,7 @@ class DictTableModel(QAbstractTableModel):
         value = row.get(key)
         if role == Qt.DisplayRole:
             text = format_value(value, kind)
-            extra = self._decorate(row, key) if self._decorate else None
-            return f"{text}  [{extra}]" if extra else text
+            return text
         if role == SORT_ROLE:
             if kind in NUMERIC:
                 try:
@@ -79,8 +79,16 @@ class DictTableModel(QAbstractTableModel):
             return "" if value is None else str(value).lower()
         if role == RAW_ROLE:
             return value
+        if role == MARK_ROLE:
+            return self._decorate(row, key) if self._decorate else None
         if role == Qt.ToolTipRole:
-            return row.get(f"_tip_{key}")
+            mark = self._decorate(row, key) if self._decorate else None
+            tip = row.get(f"_tip_{key}")
+            text = format_value(value, kind)
+            parts = [p for p in (tip, f"{text} — {mark}" if mark else None) if p]
+            if parts:
+                return "\n".join(parts)
+            return text if len(text) > 28 else None     # elided cells show their full text
         if role == Qt.FontRole and kind in NUMERIC:
             return theme.mono(12.5)
         if role == Qt.TextAlignmentRole and kind in NUMERIC:

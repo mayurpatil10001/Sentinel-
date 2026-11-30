@@ -164,7 +164,9 @@ def test_alerts_demo_rows_labelled_sample_data(window, qtbot):
     w = window("demo")
     view = _alerts(w, qtbot, rows=2)
     cells = [str(c) for c in _cells(view.table, view.model)]
-    assert sum("SAMPLE DATA" in c for c in cells) == 1
+    from desktop.models.table_model import MARK_ROLE
+    marks = [view.model.data(view.model.index(r, 0), MARK_ROLE) for r in range(view.model.rowCount())]
+    assert marks.count("SAMPLE DATA") == 1 and not any("SAMPLE DATA" in c for c in cells)   # dashed "S" marker
     view.search.setText("democo")
     view.table.selectRow(0)
     assert view.detail.sample.isVisible()

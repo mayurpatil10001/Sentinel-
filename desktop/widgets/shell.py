@@ -10,7 +10,7 @@ from typing import Callable, Optional
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
-    QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate,
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate,
     QVBoxLayout, QWidget,
 )
 
@@ -22,7 +22,7 @@ CRITICAL_ROLE = Qt.UserRole + 11
 HEADER_ROLE = Qt.UserRole + 12
 ICON_ROLE = Qt.UserRole + 13
 ROW, HEADER = 36, 30
-EXPANDED, COLLAPSED = 232, 64
+EXPANDED, COLLAPSED = 240, 64
 
 
 class NavDelegate(QStyledItemDelegate):
@@ -73,8 +73,9 @@ class NavDelegate(QStyledItemDelegate):
         if not collapsed:
             p.setFont(theme.ui(13, 600 if selected else 400))
             p.setPen(theme.color("text.primary" if selected else "text.secondary"))
-            p.drawText(QRectF(item.x() + 40, item.y(), item.width() - 90, item.height()), Qt.AlignLeft | Qt.AlignVCenter,
-                       index.data(Qt.DisplayRole))
+            tw = item.width() - (90 if badge else 48)          # badge space only when there is a badge
+            label = p.fontMetrics().elidedText(index.data(Qt.DisplayRole), Qt.ElideRight, int(tw))
+            p.drawText(QRectF(item.x() + 40, item.y(), tw, item.height()), Qt.AlignLeft | Qt.AlignVCenter, label)
             if badge:
                 p.setFont(theme.mono(11, 600))
                 text = str(badge)
@@ -165,6 +166,7 @@ class TopBar(QFrame):
         self.title.setObjectName("pageTitle")
         self.crumb = QLabel("")
         self.crumb.setObjectName("breadcrumb")
+        self.crumb.setMinimumWidth(1)          # a long case name must not set the window's minimum width
         left.addStretch(1)
         left.addWidget(self.title)
         left.addWidget(self.crumb)
@@ -179,52 +181,91 @@ class TopBar(QFrame):
 
     def set_page(self, title: str, crumb: str = "") -> None:
         self.title.setText(title)
-        self.crumb.setText(crumb)
+        self.crumb.setText(self.crumb.fontMetrics().elidedText(crumb, Qt.ElideRight, 380))
+        self.crumb.setToolTip(crumb)
         self.crumb.setVisible(bool(crumb))
 
 
-class CommandPalette(QDialog):
-    """Ctrl+K: jump to any screen, run an action, or search a symbol / alert (Enter on free text)."""
+class CommandPalette(QWidget):
+    """Ctrl+K: a frameless overlay over the main window (dimmed backdrop, 640 px panel): jump to any screen, run
+    an action, or search a symbol / alert (Enter on free text). Esc or a click on the backdrop closes it."""
+
+    WIDTH, ROW, MAX_ROWS = 640, 40, 8
+    KIND_ICON = {"screen": "chevron-right", "action": "zap", "search": "search"}
 
     def __init__(self, commands: list, on_search: Callable[[str], None], parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Command palette")
-        self.setObjectName("palette")
-        self.setModal(True)
-        self.resize(560, 420)
+        self.setObjectName("paletteOverlay")
+        self.setAttribute(Qt.WA_DeleteOnClose)
         self.commands, self.on_search = commands, on_search
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 12, 12, 12)
+        self.panel = QFrame(self)
+        self.panel.setObjectName("palettePanel")
+        lay = QVBoxLayout(self.panel)
+        lay.setContentsMargins(10, 10, 10, 8)
+        lay.setSpacing(6)
         self.input = QLineEdit()
         self.input.setObjectName("masterSearch")
         self.input.setPlaceholderText("Jump to a screen, run an action, or type a symbol / alert…")
         self.list = QListWidget()
-        lay.addWidget(self.input)
-        lay.addWidget(self.list, 1)
-        hint = QLabel("↑↓ to choose · Enter to run · Esc to close")
+        self.list.setObjectName("paletteList")
+        self.list.setIconSize(QSize(16, 16))
+        self.list.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        hint = QLabel("↑↓ choose · Enter run · Esc close")
         hint.setObjectName("muted")
+        lay.addWidget(self.input)
+        lay.addWidget(self.list)
         lay.addWidget(hint)
         self.input.textChanged.connect(self._filter)
         self.input.returnPressed.connect(self._run)
         self.list.itemActivated.connect(lambda _: self._run())
         self._filter("")
 
+    def _add(self, label: str, kind: str, fn) -> None:
+        it = QListWidgetItem(theme.icon(self.KIND_ICON.get(kind, "chevron-right"),
+                                        "ai.gold" if kind == "search" else "accent.teal", 16), f"{label}    ·  {kind}")
+        it.setData(Qt.UserRole, fn)
+        it.setSizeHint(QSize(0, self.ROW))
+        self.list.addItem(it)
+
     def _filter(self, text: str) -> None:
         q = text.strip().lower()
         self.list.clear()
         for label, kind, fn in self.commands:
             if not q or q in label.lower():
-                it = QListWidgetItem(f"{label}    ·  {kind}")
-                it.setData(Qt.UserRole, fn)
-                self.list.addItem(it)
+                self._add(label, kind, fn)
         if q:
-            it = QListWidgetItem(f"Search “{text.strip()}” in instruments and alerts    ·  search")
-            it.setData(Qt.UserRole, lambda t=text.strip(): self.on_search(t))
-            self.list.addItem(it)
+            self._add(f"Search “{text.strip()}” in instruments and alerts", "search",
+                      lambda t=text.strip(): self.on_search(t))
         if self.list.count():
             self.list.setCurrentRow(0)
+        self.list.setFixedHeight(max(1, min(self.list.count(), self.MAX_ROWS)) * self.ROW + 4)
+        self._place()
+
+    def _place(self) -> None:
+        if self.parentWidget() is not None:
+            self.setGeometry(self.parentWidget().rect())
+        self.panel.setFixedWidth(min(self.WIDTH, max(320, self.width() - 32)))
+        self.panel.adjustSize()
+        self.panel.move((self.width() - self.panel.width()) // 2, max(24, self.height() // 7))
+
+    def showEvent(self, e) -> None:
+        self._place()
+        self.raise_()
+        super().showEvent(e)
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.fillRect(self.rect(), theme.color("bg.app", 72))        # dimmed backdrop
+
+    def mousePressEvent(self, e) -> None:
+        if not self.panel.geometry().contains(e.position().toPoint()):
+            self.close()
 
     def keyPressEvent(self, e) -> None:
+        if e.key() == Qt.Key_Escape:
+            self.close()
+            return
         if e.key() in (Qt.Key_Down, Qt.Key_Up) and self.list.count():
             row = self.list.currentRow() + (1 if e.key() == Qt.Key_Down else -1)
             self.list.setCurrentRow(max(0, min(self.list.count() - 1, row)))
@@ -236,6 +277,6 @@ class CommandPalette(QDialog):
         if it is None:
             return
         fn = it.data(Qt.UserRole)
-        self.accept()
+        self.close()
         fn()
 

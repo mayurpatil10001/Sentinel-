@@ -98,9 +98,9 @@ def _seed() -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--part", type=int, default=1)
-    ap.add_argument("--out", default=None)
+    ap.add_argument("--out", default=None, help="default docs/screens/part<N>")
     a = ap.parse_args(argv)
-    out = Path(a.out or ROOT / "docs" / "screens" / f"part{a.part}")
+    out = Path(a.out or ROOT / "docs" / "screens" / f"part{a.part}").resolve()
     out.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="nirikshak_render_"))
     _setup_env(tmp)
@@ -134,6 +134,8 @@ def main(argv=None) -> int:
         w.show()
         settle(30)
         for key in ("home", "alerts", "review"):
+            if key == "review":
+                w.views["review"]._list_auto = True      # re-apply "case list collapsed below 1500 px" per size
             w.go_to(key)
             settle(80)
             if key == "alerts":
@@ -152,10 +154,8 @@ def main(argv=None) -> int:
             w.open_palette()
             w.command_palette.input.setText("run")
             settle(20)
-            w.command_palette.move(w.geometry().center() - w.command_palette.rect().center())
             pal = out / f"command_palette_{width}x{height}.png"
             w.grab().save(str(pal))
-            w.command_palette.grab().save(str(out / "command_palette_dialog.png"))
             w.command_palette.close()
             w.sidebar.set_collapsed(True)
             w.go_to("alerts")

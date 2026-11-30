@@ -163,29 +163,37 @@ class SeverityMixBar(QWidget):
 
 
 class ProgressRing(QWidget):
-    """A ring 0–1: gold when it measures AI readiness, teal otherwise."""
+    """A ring 0–1 with an optional label inside ("0 / 5"): gold when it measures AI readiness, teal otherwise.
+    The track is drawn in the ring's own colour, faint, so an empty ring still reads as a ring."""
 
     def __init__(self, ai: bool = False, size: int = 44, parent=None):
         super().__init__(parent)
-        self.frac, self.ai = 0.0, ai
+        self.frac, self.ai, self.label = 0.0, ai, ""
         self.setFixedSize(size, size)
 
-    def set_fraction(self, frac: float) -> None:
+    def set_fraction(self, frac: float, label: str = "") -> None:
         self.frac = max(0.0, min(1.0, float(frac)))
+        self.label = label
         self.update()
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(4, 4, self.width() - 8, self.height() - 8)
-        pen = QPen(theme.color("bg.raised"))
+        tok = "ai.gold" if self.ai else "accent.teal"
+        pen = QPen(theme.color(tok, 22))
         pen.setWidthF(5)
         pen.setCapStyle(Qt.RoundCap)
         p.setPen(pen)
         p.drawArc(r, 0, 360 * 16)
-        pen.setColor(theme.color("ai.gold" if self.ai else "accent.teal"))
-        p.setPen(pen)
-        p.drawArc(r, 90 * 16, int(-360 * 16 * self.frac))
+        if self.frac > 0:
+            pen.setColor(theme.color(tok))
+            p.setPen(pen)
+            p.drawArc(r, 90 * 16, int(-360 * 16 * self.frac))
+        if self.label:
+            p.setPen(theme.color(tok))
+            p.setFont(theme.mono(10, 600))
+            p.drawText(self.rect(), Qt.AlignCenter, self.label)
         p.end()
 
 
@@ -417,11 +425,12 @@ class EvidenceChart(QWidget):
         self.readout = QLabel("")
         self.readout.setObjectName("muted")
         self.glw = pg.GraphicsLayoutWidget()
-        self.glw.setBackground(None)
+        self.glw.setBackground(theme.color("bg.card"))      # same surface as the card: no separate plot box
         self.price = self.glw.addPlot(row=0, col=0)
         self.volume = self.glw.addPlot(row=1, col=0)
         self.glw.ci.layout.setRowStretchFactor(0, 3)
         self.glw.ci.layout.setRowStretchFactor(1, 1)
+        self.volume.setMinimumHeight(70)                       # volume bars stay readable on short windows
         self.volume.setXLink(self.price)
         for plot in (self.price, self.volume):
             plot.setMenuEnabled(False)

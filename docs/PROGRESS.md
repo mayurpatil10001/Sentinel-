@@ -215,6 +215,16 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Tests: `tests/test_theme_tokens.py` (no hex outside theme.py, no dead token, contrast), `tests/test_ui_redesign_part1.py` (every screen opens, switch < 150 ms — slowest measured: detectors 123–143 ms, empty-state actions, Ctrl+K, Review keys write verdicts in a throw-away DB); older Home / sidebar / scheduler-chip tests updated.
 - Screenshots: `python -m tools.render_screens --part 1` → `docs/screens/part1/` (throw-away DB, synthetic demo alerts on real NSE prices, read-only).
 
+### UI redesign Part 1b — owner changes before Part 2 (2026-11-30)
+- Darker tokens (owner values); plot areas use bg.card. Contrast re-run: all 15 pairs pass (primary 16.66, secondary 7.54, muted 3.67 on card).
+- Command palette is a frameless overlay over the main window (640 px, ≤ 8 rows, dimmed backdrop, themed selection with teal edge, type icons).
+- Tables: header-aware minimum widths, Severity ≥ 104 px, Pattern stretches, elided text with tooltips; synthetic rows get a dashed gold "S" marker (text "SAMPLE DATA" in the tooltip / MARK_ROLE) instead of "[SAMPLE DATA]".
+- Sidebar 240 px with elided labels; scan chart legend above the plot, min height 180, right column scrolls; KPI tiles reflow to two rows below 1300 px; "Why it was flagged" sized to its text; AI ring shows a gold track and "a / p".
+- Review Queue: detail scrolls, evidence chart ≥ 300 px (volume row ≥ 70 px), case list starts collapsed below 1500 px.
+- Found and fixed: the window could not shrink below ~2,000 px (unwrapped labels, a long breadcrumb, the Alerts action bar, peers + AI side by side). New test: the window stays 1366 px wide after every screen opens (theme applied in the test).
+- Screen-switch timing now measures switch + first paint (worker data arrives later by design): warm ≤ ~62 ms, cold ≤ ~156 ms in a quiet run.
+- Fast suite: 903 passed, 1 skipped. Screenshots in `docs/screens/part1b/`.
+
 ### Daily Case List → eod_daily alerts (2026-11-29, owner decision)
 - `app/services/eod_alert_service.py`, run after every daily cycle (and so in the real-data replay, writing to `real_run_alerts.db`): the briefing's cases — only the top K shown to analysts (analyst budget, 20) — become alerts with source `eod_daily` via the normal `create_or_update_alert()` (dedup per instrument, pattern and date; tier-1 suppression applies). One alert per rule detector on the case (pattern = detector, score = its rule score); a case with no detector becomes an `l3_anomaly` alert scored by its anomaly score. Lower-ranked signals stay signals only.
 - Explanations carry the case's rank, case priority with its layer breakdown, and the L3 winning channel / driver / anomaly z.

@@ -98,7 +98,9 @@ class BacktestView(BaseView):
         layout.addLayout(tiles)
         layout.addWidget(QLabel("SEBI cases (select one for the full finding)"))
         layout.addWidget(split, 2)
-        layout.addWidget(QLabel("Negative controls (liquid large-caps, price/volume adapter)  ·  REPORT.md"))
+        nc_title = QLabel("Negative controls (liquid large-caps, price/volume adapter)  ·  REPORT.md")
+        nc_title.setWordWrap(True)
+        layout.addWidget(nc_title)
         layout.addWidget(lower, 2)
         layout.addWidget(refs)
         self.tables = [("SEBI cases", self.cases), ("Negative controls", self.nc)]

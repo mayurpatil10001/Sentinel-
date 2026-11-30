@@ -19,10 +19,10 @@ RESOURCES = Path(__file__).resolve().parent / "resources"
 
 TOKENS = {
     # surfaces
-    "bg.app": "#0A0E16", "bg.sidebar": "#0D121C", "bg.card": "#121927", "bg.raised": "#182133",
-    "bg.selected": "#16303A", "border.default": "#22304A", "border.subtle": "#1A2436",
+    "bg.app": "#050608", "bg.sidebar": "#07080B", "bg.card": "#0D0F13", "bg.raised": "#14171D",
+    "bg.selected": "#0F2A2B", "border.default": "#1F242C", "border.subtle": "#15191F",
     # text
-    "text.primary": "#E7ECF4", "text.secondary": "#9DA9BF", "text.muted": "#66728A", "text.inverse": "#0A0E16",
+    "text.primary": "#EDEFF3", "text.secondary": "#9AA3B2", "text.muted": "#646D7C", "text.inverse": "#050608",
     # brand and meaning
     "accent.teal": "#2EC4B6", "accent.teal.hover": "#45D6C8", "accent.teal.pressed": "#22A094",
     "ai.gold": "#C9A86A", "info.blue": "#5B9CFF", "warn.amber": "#F2C94C",
@@ -123,8 +123,8 @@ def icon(name: str, token: str = "text.secondary", size: int = 18):
 
 # ── pyqtgraph ─────────────────────────────────────────────────────────────────
 def style_plot(plot) -> None:
-    """Transparent background, muted axes, faint grid, Inter labels (applied to every PlotWidget)."""
-    plot.setBackground(None)
+    """Plot area in bg.card (no separate box), muted axes, faint grid, Inter labels (every PlotWidget)."""
+    plot.setBackground(color("bg.card"))
     item = plot.getPlotItem()
     for ax in ("left", "bottom", "right", "top"):
         a = item.getAxis(ax)
@@ -181,8 +181,20 @@ QFrame#topbar QWidget {{ background: transparent; }}
 QLabel#pageTitle {{ font-size: 22px; font-weight: 600; color: {t['text.primary']}; }}
 QLabel#breadcrumb {{ color: {t['text.muted']}; font-size: 12px; }}
 QLineEdit#masterSearch {{ background: {t['bg.raised']}; border: 1px solid {t['border.default']}; border-radius: 8px;
-                          padding: 6px 10px; color: {t['text.primary']}; min-width: 320px; }}
+                          padding: 6px 10px; color: {t['text.primary']}; min-width: 240px; }}
 QLineEdit#masterSearch:focus {{ border: 2px solid {teal}; }}
+QWidget#paletteOverlay {{ background: transparent; }}
+QFrame#palettePanel QLabel {{ background: transparent; }}
+QFrame#chartFrame, QFrame#chartFrame QLabel {{ background: transparent; }}
+QLabel#richText {{ background: {t['bg.raised']}; border: 1px solid {t['border.default']}; border-radius: 8px;
+                   padding: 10px 12px; color: {t['text.primary']}; }}
+QFrame#palettePanel {{ background: {t['bg.card']}; border: 1px solid {t['border.default']}; border-radius: 12px; }}
+QListWidget#paletteList {{ background: transparent; border: none; outline: 0; }}
+QListWidget#paletteList::item {{ color: {t['text.secondary']}; padding-left: 8px; border-left: 2px solid transparent;
+                                 border-radius: 0; }}
+QListWidget#paletteList::item:hover {{ background: {t['bg.raised']}; }}
+QListWidget#paletteList::item:selected {{ background: {t['bg.selected']}; color: {t['text.primary']};
+                                          border-left: 2px solid {teal}; }}
 QLabel#chip, QPushButton#chip {{ background: {t['bg.card']}; border: 1px solid {t['border.default']};
     border-radius: 12px; padding: 3px 10px; color: {t['text.secondary']}; font-size: 12px; font-weight: 500; }}
 QPushButton#chip:hover {{ border-color: {teal}; color: {t['text.primary']}; }}
