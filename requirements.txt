@@ -14,6 +14,7 @@ python-dateutil==2.9.0.post0
 networkx>=3.0
 PyYAML>=6.0               # config/profiles/*.yaml, config/nse_sources.yaml
 duckdb==1.1.3             # laptop MarketStore (queries over Parquet)
+pypdf==7.2.0              # text of index-change notices (app/ingest/rebalances.py)
 pyarrow==17.0.0           # Parquet files (17.x keeps numpy 1.26 support)
 
 # requests: no exact pin here — broker SDKs (fyers-apiv3==3.2.1) require

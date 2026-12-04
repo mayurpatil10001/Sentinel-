@@ -36,6 +36,12 @@ ingest:
   # HTTP 200, "CM" segment = 20 holidays, current year (2026) only.
   holidays:      {history: current, url: "https://www.nseindia.com/api/holiday-master?type=trading"}
 
+# Index rebalance days (app/ingest/rebalances.py), refreshed monthly. Verified 2026-12-04.
+index_rebalances:
+  nse_indices: "https://www.nseindia.com/api/press-release-cms20?fromDate={start}&toDate={end}"
+  msci_dates:  "https://www.msci.com/eqb/pressreleases/archive/ir_dates.pdf"
+  msci_review: "https://www.msci.com/eqb/pressreleases/archive/MSCI_{month}_QIRPR.pdf"     # month: Nov26
+
 # L0 gate: row count must be within this fraction of the source's 20-day median
 # (only for sources that list the whole market every day).
 row_count_tolerance:

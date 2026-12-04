@@ -16,7 +16,8 @@ expiry_weekday:
 # Quarterly results are mostly announced in these months (Q3 Jan–Feb, Q4 Apr–May, Q1 Jul–Aug, Q2 Oct–Nov).
 results_months: [1, 2, 4, 5, 7, 8, 10, 11]
 
-# Index rebalance effective days (YYYY-MM-DD). Empty until filled from NSE Indices notices.
+# Market-wide rebalance days for the L1 seasonality only. The Review Queue's checks use the downloaded notices
+# (app/ingest/rebalances.py), not this list.
 rebalance_days: []
 
 # Special short sessions (Muhurat trading and similar). Left out of every volume / return baseline.

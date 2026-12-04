@@ -22,6 +22,7 @@ from typing import Iterable, Optional
 
 from app.ingest.fetch import NSEFetcher, RawCache, SourceRefused
 from app.ingest import holidays as hol
+from app.ingest import rebalances
 from app.ingest.quality import POSSIBLE_HOLIDAY, STRUCTURAL_DAYS, drop_zero_price_rows, is_trading_day, run_gate
 from app.ingest.sources import SOURCES, Source, StaleFile
 from app.ingest.state import IngestState
@@ -142,6 +143,7 @@ def run_backfill(platform, start: date, end: date, sources: Optional[Iterable[st
     t0 = time.monotonic()
     today = platform.clock.today_ist()
     summary["holidays"][hol.refresh_holidays(platform.data_dir, fetcher, today, state)] += 1
+    rebalances.refresh(platform.data_dir, fetcher, today, state)
     holiday_days = set(hol.holidays(platform.data_dir))
     listed_years = hol.covered_years(platform.data_dir)
 

@@ -1,8 +1,8 @@
 """
 Context checks for one alert (Review Queue): ordinary explanations to rule out before giving a verdict.
 
-Each check returns "ok" (points to an ordinary explanation, or nothing unusual), "warn" (look closer) or "none" (no
-data, or it doesn't apply), with its source. The suggestion line is only a reading aid: it is never stored, never a
+Each check returns "ok" (points to an ordinary explanation, or nothing unusual), "warn" (look closer), "unclear" (too
+little data to call it ordinary) or "none" (no data, or it doesn't apply), with its source. The suggestion line is only a reading aid: it is never stored, never a
 verdict, and the AI never sees it.
 
 Most checks read the stored NSE files. Company announcements, corporate actions and the industry list are downloaded
@@ -171,10 +171,28 @@ def _market(p, symbol, day, is_index):
     return "none", text, src
 
 
+def _rebalances(p, symbol, day, in_fo) -> tuple:
+    """(index changes that day, what could not be checked, source URLs)"""
+    from app.ingest import rebalances
+    data, found, notes, urls = rebalances.load(p.data_dir), [], [], []
+    for name, label in (("nse_indices", "NIFTY index changes"), ("msci", "MSCI reviews")):
+        meta = data["sources"].get(name) or {}
+        if not meta.get("fetched_at") or day.isoformat() < meta["covers_from"]:
+            notes.append(f"{label}: not checked.")
+            continue
+        if name == "nse_indices" and day.isoformat() > meta["fetched_at"]:
+            notes.append(f"{label}: checked up to {date.fromisoformat(meta['fetched_at']):%d %b}.")
+        for c in data["changes"]:
+            # shortcut: MSCI's India members aren't stored, so its days count for every F&O stock; store them if that misleads
+            if c["source"] == name and c["day"] == day.isoformat() and (symbol in c["symbols"] if name == "nse_indices" else in_fo):
+                found.append("MSCI index review day" if name == "msci" else f"NIFTY index change ({c['title']})")
+                urls.append(c["url"])
+    return found, notes, urls
+
+
 def _events(p, symbol, day, is_index):
     from app.detection.fyers_adapters import FUTURES_ROOT
-    from app.services.normality_service import calendar_config
-    src = "NSE F&O bhavcopy, config/calendar.yaml"
+    src = "NSE F&O bhavcopy, NSE Indices and MSCI notices"
     ms, sym = p.market_store, FUTURES_ROOT.get(symbol, symbol)
     days = ms.dates("fo_bhavcopy")
     if day not in days:
@@ -183,21 +201,37 @@ def _events(p, symbol, day, is_index):
     def traded(d):
         df = ms.read("fo_bhavcopy", d, d, columns=["symbol", "expiry"])
         return df[df["symbol"] == sym]
-    now, rebal = traded(day), [str(d) for d in calendar_config().get("rebalance_days") or []]
+    now = traded(day)
+    changes, notes, urls = _rebalances(p, symbol, day, not now.empty)
     was, will = (not traded(days[max(0, i - 5)]).empty), (not traded(days[min(len(days) - 1, i + 5)]).empty)
     found = []
     if not now.empty and str(now["expiry"].min())[:10] == day.isoformat():
         found.append("F&O expiry day")
-    if day.isoformat() in rebal:
-        found.append("Index rebalance day")
+    found += changes
     if not now.empty and not was:
         found.append("F&O trading started within 5 trading days")
     if (was or not now.empty) and not will:
         found.append("F&O trading ended within 5 trading days")
     if found:
-        return "ok", f"{', '.join(found)}.", src
-    note = "" if rebal else " Index rebalance dates are not entered, so they were not checked."
-    return "none", ("Not traded in F&O." if now.empty else f"No; nearest expiry {str(now['expiry'].min())[:10]}.") + note, src
+        return "ok", " ".join([f"{', '.join(found)}.", *notes]), ", ".join([src, *urls])
+    return "none", " ".join(["Not traded in F&O." if now.empty else f"None; nearest expiry {str(now['expiry'].min())[:10]}.",
+                             *notes]), src
+
+
+def _largest_client(ms, deals: list, symbol: str, day: date):
+    """(client, share of the day's volume) for the client with the largest buys or sells that day; None = no volume."""
+    from app.detection.bulk_deal_roundtrip import normalise_client
+    cm = ms.read("cm_bhavcopy", day, day, columns=["symbol", "volume"])
+    volume = float(cm.loc[cm["symbol"] == symbol, "volume"].sum())
+    qty: dict = {}
+    for d in deals:
+        if d["day"] == day:
+            k = (normalise_client(d["client_name"]), str(d["side"]).upper())
+            qty[k] = qty.get(k, 0.0) + float(d["quantity"] or 0)
+    if not volume or not qty:
+        return None
+    (client, _side), most = max(qty.items(), key=lambda x: x[1])
+    return client, most / volume
 
 
 def _traders(p, symbol, day, is_index):
@@ -215,6 +249,11 @@ def _traders(p, symbol, day, is_index):
     other = sorted(mine - everyday_traders(deals))
     n = len({d["day"] for d in deals})
     note = "" if n >= need else f" Trader list incomplete ({n}/{need} days)."
+    if not other and n < need:
+        big = _largest_client(ms, here, symbol, day)
+        if big is None or big[1] >= reg.get("bulk_concentration_min_share"):
+            why = "The day's volume is not stored." if big is None else f"{big[0]} was {big[1]:.0%} of the day's volume."
+            return "unclear", f"Unclear: trader list incomplete ({n}/{need} days). {why}", src
     if not other:
         return "ok", f"Every client that bought and sold it ({len(mine)}) trades many stocks in and out daily.{note}", src
     return "warn", (f"{len(other)} of {len(mine)} clients that bought and sold it are not everyday traders: {', '.join(other[:4])}"
@@ -261,6 +300,9 @@ def _suggest(pattern: str, checks: list, after_hours: bool) -> str:
     if after_hours:
         return ("Suggested: likely innocent because the futures and cash prices were taken at different times "
                 "(the cash market was closed).")
+    unclear = next((c for c in checks if c["status"] == "unclear"), None)
+    if unclear and pattern == "bulk_deal_roundtrip":
+        return unclear["text"]
     why = [c for c in checks if c["status"] == "ok" and pattern in EXPLAINS.get(c["key"], ())]
     keys, ignore = {c["key"] for c in why}, set()
     if keys & {"news", "actions"}:
@@ -280,6 +322,7 @@ def _suggest(pattern: str, checks: list, after_hours: bool) -> str:
 def context(db, alert_id: str) -> dict:
     """{"checks": [{key, label, status, text, source}], "suggestion"} for one alert. Never raises for a failed check."""
     from app.db.models import Alert, Instrument, InstrumentType
+    from app.ingest import rebalances
     from app.nirikshak_ai.schema import is_demo_source
     from app.platform.profile import get_platform
     alert, inst = db.query(Alert, Instrument).join(Instrument, Instrument.id == Alert.instrument_id) \
@@ -288,7 +331,8 @@ def context(db, alert_id: str) -> dict:
         return {"checks": [], "suggestion": "Sample data: there is nothing real to check."}
     p = get_platform()
     day = alert.event_date or (alert.detected_at + timedelta(hours=5, minutes=30)).date()
-    key = (alert_id, day, date.today(), *(len(p.market_store.dates(n)) for n in ("cm_bhavcopy", "bulk_deals", "asm")))
+    key = (alert_id, day, date.today(), *(len(p.market_store.dates(n)) for n in ("cm_bhavcopy", "bulk_deals", "asm")),
+           json.dumps(rebalances.load(p.data_dir)["sources"]))
     if key in _results:
         return _results[key]
     is_index = inst.instrument_type == InstrumentType.INDEX

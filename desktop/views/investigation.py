@@ -344,7 +344,7 @@ class InvestigationPanel(QWidget):
         if c is None:
             self.context.setText("Checking…")
             return
-        icon, muted = {"ok": "✅", "warn": "⚠️", "none": "—"}, theme.css("text.muted")
+        icon, muted = {"ok": "✅", "warn": "⚠️", "unclear": "⚠️", "none": "—"}, theme.css("text.muted")
         self.context.setHtml("<table cellspacing='0' cellpadding='4'>" + "".join(
             f"<tr><td>{icon[x['status']]}</td><td><b>{html.escape(x['label'])}</b></td><td>{html.escape(x['text'])} "
             f"<span style='color:{muted}'>Source: {html.escape(x['source'])}</span></td></tr>" for x in c["checks"])
