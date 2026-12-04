@@ -225,6 +225,13 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Screen-switch timing now measures switch + first paint (worker data arrives later by design): warm ≤ ~62 ms, cold ≤ ~156 ms in a quiet run.
 - Fast suite: 903 passed, 1 skipped. Screenshots in `docs/screens/part1b/`.
 
+### UI redesign Part 2 — the remaining screens (2026-12-04)
+- Table cell kinds: change % pill, sparkline, 400 ms flash, share-of-threshold bar (70–100 %), diverging z bar, status dot, timeline. Pages scroll on short windows (`BaseView.page`).
+- Watchlist (sparkline = LTPs received since the app opened, no extra Fyers calls), Daily Briefing (story, top-20 cards), Instruments (chart in the detail), Normality (stored learned baseline band), Near-misses, Emerging Patterns and Threshold Proposals as cards, AI Health / AI Knowledge / Model Lab in gold, data and system screens as cards with status dots.
+- Fixed from Parts 1 / 1b: the price charts never drew their baseline band; a stretching Pattern column could collapse; the evidence chart imported NumPy (now plain Python; tested).
+- Screen-switch limit is 150 ms for first and later shows (measured: ≤ 32 ms); it times the switch plus first paint, not data that workers deliver later.
+- Fast suite: 924 passed, 1 skipped. Per-commit and nightly suites not run. Screenshots of every screen: `docs/screens/part2/` (`python -m tools.render_screens --part 2`; SYNTHETIC demo rows).
+
 ### Daily Case List → eod_daily alerts (2026-11-29, owner decision)
 - `app/services/eod_alert_service.py`, run after every daily cycle (and so in the real-data replay, writing to `real_run_alerts.db`): the briefing's cases — only the top K shown to analysts (analyst budget, 20) — become alerts with source `eod_daily` via the normal `create_or_update_alert()` (dedup per instrument, pattern and date; tier-1 suppression applies). One alert per rule detector on the case (pattern = detector, score = its rule score); a case with no detector becomes an `l3_anomaly` alert scored by its anomaly score. Lower-ranked signals stay signals only.
 - Explanations carry the case's rank, case priority with its layer breakdown, and the L3 winning channel / driver / anomaly z.

@@ -73,14 +73,11 @@ def test_every_screen_opens_and_switching_is_fast(make, qtbot, error_dialogs, ca
             assert w.stack.currentWidget() is w.views[key] and w.topbar.title.text() == title
         _settle(qtbot, 500)
         passes.append(times)
-    cold, warm = passes
     assert w.width() == 1366, w.width()        # no screen forces the window wider than a 1366 px laptop
     with capsys.disabled():
-        for name, t in (("cold", cold), ("warm", warm)):
+        for name, t in zip(("cold", "warm"), passes):
             print(f"\nscreen switch {name} (ms): " + ", ".join(f"{k} {v:.0f}" for k, v in t.items()))
-    # shortcut: cold pass gets 300 ms because the parallel suite (-n 2) loads the CPU; tighten on a quiet runner
-    assert {k: v for k, v in warm.items() if v >= 150} == {}
-    assert {k: v for k, v in cold.items() if v >= 300} == {}
+    assert {k: v for t in passes for k, v in t.items() if v >= 150} == {}
     assert error_dialogs == []
 
 

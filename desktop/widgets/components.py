@@ -9,8 +9,8 @@ from typing import Callable, Optional, Sequence
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QButtonGroup, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy,
-    QVBoxLayout, QWidget,
+    QAbstractScrollArea, QButtonGroup, QComboBox, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QProgressBar, QPushButton,
+    QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from desktop import theme
@@ -91,6 +91,32 @@ def card(title: Optional[str] = None, ai: bool = False, hint: str = "") -> tuple
     return frame, lay
 
 
+def titled_card(title: str, *widgets: QWidget, ai: bool = False, hint: str = "", height: int = 200) -> QFrame:
+    """A card around tables / text panes, each at least `height` px tall (the page scrolls)."""
+    frame, lay = card(title, ai, hint)
+    for w in widgets:
+        if isinstance(w, QAbstractScrollArea):
+            w.setMinimumHeight(height)
+        lay.addWidget(w, 0 if isinstance(w, (QLabel, QComboBox)) else 1)
+    return frame
+
+
+class CardList(QWidget):
+    """A column of cards that is replaced as a whole."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(0, 0, 0, 0)
+        self.lay.setSpacing(10)
+
+    def set_cards(self, cards: Sequence[QWidget]) -> None:
+        while self.lay.count():
+            self.lay.takeAt(0).widget().deleteLater()
+        for c in cards:
+            self.lay.addWidget(c)
+
+
 # ── small charts ──────────────────────────────────────────────────────────────
 class Sparkline(QWidget):
     """A tiny line chart (no axes). Empty values draw nothing — never a fake line."""
@@ -127,6 +153,33 @@ class Sparkline(QWidget):
         pen.setWidthF(1.6)
         p.setPen(pen)
         p.drawPath(path)
+        p.end()
+
+
+class ProfileBars(QWidget):
+    """Named z values as diverging bars around a centre line (|z| 5 = full width)."""
+    ROW = 22
+
+    def __init__(self, values: Sequence[tuple], parent=None):
+        super().__init__(parent)
+        self.values = list(values)
+        self.setMinimumSize(260, self.ROW * max(1, len(self.values)))
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setFont(theme.ui(11.5))
+        left, right = 110, 48
+        half = (self.width() - left - right) / 2
+        cx = left + half
+        for i, (name, z) in enumerate(self.values):
+            y = i * self.ROW
+            p.setPen(theme.color("text.secondary"))
+            p.drawText(QRectF(0, y, left - 8, self.ROW), Qt.AlignVCenter | Qt.AlignLeft, name)
+            p.drawText(QRectF(self.width() - right, y, right, self.ROW), Qt.AlignVCenter | Qt.AlignRight, f"{z:+.1f}")
+            span = max(-1.0, min(1.0, z / 5)) * half
+            p.fillRect(QRectF(min(cx, cx + span), y + 7, abs(span), 8),
+                       theme.color(theme.series(0) if z >= 0 else theme.series(1)))
+            p.fillRect(QRectF(cx, y + 3, 1, self.ROW - 6), theme.color("border.default"))
         p.end()
 
 
@@ -425,7 +478,7 @@ class EvidenceChart(QWidget):
         self.readout = QLabel("")
         self.readout.setObjectName("muted")
         self.glw = pg.GraphicsLayoutWidget()
-        self.glw.setBackground(theme.color("bg.card"))      # same surface as the card: no separate plot box
+        self.glw.setBackground(None)                        # the card shows through: no separate plot box
         self.price = self.glw.addPlot(row=0, col=0)
         self.volume = self.glw.addPlot(row=1, col=0)
         self.glw.ci.layout.setRowStretchFactor(0, 3)
@@ -455,29 +508,41 @@ class EvidenceChart(QWidget):
         self.set_series([], None)
         self.proxy = pg.SignalProxy(self.price.scene().sigMouseMoved, rateLimit=30, slot=self._hover)
 
-    def set_series(self, rows: list, event_date: Optional[str], peer_median: Optional[list] = None) -> None:
-        """rows: [{"date": "YYYY-MM-DD", "close": float, "volume": float}, …] oldest first (≤ 60)."""
-        import numpy as np
+    def set_series(self, rows: list, event_date: Optional[str], peer_median: Optional[list] = None,
+                   learned: Optional[tuple] = None) -> None:
+        """rows: [{"date": "YYYY-MM-DD", "close": float, "volume": float}, …] oldest first. learned: (lower, upper, z)
+        lists from the stored baseline (None = not ready that day), drawn instead of the rolling band."""
         import pyqtgraph as pg
         self.price.clear()
         self.volume.clear()
-        self.days = rows[-60:]
+        self.days = rows
         has = len(self.days) >= 2
         self.glw.setVisible(has)
         self.empty.setVisible(not has)
         self.readout.setVisible(has)
         if not has:
             return
-        x = np.arange(len(self.days))
-        close = np.array([float(r["close"]) for r in self.days])
-        vol = np.array([float(r.get("volume") or 0) for r in self.days])
-        s = pd_rolling(close, 20)
-        mu, sd = s
-        upper = pg.PlotDataItem(x, mu + 2 * sd, pen=None)
-        lower = pg.PlotDataItem(x, mu - 2 * sd, pen=None)
+        x = list(range(len(self.days)))           # plain lists: NumPy stays inside app/nirikshak_ai
+        close = [float(r["close"]) for r in self.days]
+        vol = [float(r.get("volume") or 0) for r in self.days]
+        if learned:
+            ready = [i for i in x if learned[0][i] is not None and learned[1][i] is not None]
+            lo_band, hi_band = [learned[0][i] for i in ready], [learned[1][i] for i in ready]
+            self._z, self._base = learned[2], "learned baseline"
+        else:
+            mu, sd = rolling(close, 20)
+            ready = x
+            hi_band = [m + 2 * s for m, s in zip(mu, sd)]
+            lo_band = [m - 2 * s for m, s in zip(mu, sd)]
+            self._z = [(c - m) / s if s else None for c, m, s in zip(close, mu, sd)]
+            self._base = "20-day baseline"
+        none = pg.mkPen(None)                  # pen=None would drop the curve, and with it the band's fill
+        upper = pg.PlotDataItem(ready, hi_band, pen=none)
+        lower = pg.PlotDataItem(ready, lo_band, pen=none)
         self.price.addItem(upper)
         self.price.addItem(lower)
-        self.price.addItem(pg.FillBetweenItem(upper, lower, brush=theme.color("accent.teal", 12)))
+        if ready:
+            self.price.addItem(pg.FillBetweenItem(upper, lower, brush=theme.color("accent.teal", 12)))
         self.price.plot(x, close, pen=pg.mkPen(theme.color("text.primary"), width=1.6))
         if peer_median:
             self.price.plot(x[-len(peer_median):], peer_median, pen=pg.mkPen(theme.color(theme.series(2)), width=1,
@@ -491,12 +556,11 @@ class EvidenceChart(QWidget):
                                                                              style=Qt.DashLine)))
         step = max(1, len(x) // 6)
         self.volume.getAxis("bottom").setTicks([[(i, str(self.days[i]["date"])[5:]) for i in range(0, len(x), step)]])
-        pad = (close.max() - close.min()) * 0.08 or close.max() * 0.02 or 1
-        self.price.setYRange(min(close.min(), np.nanmin(mu - 2 * sd)) - pad, max(close.max(), np.nanmax(mu + 2 * sd)) + pad,
-                             padding=0)
+        pad = (max(close) - min(close)) * 0.08 or max(close) * 0.02 or 1
+        self.price.setYRange(min(close + lo_band) - pad, max(close + hi_band) + pad, padding=0)
         self.price.setXRange(-0.5, len(x) - 0.5, padding=0)
-        self.volume.setYRange(0, max(vol.max(), 1) * 1.1, padding=0)
-        self._mu, self._sd, self._close, self._vol = mu, sd, close, vol
+        self.volume.setYRange(0, max(max(vol), 1) * 1.1, padding=0)
+        self._close, self._vol = close, vol
         self.readout.setText("Hover the chart for date, close, volume and z vs baseline.")
 
     def _hover(self, evt) -> None:
@@ -507,19 +571,17 @@ class EvidenceChart(QWidget):
             return
         i = int(round(self.price.vb.mapSceneToView(pos).x()))
         if 0 <= i < len(self.days):
-            sd = self._sd[i]
-            z = (self._close[i] - self._mu[i]) / sd if sd and sd == sd else float("nan")
+            z = self._z[i]
             self.readout.setText(f"{self.days[i]['date']}  ·  close {self._close[i]:,.2f}  ·  volume "
-                                 f"{self._vol[i]:,.0f}  ·  z vs 20-day baseline {z:+.1f}")
+                                 f"{self._vol[i]:,.0f}  ·  z vs {self._base} " + ("—" if z is None else f"{z:+.1f}"))
 
 
-def pd_rolling(values, window: int):
-    """Rolling mean / sd that starts from the first value (expanding until `window` points exist)."""
-    import numpy as np
-    mu = np.empty(len(values))
-    sd = np.empty(len(values))
+def rolling(values, window: int):
+    """Rolling mean / sample sd that starts from the first value (expanding until `window` points exist)."""
+    from statistics import fmean, stdev
+    mu, sd = [], []
     for i in range(len(values)):
         w = values[max(0, i - window + 1): i + 1]
-        mu[i] = w.mean()
-        sd[i] = w.std(ddof=1) if len(w) > 1 else 0.0
+        mu.append(fmean(w))
+        sd.append(stdev(w) if len(w) > 1 else 0.0)
     return mu, sd

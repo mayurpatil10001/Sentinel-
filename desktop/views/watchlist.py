@@ -7,17 +7,19 @@ from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushBu
 
 from app.services import instruments_service, live_service, scan_service
 from desktop.views.base import BaseView
-from desktop.widgets.common import Banner, make_table
+from desktop.widgets.common import make_table
+from desktop.widgets.components import InfoBanner, card
 
 QUOTE_COLUMNS = [
     ("name", "Scrip", "text"),
     ("ltp", "LTP", "float3"),
-    ("change_pct", "Change %", "float3"),
+    ("change_pct", "Change %", "pct"),
+    ("intraday", "Intraday", "spark"),
     ("prev_close", "Prev close", "float3"),
     ("bid", "Best bid", "float3"),
     ("ask", "Best ask", "float3"),
     ("volume", "Volume", "int"),
-    ("source", "Status", "text"),
+    ("status", "Status", "status"),
 ]
 RESULT_COLUMNS = [
     ("symbol", "Symbol", "text"),
@@ -55,41 +57,53 @@ def scan_result_rows(result: dict) -> list:
     ]
 
 
+STATUS_TEXT = {"ok": "live", "not_connected": "not connected", "unavailable": "not integrated", "error": "error"}
+FLASH_MS = 400
+
+
 class WatchlistView(BaseView):
     key = "watchlist"
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
-        title = QLabel("Watchlist")
-        title.setObjectName("viewTitle")
+        self._ticks: dict = {}          # symbol -> LTPs seen this session (the intraday sparkline)
 
         # Live quotes
         self.quote_status = QLabel("")
+        self.quote_status.setObjectName("muted")
         self.quote_status.setWordWrap(True)
         self.quote_login = QPushButton("Login to Fyers…")
+        self.quote_login.setObjectName("primary")
         self.quote_login.clicked.connect(self.ctx.open_fyers_login)
         self.quote_refresh = QPushButton("↻ Refresh live ticks")
         self.quote_refresh.clicked.connect(self.refresh_quotes)
+        quotes_card, ql = card("Fyers live quotes", hint="refreshes every 15 s while this screen is open")
         qbar = QHBoxLayout()
-        qbar.addWidget(QLabel("Fyers live quotes"))
         qbar.addWidget(self.quote_status, 1)
         qbar.addWidget(self.quote_login)
         qbar.addWidget(self.quote_refresh)
-        self.quotes, self.quotes_model, _ = make_table(QUOTE_COLUMNS)
+        ql.addLayout(qbar)
+        self.quotes, self.quotes_model, _ = make_table(QUOTE_COLUMNS, empty_text="No quotes yet.")
+        self.quotes.setMinimumHeight(180)
+        ql.addWidget(self.quotes, 1)
 
         # Scan
         self.scan_button = QPushButton("▶ Scan now")
+        self.scan_button.setObjectName("primary")
         self.scan_button.clicked.connect(self.ctx.scan_now)
         self.scan_status = QLabel("Not scanned in this session.")
+        self.scan_status.setObjectName("muted")
         self.scan_status.setWordWrap(True)
+        scan_card, sl = card("Scan", hint=f"{len(scan_service.SCAN_WATCHLIST)} symbols in the scan watchlist · "
+                                         f"Scan now covers the first {ctx.SCAN_LIMIT}")
         sbar = QHBoxLayout()
-        scope = QLabel(f"Scan watchlist: {len(scan_service.SCAN_WATCHLIST)} symbols "
-                       f"(Scan now covers the first {ctx.SCAN_LIMIT})")
-        scope.setWordWrap(True)
-        sbar.addWidget(scope, 1)
         sbar.addWidget(self.scan_status, 1)
         sbar.addWidget(self.scan_button)
-        self.results, self.results_model, _ = make_table(RESULT_COLUMNS)
+        sl.addLayout(sbar)
+        self.results, self.results_model, _ = make_table(
+            RESULT_COLUMNS, empty_text="No scan results in this session — press Scan now.")
+        self.results.setMinimumHeight(140)
+        sl.addWidget(self.results, 1)
 
         # Instruments
         self.search = QLineEdit()
@@ -103,12 +117,17 @@ class WatchlistView(BaseView):
         self.search.textChanged.connect(self.apply_filters)
         self.state_filter.currentIndexChanged.connect(self.apply_filters)
         self.asset_filter.currentIndexChanged.connect(self.apply_filters)
+        inst_card, il = card("Instruments")
         ibar = QHBoxLayout()
         ibar.addWidget(self.search, 2)
         ibar.addWidget(self.state_filter)
         ibar.addWidget(self.asset_filter)
         ibar.addWidget(refresh)
-        self.instruments, self.inst_model, self.inst_proxy = make_table(INSTRUMENT_COLUMNS)
+        il.addLayout(ibar)
+        self.instruments, self.inst_model, self.inst_proxy = make_table(
+            INSTRUMENT_COLUMNS, empty_text="No instruments match these filters.")
+        self.instruments.setMinimumHeight(180)
+        il.addWidget(self.instruments, 1)
         self.tables = [("Live quotes", self.quotes), ("Scan results", self.results),
                        ("Instruments", self.instruments)]
 
@@ -117,15 +136,16 @@ class WatchlistView(BaseView):
         self._quote_timer.timeout.connect(lambda: self.isVisible() and self.refresh_quotes())
         self._quote_timer.start(QUOTE_REFRESH_MS)
 
+        top = QHBoxLayout()
+        top.setSpacing(16)
+        top.addWidget(quotes_card, 3)
+        top.addWidget(scan_card, 2)
         layout = QVBoxLayout(self)
-        layout.addWidget(title)
-        layout.addLayout(qbar)
-        layout.addWidget(self.quotes, 2)
-        layout.addLayout(sbar)
-        layout.addWidget(Banner("Scan results are statistical outliers for review, not findings of manipulation."))
-        layout.addWidget(self.results, 2)
-        layout.addLayout(ibar)
-        layout.addWidget(self.instruments, 3)
+        layout.setContentsMargins(24, 16, 24, 16)
+        layout.setSpacing(14)
+        layout.addWidget(InfoBanner("Scan results are statistical outliers for review, not findings of manipulation."))
+        layout.addLayout(top, 3)
+        layout.addWidget(inst_card, 3)
 
     def refresh(self) -> None:
         self.load(instruments_service.list_instruments, on_result=self._instruments)
@@ -135,13 +155,36 @@ class WatchlistView(BaseView):
         self.run(live_service.watchlist, self._quotes)
 
     def _quotes(self, res: dict) -> None:
-        rows = [{**q, "name": short_name(q.get("symbol", ""))} for q in res.get("quotes") or []]
+        prev = {r.get("symbol"): r.get("ltp") for r in self.quotes_model.rows}
+        status = STATUS_TEXT.get(res.get("status"), res.get("status") or "")
+        rows, flashed = [], False
+        for q in res.get("quotes") or []:
+            sym, ltp = q.get("symbol", ""), q.get("ltp")
+            row = {**q, "name": short_name(sym), "status": status}
+            if ltp is not None:
+                ticks = self._ticks.setdefault(sym, [])
+                ticks.append(ltp)
+                del ticks[:-120]
+                old = prev.get(sym)
+                if old is not None and ltp != old:
+                    row["_flash_ltp"] = "up" if ltp > old else "down"
+                    flashed = True
+            row["intraday"] = list(self._ticks.get(sym, []))
+            row["_tip_intraday"] = "LTP at each refresh since the app opened (this session only)"
+            rows.append(row)
         self.quotes_model.set_rows(rows)
+        if flashed:
+            QTimer.singleShot(FLASH_MS, self._clear_flash)
         connected = res.get("status") == "ok"
         message = "live" if connected else (res.get("message") or res.get("status", ""))
         self.quote_status.setText(message if len(message) <= 90 else message[:87] + "…")
         self.quote_status.setToolTip(message)
         self.quote_login.setVisible(not connected)
+
+    def _clear_flash(self) -> None:
+        for r in self.quotes_model.rows:
+            r.pop("_flash_ltp", None)
+        self.quotes.viewport().update()
 
     def _instruments(self, items: list) -> None:
         rows = []

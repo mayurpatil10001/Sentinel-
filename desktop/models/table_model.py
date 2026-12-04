@@ -11,10 +11,11 @@ from typing import Any, Callable, Optional, Sequence
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
 from desktop import theme
 
-NUMERIC = {"int", "float3", "money"}
+NUMERIC = {"int", "float3", "money", "pct", "z", "share", "timeline"}
 SORT_ROLE = Qt.UserRole + 1
 RAW_ROLE = Qt.UserRole + 2          # the unformatted value (the table delegate draws score bars from it)
 MARK_ROLE = Qt.UserRole + 3         # decoration text (e.g. "SAMPLE DATA"); the delegate draws it as a dashed marker
+FLASH_ROLE = Qt.UserRole + 4        # row["_flash_<key>"] = "up" / "down": the delegate tints the cell briefly
 
 
 def format_value(value: Any, kind: str) -> str:
@@ -28,6 +29,16 @@ def format_value(value: Any, kind: str) -> str:
         return f"₹{float(value):,.0f}"
     if kind == "severity":
         return str(value).upper()
+    if kind == "pct":
+        return f"{float(value):+.2f}%"
+    if kind == "z":
+        return f"{float(value):+.2f}"
+    if kind == "share":
+        return f"{float(value) * 100:.0f}%"
+    if kind == "spark":
+        return ""
+    if kind == "timeline":
+        return f"v{int(value)}"
     if kind == "datetime":
         return str(value).replace("T", " ")[:19]
     return str(value)
@@ -79,6 +90,8 @@ class DictTableModel(QAbstractTableModel):
             return "" if value is None else str(value).lower()
         if role == RAW_ROLE:
             return value
+        if role == FLASH_ROLE:
+            return row.get(f"_flash_{key}")
         if role == MARK_ROLE:
             return self._decorate(row, key) if self._decorate else None
         if role == Qt.ToolTipRole:

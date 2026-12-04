@@ -10,12 +10,12 @@ import json
 
 from PySide6.QtWidgets import (
     QComboBox, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
-    QVBoxLayout, QWidget,
 )
 
 from app.services import alerts_service, instruments_service, system_service
 from desktop.views.base import BaseView
 from desktop.widgets.common import Banner, make_table
+from desktop.widgets.components import titled_card
 
 AVAILABILITY = {
     "ACTIVE": "live (Fyers)",
@@ -25,7 +25,7 @@ AVAILABILITY = {
 }
 COLUMNS = [
     ("name", "Detector", "text"),
-    ("availability", "Data", "text"),
+    ("availability", "Data", "status"),
     ("description", "What it looks for", "text"),
     ("validated", "Validated on real manipulation", "text"),
     ("neg_control", "Negative-control tested", "text"),
@@ -73,8 +73,6 @@ class DetectorsView(BaseView):
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
-        title = QLabel("Detectors")
-        title.setObjectName("viewTitle")
         self.summary = QLabel("")
         self.summary.setWordWrap(True)
 
@@ -96,26 +94,20 @@ class DetectorsView(BaseView):
         run_bar.addWidget(self.run_spoof)
         run_bar.addWidget(self.run_result, 1)
 
-        right = QWidget()
-        r = QVBoxLayout(right)
-        r.addWidget(QLabel("Thresholds, data notes and backtest verdict"))
-        r.addWidget(self.detail, 1)
         split = QSplitter()
-        split.addWidget(self.table)
-        split.addWidget(right)
+        split.addWidget(titled_card("Detectors", self.table, height=260))
+        split.addWidget(titled_card("Thresholds, data notes and backtest verdict", self.detail, height=260))
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
 
         self.registry, self.registry_model, _ = make_table(REGISTRY_COLUMNS)
 
-        layout = QVBoxLayout(self)
-        layout.addWidget(title)
+        layout = self.page()
         layout.addWidget(Banner(HONESTY, kind="warn"))
         layout.addWidget(self.summary)
         layout.addWidget(split, 2)
         layout.addLayout(run_bar)
-        layout.addWidget(QLabel("Threshold registry"))
-        layout.addWidget(self.registry, 2)
+        layout.addWidget(titled_card("Threshold registry", self.registry, height=300), 2)
         self.tables = [("Detectors", self.table), ("Threshold registry", self.registry)]
 
     def refresh(self) -> None:

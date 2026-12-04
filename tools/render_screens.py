@@ -51,9 +51,53 @@ def _setup_env(tmp: Path) -> None:
     os.environ["SENTINEL_MODE"] = "demo"
     src = ROOT / "var" / "nirikshak" / "market" / "residuals"
     dst = tmp / "ai" / "market" / "residuals"
-    for d in ("2024-12-10", "2024-12-11", "2024-12-12", "2024-12-13"):     # copies, never moves
-        if (src / f"date={d}").is_dir():
-            shutil.copytree(src / f"date={d}", dst / f"date={d}")
+    for d in sorted(x for x in src.glob("date=*") if x.name <= "date=2024-12-13")[-60:]:     # copies, never moves
+        shutil.copytree(d, dst / d.name)
+
+
+def _demo_services() -> None:
+    """SYNTHETIC rows (DEMO symbols) for the screens a fresh database leaves empty; no broker or network call."""
+    from app.services import live_service, system_service, threshold_service
+    from desktop.views import ai, briefing
+    tick = {"n": 0}
+
+    def quotes() -> dict:
+        tick["n"] += 1
+        return {"status": "ok", "quotes": [
+            {"symbol": f"NSE:DEMO{i}-EQ", "ltp": 100.0 * i + (tick["n"] * (i + 2) % 5), "change_pct": 1.4 - 0.7 * i,
+             "prev_close": 100.0 * i, "bid": 100.0 * i - 0.1, "ask": 100.0 * i + 0.1, "volume": 120_000 * i}
+            for i in range(1, 7)]}
+    live_service.watchlist = quotes
+    stats = system_service.db_stats
+    system_service.db_stats = lambda db: {**stats(db), "database": "render.db"}      # no user folder in the images
+    day = "2024-12-13"
+    briefing._brief = lambda: {
+        "day": day, "generated_at": f"{day}T13:05:00", "data_quality": "ok", "decision": "rejected",
+        "drift": {"regime": "normal", "calendar_key": "normal_day"},
+        "reasons": ["SYNTHETIC example: challenger recall was lower than the champion's"],
+        "cases": [{"symbol": f"DEMO{i}", "case_priority": 0.95 - 0.04 * i, "anomaly_score": 0.99 - 0.02 * i,
+                   "anomaly_z": 6.2 - 0.3 * i, "detectors": ["volume_delivery_divergence"] if i % 3 == 1 else [],
+                   "top_features": ["log volume", "delivery pct"], "priority_breakdown": {}} for i in range(1, 21)]}
+    briefing._lab = lambda: {
+        "kb_versions": 30, "shadow": {"checks": 0, "with_l1_baseline": 0, "both_fired": 0, "only_fixed_fired": 0,
+                                      "only_l1_fired": 0, "note": "SYNTHETIC example."},
+        "days": [{"day": f"2024-11-{i:02d}", "decision": "promoted" if i % 9 == 0 else "rejected", "cases_today": 20,
+                  "recall_champion": 0.70 + (i % 4) * 0.02, "recall_challenger": 0.68 + (i % 5) * 0.025,
+                  "false_alert_champion": 0.05 + (i % 3) * 0.01, "false_alert_challenger": 0.06 + (i % 4) * 0.008,
+                  "reasons": []} for i in range(1, 31)]}
+    ai._emerging_rows = lambda: [
+        {"id": i, "status": "candidate", "name": "", "weeks": 2 + i, "members": 5 + i, "first_week": "2024-W46",
+         "profile": {"log_volume_pz": 3.4 - i, "log_return_pz": 1.1, "delivery_pct_pz": -2.6, "range_pz": 0.8 * i},
+         "recent_members": [[day, f"DEMO{i}{k}"] for k in range(5)]} for i in (1, 2)]
+    threshold_service.pending_rows = lambda db: [
+        {"version": 10 + i, "threshold_name": n, "segment": "mid|equity", "old": 3.0, "new": 3.3, "direction": "raise",
+         "reviewed_alerts": 24, "confirmed": 2, "false_positive": 22, "near_miss_confirmed": 0,
+         "precision_upper_90": 0.21, "reason": "SYNTHETIC example: most reviewed alerts were false positives."}
+        for i, n in enumerate(("volume_spike_medium_x", "price_anomaly_medium_z"))]
+    threshold_service.sample_rows = lambda db, n=20, seed=None: [
+        {"id": i, "symbol": f"DEMO{i}", "pattern_type": "volume_spike", "threshold_name": "volume_spike_medium_x",
+         "value": 3 * f, "threshold_value": 3.0, "share_of_threshold": f, "segment": "mid|equity", "event_date": day,
+         "source": "synthetic_demo"} for i, f in enumerate((0.71, 0.78, 0.84, 0.9, 0.97), 1)]
 
 
 def _seed() -> None:
@@ -111,6 +155,8 @@ def main(argv=None) -> int:
     from desktop import theme
     theme.apply(app)
     _seed()
+    if a.part == 2:
+        _demo_services()
     import desktop.main_window as mw
     from desktop.settings import Settings
     status = {"mode": "demo", "db_path": "render.db (throw-away demo database)", "open_alerts": 6,
@@ -121,19 +167,22 @@ def main(argv=None) -> int:
               "scheduler": {"running": True, "state": "active", "other_process": False,
                             "message": "Scheduler running · scan lease held by this app"},
               "fyers": {"token_valid": True, "token_date": None, "error": None}}
-    w = mw.MainWindow(Settings(mode="demo", reviewer_name="demo reviewer"), status_fn=lambda: status)
+    w = mw.MainWindow(Settings(mode="demo", reviewer_name="demo reviewer", reduce_motion=True), status_fn=lambda: status)
 
     def settle(n=60):
         for _ in range(n):
             app.processEvents()
             QThreadPool.globalInstance().waitForDone(40)
 
+    from desktop.views import VIEWS
+    part1 = ("home", "alerts", "review")
+    keys = part1 if a.part == 1 else [k for k, *_ in VIEWS if k not in part1]
     shots = []
     for width, height in ((1920, 1080), (1366, 768)):
         w.resize(width, height)
         w.show()
         settle(30)
-        for key in ("home", "alerts", "review"):
+        for key in keys:
             if key == "review":
                 w.views["review"]._list_auto = True      # re-apply "case list collapsed below 1500 px" per size
             w.go_to(key)
@@ -145,10 +194,21 @@ def main(argv=None) -> int:
                 settle(120)
             if key == "review":
                 settle(120)
+            if key == "watchlist":                      # a few refreshes, so the session sparkline has points
+                for _ in range(8):
+                    w.views[key].refresh_quotes()
+                    settle(4)
+            if key == "instruments":
+                w.views[key].table.selectRow(0)
+                settle(120)
+            if key == "normality":
+                w.views[key].symbol.setText("SBIN")
+                w.views[key].refresh()
+                settle(120)
             name = out / f"{key}_{width}x{height}.png"
             w.grab().save(str(name))
             shots.append(name)
-        if width == 1920:
+        if a.part == 1 and width == 1920:
             w.go_to("home")
             settle(40)
             w.open_palette()

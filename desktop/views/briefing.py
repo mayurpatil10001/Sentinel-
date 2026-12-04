@@ -4,28 +4,31 @@ Everything shown is read from the KB written by the daily loop.
 """
 from __future__ import annotations
 
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from desktop import theme
 from desktop.views.base import BaseView
-from desktop.widgets.common import StatTile, make_table
+from desktop.widgets.common import make_table
+from desktop.widgets.components import (
+    CardList, EmptyState, InfoBanner, KpiTile, Segmented, card, pill, section_label,
+)
 
 CASE_COLUMNS = [
     ("symbol", "Instrument", "text"),
-    ("case_priority", "Case priority", "float"),
+    ("case_priority", "Case priority", "float3"),
     ("priority_from", "Priority from", "text"),
-    ("anomaly_score", "Anomaly rank score (0–1)", "float"),
-    ("anomaly_z", "Anomaly z (L3)", "float"),
+    ("anomaly_score", "Anomaly rank score (0–1)", "float3"),
+    ("anomaly_z", "Anomaly z (L3)", "z"),
     ("detectors", "Public-data detectors", "text"),
     ("top_features", "Most unusual features", "text"),
 ]
 LAB_COLUMNS = [
     ("day", "Day", "text"),
     ("decision", "Decision", "text"),
-    ("recall_champion", "Medium recall@100 champion", "float"),
-    ("recall_challenger", "challenger", "float"),
-    ("false_alert_champion", "Quiet-day false alerts champion", "float"),
-    ("false_alert_challenger", "challenger", "float"),
+    ("recall_champion", "Medium recall@100 champion", "float3"),
+    ("recall_challenger", "challenger", "float3"),
+    ("false_alert_champion", "Quiet-day false alerts champion", "float3"),
+    ("false_alert_challenger", "challenger", "float3"),
     ("cases_today", "Cases", "int"),
     ("reasons", "Why", "text"),
 ]
@@ -59,41 +62,104 @@ def _join(rows, key):
     return [{**r, key: ", ".join(r.get(key) or []) or "—"} for r in rows]
 
 
+class CaseCard(QFrame):
+    """One ranked case of the daily list: rank, symbol, priority (and where it comes from), anomaly z,
+    the public-data detectors that fired and the most unusual features."""
+
+    def __init__(self, rank: int, c: dict, parent=None):
+        super().__init__(parent)
+        self.setObjectName("card")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(6)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        num = QLabel(f"#{rank}")
+        num.setObjectName("mono")
+        sym = QLabel(c.get("symbol") or "—")
+        sym.setObjectName("cardTitle")
+        top.addWidget(num)
+        top.addWidget(sym)
+        for d in (c.get("detectors") or [])[:3]:
+            top.addWidget(pill(str(d).replace("_", " ")))
+        top.addStretch(1)
+        z = c.get("anomaly_z")
+        score = QLabel(f"priority {c.get('case_priority') or 0:.2f}" + (f"   z {z:+.1f}" if z is not None else ""))
+        score.setObjectName("mono")
+        score.setToolTip("case priority from: " + (c.get("priority_from") or "—"))
+        top.addWidget(score)
+        lay.addLayout(top)
+        feats = ", ".join(c.get("top_features") or []) or "—"
+        why = QLabel(f"Most unusual: {feats}")
+        why.setObjectName("viewSubtitle")
+        why.setWordWrap(True)
+        lay.addWidget(why)
+        src = QLabel("priority from " + (c.get("priority_from") or "—"))
+        src.setObjectName("muted")
+        src.setWordWrap(True)
+        lay.addWidget(src)
+
+
 class BriefingView(BaseView):
     key = "briefing"
+    TOP_N = 20
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
-        title = QLabel("Daily Briefing")
-        title.setObjectName("viewTitle")
         self.run_btn = QPushButton("Run daily cycle")
+        self.run_btn.setObjectName("primary")
         self.run_btn.setToolTip("Ingest today's public files, score with the champion, build and test the "
                                 "challenger, promote or keep the champion. Nothing is sent anywhere.")
         self.run_btn.clicked.connect(self.run_cycle)
+        # today's story
+        self.story = QLabel("…")
+        self.story.setObjectName("viewSubtitle")
+        self.story.setWordWrap(True)
         head = QHBoxLayout()
-        head.addWidget(title)
-        head.addStretch(1)
+        head.addWidget(self.story, 1)
         head.addWidget(self.run_btn)
-        self.t_day, self.t_quality = StatTile("Day"), StatTile("Data quality")
-        self.t_regime, self.t_model = StatTile("Market regime"), StatTile("Model update")
+        self.t_day, self.t_quality = KpiTile("Day"), KpiTile("Data quality")
+        self.t_regime = KpiTile("Market regime")
+        self.t_model = KpiTile("Model update", ai=True)          # gold: what the models learned today
         tiles = QHBoxLayout()
+        tiles.setSpacing(12)
         for t in (self.t_day, self.t_quality, self.t_regime, self.t_model):
-            tiles.addWidget(t)
+            tiles.addWidget(t, 1)
         self.reasons = QLabel("")
+        self.reasons.setObjectName("muted")
         self.reasons.setWordWrap(True)
-        self.table, self.model, _ = make_table(CASE_COLUMNS)
-        self.note = QLabel(SYNTHETIC_NOTE + " Case priority is an interim transparent formula "
+        # ranked case list: cards (top 20) or the full table
+        self.view_mode = Segmented([("cards", "Cards"), ("table", "Table")], self._mode)
+        lhead = QHBoxLayout()
+        lhead.addWidget(section_label(f"Today's ranked case list — top {self.TOP_N}"))
+        lhead.addStretch(1)
+        lhead.addWidget(self.view_mode)
+        self.cards = CardList()
+        self.table, self.model, _ = make_table(CASE_COLUMNS, empty_text="No cases today.")
+        self.table.setMinimumHeight(400)
+        self.table.hide()
+        self.empty = EmptyState("No daily cycle yet.", action="Run daily cycle", on_action=self.run_cycle,
+                                icon="newspaper")
+        self.empty.hide()
+        self.note = InfoBanner(SYNTHETIC_NOTE + " Case priority is an interim transparent formula "
                            "(coverage-weighted daily percentile of the anomaly models + strongest detector score); "
                            "public-data cases are patterns, not proof.")
-        self.note.setWordWrap(True)
-        layout = QVBoxLayout(self)
+        layout = self.page()
         layout.addLayout(head)
         layout.addLayout(tiles)
         layout.addWidget(self.reasons)
-        layout.addWidget(QLabel("Today's ranked case list"))
+        layout.addLayout(lhead)
+        layout.addWidget(self.cards)
         layout.addWidget(self.table, 1)
+        layout.addWidget(self.empty)
         layout.addWidget(self.note)
+        layout.addStretch(1)
         self.tables = [("Daily case list", self.table)]
+
+    def _mode(self, mode: str) -> None:
+        has = self.model.rowCount() > 0
+        self.cards.setVisible(mode == "cards" and has)
+        self.table.setVisible(mode == "table" and has)
 
     def refresh(self) -> None:
         self.run(_brief, self._loaded)
@@ -111,28 +177,42 @@ class BriefingView(BaseView):
             return
         self._loaded(brief)
 
+    def _set_cards(self, cases: list) -> None:
+        self.cards.set_cards([CaseCard(i, c) for i, c in enumerate(cases[:self.TOP_N], 1)])
+
     def _loaded(self, b) -> None:
         if b and b.get("skipped"):
             return
         if not b:
             for t in (self.t_day, self.t_quality, self.t_regime, self.t_model):
-                t.set("—", "no daily cycle has run yet")
-            self.reasons.setText("No briefing yet. Run the daily cycle (or let the scheduler run it after NSE "
-                                 "publishes the end-of-day files).")
+                t.set("—", "", "no daily cycle has run yet")
+            self.story.setText("No briefing yet.")
+            self.reasons.setText("Run the daily cycle (or let the scheduler run it after NSE publishes the "
+                                 "end-of-day files).")
             self.model.set_rows([])
+            self._set_cards([])
+            self.empty.show()
+            self._mode(self.view_mode.current())
             return
-        self.t_day.set(b["day"], f"generated {b['generated_at'][:16].replace('T', ' ')} UTC")
+        self.empty.hide()
         q = b["data_quality"]
-        self.t_quality.set(q, "L0 quality gate", "mkt.up" if q == "ok" else "warn.amber")
-        self.t_regime.set(b.get("drift", {}).get("regime", "—"), b.get("drift", {}).get("calendar_key", ""))
+        regime = b.get("drift", {}).get("regime", "—")
         d = b["decision"]
-        self.t_model.set({"promoted": "challenger promoted", "rejected": "champion kept"}.get(d, d.replace("_", " ")),
-                         "champion / challenger", "mkt.up" if d == "promoted" else "warn.amber")
-        self.reasons.setText("Why: " + ("; ".join(b["reasons"]) if b["reasons"] else "the challenger was not worse "
-                                        "than the champion on any check."))
+        decision = {"promoted": "challenger promoted", "rejected": "champion kept"}.get(d, d.replace("_", " "))
+        self.t_day.set(b["day"], "", f"generated {b['generated_at'][:16].replace('T', ' ')} UTC")
+        self.t_quality.set(q, "", "L0 quality gate")
+        self.t_regime.set(regime, "", b.get("drift", {}).get("calendar_key", ""))
+        self.t_model.set(decision, "", "champion / challenger")
+        why = ("; ".join(b["reasons"]) if b["reasons"] else "the challenger was not worse than the champion on "
+               "any check.")
+        self.story.setText(f"{b['day']}: market regime {regime}, data quality {q}, {decision}. "
+                           f"{len(b['cases'])} cases on today's list.")
+        self.reasons.setText("Why: " + why)
         from app.services.ai_service import breakdown_text
         cases = [{**c, "priority_from": breakdown_text(c.get("priority_breakdown") or {})} for c in b["cases"]]
+        self._set_cards(cases)
         self.model.set_rows(_join(_join(cases, "detectors"), "top_features"))
+        self._mode(self.view_mode.current())
 
 
 class ModelLabView(BaseView):
@@ -142,32 +222,49 @@ class ModelLabView(BaseView):
         import pyqtgraph as pg
 
         super().__init__(ctx, parent)
-        title = QLabel("Model Lab")
-        title.setObjectName("viewTitle")
         refresh = QPushButton("↻ Refresh")
         refresh.clicked.connect(self.refresh)
-        head = QHBoxLayout()
-        head.addWidget(title)
-        head.addStretch(1)
-        head.addWidget(refresh)
-        self.plot = pg.PlotWidget(background=None)
-        self.plot.setTitle("Medium-strength recall@100 (SYNTHETIC): champion (grey) vs challenger (blue)",
-                           color=theme.css("text.secondary"))
-        self.plot.setMinimumHeight(160)
         self.summary = QLabel("")
+        self.summary.setObjectName("viewSubtitle")
         self.summary.setWordWrap(True)
+        head = QHBoxLayout()
+        head.addWidget(self.summary, 1)
+        head.addWidget(refresh)
+        legend = "<span style='color:{a}'>■</span>&nbsp;champion&nbsp;&nbsp;&nbsp;" \
+                 "<span style='color:{b}'>■</span>&nbsp;challenger".format(a=theme.css("series.baseline"),
+                                                                           b=theme.css("series.gold"))
+        charts = QHBoxLayout()
+        charts.setSpacing(16)
+        self.plots = {}
+        for key, title in (("recall", "Medium-strength recall@100 (SYNTHETIC)"),
+                           ("false_alert", "Quiet-day false alerts")):
+            frame, fl = card(title, ai=True)
+            lab = QLabel(legend)
+            lab.setObjectName("muted")
+            fl.addWidget(lab)
+            plot = pg.PlotWidget()
+            theme.style_plot(plot)
+            plot.setMenuEnabled(False)
+            plot.setMouseEnabled(x=False, y=False)
+            plot.hideButtons()
+            plot.setMinimumHeight(180)
+            fl.addWidget(plot, 1)
+            charts.addWidget(frame, 1)
+            self.plots[key] = plot
+        self.plot = self.plots["recall"]
         self.shadow = QLabel("")
+        self.shadow.setObjectName("muted")
         self.shadow.setWordWrap(True)
-        self.table, self.model, _ = make_table(LAB_COLUMNS)
-        layout = QVBoxLayout(self)
+        self.table, self.model, _ = make_table(LAB_COLUMNS, empty_text="No daily cycles yet.")
+        table_card, tl = card("Champion vs challenger, by day")
+        tl.addWidget(self.table, 1)
+        self.table.setMinimumHeight(200)
+        layout = self.page()
         layout.addLayout(head)
-        layout.addWidget(self.summary)
-        layout.addWidget(self.plot, 1)
-        layout.addWidget(self.table, 1)
+        layout.addLayout(charts, 2)
+        layout.addWidget(table_card, 2)
         layout.addWidget(self.shadow)
-        note = QLabel(SYNTHETIC_NOTE)
-        note.setWordWrap(True)              # unwrapped, it forced every screen to ~2,000 px minimum width
-        layout.addWidget(note)
+        layout.addWidget(InfoBanner(SYNTHETIC_NOTE))
         self.tables = [("Champion vs challenger", self.table)]
 
     def refresh(self) -> None:
@@ -181,12 +278,14 @@ class ModelLabView(BaseView):
         self.summary.setText(f"{len(days)} daily cycle(s) shown: {promoted} promoted, {len(days) - promoted} kept "
                              f"the champion. KB versions: {d['kb_versions']}.")
         self.model.set_rows([{**x, "reasons": "; ".join(x.get("reasons") or []) or "—"} for x in reversed(days)])
-        self.plot.clear()
         nan = float("nan")
         x = list(range(len(days)))
-        for key, colour in (("recall_champion", "series.baseline"), ("recall_challenger", "series.teal")):
-            y = [nan if v.get(key) is None else v[key] for v in days]
-            self.plot.plot(x, y, pen=pg.mkPen(theme.color(colour), width=2), connect="finite")
+        for name, plot in self.plots.items():
+            plot.clear()
+            for who, colour in (("champion", "series.baseline"), ("challenger", "series.gold")):
+                key = f"{name}_{who}"
+                y = [nan if v.get(key) is None else v[key] for v in days]
+                plot.plot(x, y, pen=pg.mkPen(theme.color(colour), width=2), connect="finite")
         s = d["shadow"]
         self.shadow.setText(
             f"Learned baselines in live scans (shadow, not acted on): {s['checks']} basis checks logged, "

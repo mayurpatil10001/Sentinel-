@@ -10,17 +10,16 @@ import json
 
 from PySide6.QtWidgets import (
     QComboBox, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QSplitter,
-    QVBoxLayout, QWidget,
 )
 
 from app.services import backtest_service
-from desktop import theme
 from desktop.views.base import BaseView
 from desktop.widgets.common import Banner, StatTile, make_table
+from desktop.widgets.components import titled_card
 
 CASE_COLUMNS = [
     ("case_id", "Case", "text"),
-    ("run_verdict", "Verdict", "text"),
+    ("run_verdict", "Verdict", "status"),
     ("testability_verdict_pre_run", "Pre-run testability", "text"),
     ("order_reference", "SEBI order", "text"),
     ("order_date", "Order date", "text"),
@@ -48,16 +47,12 @@ class BacktestView(BaseView):
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
-        title = QLabel("Backtest")
-        title.setObjectName("viewTitle")
         reload_btn = QPushButton("↻ Reload results")
         reload_btn.clicked.connect(self.refresh)
         head = QHBoxLayout()
-        head.addWidget(title)
-        head.addStretch(1)
-        head.addWidget(reload_btn)
-
         self.honest = Banner("", kind="warn")
+        head.addWidget(self.honest, 1)
+        head.addWidget(reload_btn)
         self.t_cases, self.t_untestable, self.t_testable, self.t_nc = (
             StatTile("SEBI cases catalogued"), StatTile("Untestable"),
             StatTile("Testable / partially testable"), StatTile("Negative-control days"))
@@ -70,8 +65,8 @@ class BacktestView(BaseView):
         self.case_detail = QPlainTextEdit()
         self.case_detail.setReadOnly(True)
         split = QSplitter()
-        split.addWidget(self.cases)
-        split.addWidget(self.case_detail)
+        split.addWidget(titled_card("SEBI cases", self.cases, hint="select one for the full finding", height=240))
+        split.addWidget(titled_card("Finding", self.case_detail, height=240))
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
 
@@ -80,27 +75,18 @@ class BacktestView(BaseView):
         self.section.currentTextChanged.connect(self._show_section)
         self.section_text = QPlainTextEdit()
         self.section_text.setReadOnly(True)
-        report = QWidget()
-        r = QVBoxLayout(report)
-        r.setContentsMargins(0, 0, 0, 0)
-        r.addWidget(self.section)
-        r.addWidget(self.section_text, 1)
         lower = QSplitter()
-        lower.addWidget(self.nc)
-        lower.addWidget(report)
+        lower.addWidget(titled_card("Negative controls", self.nc, hint="liquid large-caps, price/volume adapter", height=240))
+        lower.addWidget(titled_card("REPORT.md", self.section, self.section_text, height=200))
 
         refs = QLabel("Academic references\n" + REFERENCES)
         refs.setWordWrap(True)
+        refs.setObjectName("muted")
 
-        layout = QVBoxLayout(self)
+        layout = self.page()
         layout.addLayout(head)
-        layout.addWidget(self.honest)
         layout.addLayout(tiles)
-        layout.addWidget(QLabel("SEBI cases (select one for the full finding)"))
         layout.addWidget(split, 2)
-        nc_title = QLabel("Negative controls (liquid large-caps, price/volume adapter)  ·  REPORT.md")
-        nc_title.setWordWrap(True)
-        layout.addWidget(nc_title)
         layout.addWidget(lower, 2)
         layout.addWidget(refs)
         self.tables = [("SEBI cases", self.cases), ("Negative controls", self.nc)]

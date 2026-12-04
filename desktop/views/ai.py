@@ -20,7 +20,10 @@ from PySide6.QtWidgets import (
 
 from desktop import theme
 from desktop.views.base import BaseView
-from desktop.widgets.common import Banner, StatTile, make_table
+from desktop.widgets.common import Banner, make_table
+from desktop.widgets.components import (
+    CardList, EmptyState, InfoBanner, KpiTile, ProfileBars, card, pill, titled_card,
+)
 
 AI_MEANING = ("AI = estimated probability an analyst/SEBI would confirm this alert, learned only from human/SEBI "
               "verdicts. Not a legal determination.")
@@ -42,12 +45,6 @@ def _ts():
 def _vs():
     from app.services import verdict_service
     return verdict_service
-
-
-def _title(text: str) -> QLabel:
-    t = QLabel(text)
-    t.setObjectName("viewTitle")
-    return t
 
 
 def _note(text: str) -> QLabel:
@@ -89,6 +86,8 @@ class _AiView(BaseView):
         buttons = {}
         for label, text in LABELS:
             b = QPushButton(text)
+            b.setObjectName("verdict")
+            b.setProperty("kind", {"confirmed_manipulation": "confirmed"}.get(label, label))
             b.clicked.connect(lambda _=False, lab=label: slot(lab))
             row.addWidget(b)
             buttons[label] = b
@@ -346,7 +345,7 @@ def _ai_alerts():
 NM_COLUMNS = [
     ("symbol", "Scrip", "text"), ("pattern_type", "Detector", "text"), ("threshold_name", "Threshold", "text"),
     ("value", "Value", "float3"), ("threshold_value", "Threshold value", "float3"),
-    ("share_of_threshold", "Share of threshold", "float3"), ("segment", "Segment", "text"),
+    ("share_of_threshold", "Share of threshold", "share"), ("segment", "Segment", "text"),
     ("event_date", "Event date", "text"), ("source", "Source", "text"),
 ]
 
@@ -356,23 +355,23 @@ class NearMissView(_AiView):
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
-        self.info = _note("Near-misses: checks whose key value reached at least 70 % of the threshold but did not "
+        self.info = InfoBanner("Near-misses: checks whose key value reached at least 70 % of the threshold but did not "
                           "fire — from the live scan, the end-of-day public-data detectors (source eod) and the "
                           "derivative detectors. They are NOT alerts. Reviewing a random sample is the only way to learn that a "
                           "threshold is too strict; reviews feed threshold proposals, not the AI estimate.")
         self.sample_btn = QPushButton("New random sample")
         self.sample_btn.clicked.connect(self.refresh)
-        self.table, self.model, self.proxy = make_table(NM_COLUMNS)
+        self.table, self.model, self.proxy = make_table(NM_COLUMNS, empty_text="No near-misses to review yet. They "
+                                                        "are recorded by the scans and the daily cycle.")
         self.tables = [("near_misses", self.table)]
         buttons, self.buttons = self._verdict_buttons(self.review)
         head = QHBoxLayout()
-        head.addWidget(_title("Near-miss sampler"))
-        head.addStretch(1)
+        head.addWidget(self.info, 1)
         head.addWidget(self.sample_btn)
-        lay = QVBoxLayout(self)
+        lay = self.page()
         lay.addLayout(head)
-        lay.addWidget(self.info)
-        lay.addWidget(self.table, 1)
+        lay.addWidget(titled_card("Random sample", self.table, hint="bar: 70 % (empty) to 100 % (full) of the threshold",
+                                  height=360), 1)
         lay.addLayout(buttons)
         self._shortcuts(self, self.review)
 
@@ -408,27 +407,24 @@ class SebiImportView(_AiView):
         self.confirm_btn = QPushButton("Import matched verdicts")
         self.confirm_btn.setEnabled(False)
         self.confirm_btn.clicked.connect(self.do_import)
-        self.info = _note("CSV columns: order_ref, order_date, order_url, order_type (final|interim), symbol, "
+        self.info = InfoBanner("CSV columns: order_ref, order_date, order_url, order_type (final|interim), symbol, "
                           "exchange, period_start, period_end, pattern_type, outcome (confirmed|dismissed). Each "
                           "row matches alerts of that scrip and pattern in the period; unmatched rows are listed, "
                           "never invented. SEBI verdicts override analyst verdicts.")
         self.result = QLabel("")
-        self.matched, self.m_model, _ = make_table(MATCH_COLUMNS)
-        self.unmatched, self.u_model, _ = make_table(UNMATCHED_COLUMNS)
+        self.matched, self.m_model, _ = make_table(MATCH_COLUMNS, empty_text="Choose a CSV to preview its matches.")
+        self.unmatched, self.u_model, _ = make_table(UNMATCHED_COLUMNS, empty_text="No unmatched rows.")
         self.tables = [("sebi_matched", self.matched), ("sebi_unmatched", self.unmatched)]
         head = QHBoxLayout()
-        head.addWidget(_title("SEBI Import"))
-        head.addStretch(1)
+        self.pick_btn.setObjectName("primary")
+        head.addWidget(self.result, 1)
         head.addWidget(self.pick_btn)
         head.addWidget(self.confirm_btn)
-        lay = QVBoxLayout(self)
-        lay.addLayout(head)
+        lay = self.page()
         lay.addWidget(self.info)
-        lay.addWidget(self.result)
-        lay.addWidget(QLabel("Matches (preview)"))
-        lay.addWidget(self.matched, 2)
-        lay.addWidget(QLabel("Unmatched rows"))
-        lay.addWidget(self.unmatched, 1)
+        lay.addLayout(head)
+        lay.addWidget(titled_card("Matches (preview)", self.matched), 2)
+        lay.addWidget(titled_card("Unmatched rows", self.unmatched), 1)
 
     def pick(self) -> None:
         path = self.choose_open("SEBI order CSV", "CSV (*.csv)")
@@ -450,7 +446,7 @@ class SebiImportView(_AiView):
 
 
 # -- 4. AI Knowledge ---------------------------------------------------------------------------------------
-KB_COLUMNS = [("version", "Version", "int"), ("created_at", "When (UTC)", "text"), ("event_type", "Event", "text"),
+KB_COLUMNS = [("version", "Version", "timeline"), ("created_at", "When (UTC)", "text"), ("event_type", "Event", "text"),
               ("actor", "By", "text"), ("summary", "What", "text"), ("evidence_n", "Evidence (verdicts)", "int")]
 EVENT_TYPES = ["", "verdict_learned", "weak_label_learned", "threshold_proposed", "threshold_applied",
                "threshold_rejected", "drift_detected", "rollback", "freeze", "unfreeze"]
@@ -465,7 +461,8 @@ class AiKnowledgeView(_AiView):
         self.filter.addItems([t or "all events" for t in EVENT_TYPES])
         self.filter.currentIndexChanged.connect(lambda _: self.refresh())
         self.state = QLabel("")
-        self.table, self.model, self.proxy = make_table(KB_COLUMNS)
+        self.table, self.model, self.proxy = make_table(KB_COLUMNS, empty_text="Nothing learned yet. Every verdict in "
+                                                        "the Review Queue adds an event here.")
         self.tables = [("kb_versions", self.table)]
         self.v1, self.v2 = QSpinBox(), QSpinBox()
         for s in (self.v1, self.v2):
@@ -483,8 +480,7 @@ class AiKnowledgeView(_AiView):
         self.export_btn = QPushButton("Export…")
         self.export_btn.clicked.connect(self.export)
         head = QHBoxLayout()
-        head.addWidget(_title("AI Knowledge"))
-        head.addStretch(1)
+        head.addWidget(self.state, 1)
         head.addWidget(QLabel("Show"))
         head.addWidget(self.filter)
         actions = QHBoxLayout()
@@ -498,16 +494,18 @@ class AiKnowledgeView(_AiView):
         diffrow.addWidget(self.v2)
         diffrow.addWidget(self.diff_btn)
         diffrow.addStretch(1)
-        lay = QVBoxLayout(self)
+        lay = self.page()
         lay.addLayout(head)
-        lay.addWidget(_note("Every change to the AI's knowledge is a numbered, permanent event. Rollback writes a "
+        lay.addWidget(InfoBanner("Every change to the AI's knowledge is a numbered, permanent event. Rollback writes a "
                             "new event and keeps history; frozen = verdicts are recorded but nothing is learned and "
                             "no threshold changes."))
-        lay.addWidget(self.state)
+        lay.addWidget(titled_card("Knowledge timeline", self.table, ai=True, hint="newest first", height=320), 2)
         lay.addLayout(actions)
-        lay.addWidget(self.table, 2)
-        lay.addLayout(diffrow)
-        lay.addWidget(self.diff_text, 1)
+        diff_card, dl = card("Compare versions", ai=True)
+        dl.addLayout(diffrow)
+        self.diff_text.setMinimumHeight(140)
+        dl.addWidget(self.diff_text, 1)
+        lay.addWidget(diff_card, 1)
 
     def refresh(self) -> None:
         et = EVENT_TYPES[self.filter.currentIndex()] or None
@@ -565,6 +563,38 @@ OVERVIEW_COLUMNS = [("threshold_name", "Threshold", "text"), ("pattern_type", "D
                     ("basis", "Basis", "text")]
 
 
+class ProposalCard(QFrame):
+    """One pending threshold change: old → new, the evidence behind it, Approve / Reject."""
+
+    def __init__(self, p: dict, on_approve, on_reject, parent=None):
+        super().__init__(parent)
+        self.setObjectName("aiCard")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 12)
+        top = QHBoxLayout()
+        name = QLabel(p["threshold_name"])
+        name.setObjectName("cardTitle")
+        change = QLabel(f"{p['old']:.4g} → {p['new']:.4g}")
+        change.setObjectName("mono")
+        self.approve_btn, self.reject_btn = QPushButton("Approve…"), QPushButton("Reject…")
+        self.approve_btn.setObjectName("primary")
+        self.approve_btn.clicked.connect(lambda: on_approve(p))
+        self.reject_btn.clicked.connect(lambda: on_reject(p))
+        for w in (name, pill(p["segment"]), pill(p["direction"]), change):
+            top.addWidget(w)
+        top.addStretch(1)
+        top.addWidget(self.approve_btn)
+        top.addWidget(self.reject_btn)
+        lay.addLayout(top)
+        lay.addWidget(_note(p["reason"]))
+        upper = p["precision_upper_90"]
+        evidence = _note(f"Evidence: {p['reviewed_alerts']} reviewed alerts ({p['confirmed']} confirmed, "
+                         f"{p['false_positive']} false positive), {p['near_miss_confirmed']} confirmed near-misses · "
+                         f"precision 90 % upper bound {'—' if upper is None else format(upper, '.2f')} · KB v{p['version']}")
+        evidence.setObjectName("muted")
+        lay.addWidget(evidence)
+
+
 class ThresholdProposalsView(_AiView):
     key = "thresholds"
 
@@ -573,43 +603,44 @@ class ThresholdProposalsView(_AiView):
         self.table, self.model, self.proxy = make_table(PROPOSAL_COLUMNS)
         self.overview, self.o_model, _ = make_table(OVERVIEW_COLUMNS)
         self.tables = [("threshold_proposals", self.table), ("thresholds_adapted", self.overview)]
-        self.approve_btn = QPushButton("Approve…")
-        self.approve_btn.clicked.connect(self.approve)
-        self.reject_btn = QPushButton("Reject…")
-        self.reject_btn.clicked.connect(self.reject)
-        head = QHBoxLayout()
-        head.addWidget(_title("Threshold Proposals"))
-        head.addStretch(1)
-        head.addWidget(self.approve_btn)
-        head.addWidget(self.reject_btn)
-        lay = QVBoxLayout(self)
-        lay.addLayout(head)
-        lay.addWidget(_note("Proposals come from reviewed alerts (precision posterior) and reviewed near-misses, per "
+        self.table.setParent(self)               # data for CSV export; the cards show it
+        self.table.hide()
+        self.cards = CardList()
+        self.empty = EmptyState("No threshold proposals waiting. They need at least 20 reviewed samples.",
+                                action="Open Review Queue", on_action=lambda: self.ctx.go_to("review"),
+                                icon="sliders-horizontal", ai=True)
+        lay = self.page()
+        lay.addWidget(InfoBanner("Proposals come from reviewed alerts (precision posterior) and reviewed near-misses, per "
                             "segment (liquidity bucket | instrument type), at most 10 % per change, within fixed "
                             "limits, at most once per 7 days, never with fewer than 20 reviewed samples. Nothing "
                             "changes in the scans until a proposal is approved. Every adapted value is still an "
                             "UNVALIDATED_HEURISTIC."))
-        lay.addWidget(self.table, 1)
-        lay.addWidget(QLabel("Current values: base and adapted"))
-        lay.addWidget(self.overview, 1)
+        lay.addWidget(self.empty)
+        lay.addWidget(self.cards)
+        lay.addWidget(titled_card("Current values: base and adapted", self.overview, height=320), 1)
+
+    def _show(self, rows: list) -> None:
+        self.model.set_rows(rows)
+        self.cards.set_cards([ProposalCard(p, self.approve, self.reject) for p in rows])
+        self.empty.setVisible(not rows)
 
     def refresh(self) -> None:
-        self.load(_ts().pending_rows, on_result=self.model.set_rows)
+        self.load(_ts().pending_rows, on_result=self._show)
         self.load(_ts().overview_rows, on_result=self.o_model.set_rows)
 
     def _selected(self):
         rows = self.table.selectionModel().selectedRows()
         return self.proxy.source_row(rows[0].row()) if rows else None
 
-    def approve(self) -> None:
-        p = self._selected()
+    def approve(self, p=None) -> None:
+        p = p or self._selected()
         if p and self.confirm("Approve threshold change",
                               f"Change {p['threshold_name']} for {p['segment']} from {p['old']:.4g} to "
                               f"{p['new']:.4g}? Live scans in this segment use the new value from the next scan."):
             self.load(_ts().approve, p["version"], self.reviewer or "desktop analyst", on_result=lambda _: self.refresh())
 
-    def reject(self) -> None:
-        p = self._selected()
+    def reject(self, p=None) -> None:
+        p = p or self._selected()
         if p and self.confirm("Reject proposal", f"Reject the proposal for {p['threshold_name']} ({p['segment']})?"):
             self.load(_ts().reject, p["version"], self.reviewer or "desktop analyst", "rejected in the desktop",
                       on_result=lambda _: self.refresh())
@@ -618,7 +649,7 @@ class ThresholdProposalsView(_AiView):
 # -- 6. AI Health ------------------------------------------------------------------------------------------
 HEALTH_COLUMNS = [
     ("pattern", "Pattern", "text"), ("verdicts", "Verdicts", "int"), ("confirmed", "Confirmed", "int"),
-    ("false_positive", "False positive", "int"), ("active", "Model", "text"), ("weights", "Ensemble weights", "text"),
+    ("false_positive", "False positive", "int"), ("active", "Model", "status"), ("weights", "Ensemble weights", "text"),
     ("window", "Metric window (verdicts)", "int"), ("log_loss", "Log-loss", "float3"), ("brier", "Brier", "float3"),
     ("precision", "Precision at 0.5", "float3"), ("ece", "Calibration error (ECE)", "float3"),
     ("drift", "Drift", "text"),
@@ -634,32 +665,43 @@ class AiHealthView(_AiView):
         self.banner = self._demo_banner()
         self.alarm = Banner("", "warn")
         self.alarm.hide()
-        self.t_verdicts, self.t_learned = StatTile("Verdicts recorded"), StatTile("Learned")
-        self.t_kb, self.t_frozen = StatTile("KB version"), StatTile("Frozen")
+        self.t_verdicts, self.t_learned = KpiTile("Verdicts recorded", ai=True), KpiTile("Learned", ai=True)
+        self.t_kb, self.t_frozen = KpiTile("KB version", ai=True), KpiTile("Frozen", ai=True)
         tiles = QHBoxLayout()
         for t in (self.t_verdicts, self.t_learned, self.t_kb, self.t_frozen):
             tiles.addWidget(t)
         self.table, self.model, self.proxy = make_table(HEALTH_COLUMNS)
         self.tables = [("ai_health", self.table)]
         self.table.selectionModel().selectionChanged.connect(lambda *_: self._plot())
-        self.plot = pg.PlotWidget(background=None)
-        self.plot.setLabel("bottom", "predicted probability (bin mean)")
-        self.plot.setLabel("left", "share confirmed")
+        self.plot = pg.PlotWidget()
+        theme.style_plot(self.plot)
+        self.plot.setMaximumHeight(320)
+        self.plot.setLabel("bottom", "predicted probability (bin mean)", color=theme.css("text.muted"))
+        self.plot.setLabel("left", "share confirmed", color=theme.css("text.muted"))
         self._fix_axes()
-        self.curve_note = QLabel("")
+        self.curve_note = _note("")
         self.fusion_note = _note("")
         self._status = None
-        lay = QVBoxLayout(self)
-        lay.addWidget(_title("AI Health"))
+        self.empty = EmptyState("AI not trained yet. Every verdict in the Review Queue teaches it.",
+                                action="Open Review Queue", on_action=lambda: self.ctx.go_to("review"),
+                                icon="sparkles", ai=True)
+        self.empty.hide()
+        lay = self.page()
         lay.addWidget(self.banner)
         lay.addWidget(self.alarm)
         lay.addLayout(tiles)
-        lay.addWidget(_note("Prequential metrics: each verdict is predicted before the model learns from it. "
+        lay.addWidget(InfoBanner("Prequential metrics: each verdict is predicted before the model learns from it. "
                             "Metrics are over the last N verdicts of each pattern (N shown). " + AI_MEANING))
-        lay.addWidget(self.table, 1)
+        lay.addWidget(self.empty)
+        self.body = QWidget()
+        bl = QVBoxLayout(self.body)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(12)
+        bl.addWidget(titled_card("Models by pattern", self.table, ai=True))
+        bl.addWidget(titled_card("Calibration", self.curve_note, self.plot, ai=True, height=280))
+        lay.addWidget(self.body)
         lay.addWidget(self.fusion_note)
-        lay.addWidget(self.curve_note)
-        lay.addWidget(self.plot, 1)
+        lay.addStretch(1)
 
     def refresh(self) -> None:
         self.load(_ai().status, on_result=self._show)
@@ -668,7 +710,7 @@ class AiHealthView(_AiView):
         self._status = st
         self._show_demo(self.banner, st["learned"], st["learned_demo"])
         self.t_verdicts.set(st["verdicts_recorded"])
-        self.t_learned.set(st["learned"], f"{st['weak_labels']} weak labels (separate head)")
+        self.t_learned.set(st["learned"], "", f"{st['weak_labels']} weak labels (separate head)")
         self.t_kb.set(st["kb_version"])
         fz = [k for k, v in st["frozen"].items() if v]
         self.t_frozen.set(", ".join(fz) or "no")
@@ -700,6 +742,8 @@ class AiHealthView(_AiView):
                          "precision": r["precision_at_0_5"], "ece": r["ece"],
                          "drift": f"{d['drift']['events']} event(s)" if d["drift"] and d["drift"]["events"] else "—"})
         self.model.set_rows(rows)
+        self.empty.setVisible(not rows)
+        self.body.setVisible(bool(rows))
         if rows:
             self.table.selectRow(0)
         self._plot()
@@ -726,8 +770,8 @@ class AiHealthView(_AiView):
         self.curve_note.setText(f"Calibration curve for {p} (all {n} verdicts; dashed = perfect calibration).")
         self.plot.plot([0, 1], [0, 1], pen=pg.mkPen(theme.color("series.baseline"), style=Qt.PenStyle.DashLine))
         if curve:
-            self.plot.plot([b["mean_p"] for b in curve], [b["frac_pos"] for b in curve], pen=pg.mkPen(theme.color("series.teal"), width=2),
-                           symbol="o", symbolSize=6)
+            self.plot.plot([b["mean_p"] for b in curve], [b["frac_pos"] for b in curve], pen=pg.mkPen(theme.color("series.gold"), width=2),
+                           symbol="o", symbolSize=6, symbolBrush=theme.color("series.gold"), symbolPen=None)
         self._fix_axes()
 
 
@@ -757,6 +801,46 @@ def _dismiss(db, cid, actor):
     return emerging_service.dismiss(_platform(), db, cid, actor)
 
 
+class ClusterCard(QFrame):
+    """One cluster: its common peer-residual profile as diverging bars, recent members, promote / dismiss."""
+
+    def __init__(self, r: dict, on_promote, on_dismiss, parent=None):
+        super().__init__(parent)
+        self.setObjectName("card")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 12)
+        top = QHBoxLayout()
+        title = QLabel(r["name"] or f"Cluster {r['id']}")
+        title.setObjectName("cardTitle")
+        top.addWidget(title)
+        top.addWidget(pill(r["status"]))
+        seen = QLabel(f"{r['members']} members · seen in {r['weeks']} week(s) since {r['first_week'] or '—'}")
+        seen.setObjectName("muted")
+        top.addWidget(seen)
+        top.addStretch(1)
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Name for the new pattern")
+        self.promote_btn, self.dismiss_btn = QPushButton("Name and promote…"), QPushButton("Dismiss…")
+        self.promote_btn.clicked.connect(lambda: on_promote(r, self.name.text().strip()))
+        self.dismiss_btn.clicked.connect(lambda: on_dismiss(r))
+        lay.addLayout(top)
+        body = QHBoxLayout()
+        body.setSpacing(16)
+        self.profile = ProfileBars([(k.replace("_pz", "").replace("_", " "), v) for k, v in r["profile"].items()
+                                    if v is not None])
+        body.addWidget(self.profile, 3)
+        self.members = _note("Recent members\n" + "\n".join(f"{d}  {s}" for d, s in r["recent_members"]))
+        self.members.setObjectName("muted")
+        self.members.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        body.addWidget(self.members, 2)
+        lay.addLayout(body)
+        actions = QHBoxLayout()
+        actions.addWidget(self.name, 1)
+        actions.addWidget(self.promote_btn)
+        actions.addWidget(self.dismiss_btn)
+        lay.addLayout(actions)
+
+
 class EmergingPatternsView(_AiView):
     key = "emerging"
 
@@ -764,31 +848,21 @@ class EmergingPatternsView(_AiView):
         super().__init__(ctx, parent)
         self.table, self.model, self.proxy = make_table(EMERGING_COLUMNS)
         self.tables = [("emerging_patterns", self.table)]
-        self.table.selectionModel().selectionChanged.connect(lambda *_: self._members())
-        self.name = QLineEdit()
-        self.name.setPlaceholderText("Name for the new pattern")
-        self.promote_btn = QPushButton("Name and promote…")
-        self.promote_btn.clicked.connect(self.promote)
-        self.dismiss_btn = QPushButton("Dismiss…")
-        self.dismiss_btn.clicked.connect(self.dismiss)
-        self.members = QPlainTextEdit()
-        self.members.setReadOnly(True)
-        head = QHBoxLayout()
-        head.addWidget(_title("Emerging Patterns"))
-        head.addStretch(1)
-        head.addWidget(self.name)
-        head.addWidget(self.promote_btn)
-        head.addWidget(self.dismiss_btn)
-        lay = QVBoxLayout(self)
-        lay.addLayout(head)
-        lay.addWidget(_note("Each week, instrument-days with a high L3 anomaly that no rule detector explains are "
+        self.table.setParent(self)               # data for CSV export; the cards show it
+        self.table.hide()
+        self.cards = CardList()
+        self.empty = EmptyState("No clusters yet. They build up from the weekly run of the daily cycle.",
+                                action="Open Daily Briefing", on_action=lambda: self.ctx.go_to("briefing"),
+                                icon="sparkles")
+        lay = self.page()
+        lay.addWidget(InfoBanner("Each week, instrument-days with a high L3 anomaly that no rule detector explains are "
                             "clustered by their peer-residual profile. A cluster seen in at least 3 weeks with at least "
                             "5 members becomes a candidate. Nothing is named or promoted automatically: a promoted "
                             "pattern gets its own verdict learner, and its later matches in the daily cycle become "
                             "alerts to review. A similar profile is NOT a finding of manipulation."))
-        lay.addWidget(self.table, 2)
-        lay.addWidget(QLabel("Recent members"))
-        lay.addWidget(self.members, 1)
+        lay.addWidget(self.empty)
+        lay.addWidget(self.cards)
+        lay.addStretch(1)
 
     def refresh(self) -> None:
         self.run(_emerging_rows, self._show)
@@ -798,23 +872,15 @@ class EmergingPatternsView(_AiView):
             r["profile_text"] = ", ".join(f"{k.replace('_pz', '')} {v:+.1f}" for k, v in r["profile"].items()
                                           if v is not None)
         self.model.set_rows(rows)
+        self.cards.set_cards([ClusterCard(r, self.promote, self.dismiss) for r in rows])
+        self.empty.setVisible(not rows)
 
-    def _selected(self):
-        rows = self.table.selectionModel().selectedRows()
-        return self.proxy.source_row(rows[0].row()) if rows else None
-
-    def _members(self) -> None:
-        r = self._selected()
-        self.members.setPlainText("\n".join(f"{d}  {s}" for d, s in r["recent_members"]) if r else "")
-
-    def promote(self) -> None:
-        r, name = self._selected(), self.name.text().strip()
-        if r and name and self.confirm("Promote pattern", f"Promote cluster {r['id']} as '{name}'? Its matches "
+    def promote(self, r: dict, name: str) -> None:
+        if name and self.confirm("Promote pattern", f"Promote cluster {r['id']} as '{name}'? Its matches "
                                                           "in the daily cycle will become alerts to review."):
             self.load(_promote, r["id"], name, self.reviewer or "desktop analyst", on_result=lambda _: self.refresh())
 
-    def dismiss(self) -> None:
-        r = self._selected()
-        if r and self.confirm("Dismiss cluster", f"Dismiss cluster {r['id']}? It is kept so the same profile "
+    def dismiss(self, r: dict) -> None:
+        if self.confirm("Dismiss cluster", f"Dismiss cluster {r['id']}? It is kept so the same profile "
                                                  "doesn't come back as new."):
             self.load(_dismiss, r["id"], self.reviewer or "desktop analyst", on_result=lambda _: self.refresh())

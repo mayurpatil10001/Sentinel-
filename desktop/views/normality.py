@@ -9,19 +9,20 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton
 
 from desktop import theme
 from desktop.views.base import BaseView
 from desktop.widgets.common import make_table
+from desktop.widgets.components import EvidenceChart, card, titled_card
 
 RESIDUAL_COLUMNS = [
     ("feature", "Feature", "text"),
-    ("value", "Today", "float"),
-    ("baseline", "Baseline", "float"),
-    ("scale", "Scale", "float"),
-    ("z", "z vs own baseline", "float"),
-    ("peer_z", "z vs peers", "float"),
+    ("value", "Today", "float3"),
+    ("baseline", "Baseline", "float3"),
+    ("scale", "Scale", "float3"),
+    ("z", "z vs own baseline", "z"),
+    ("peer_z", "z vs peers", "z"),
 ]
 
 
@@ -48,36 +49,48 @@ class NormalityView(BaseView):
         import pyqtgraph as pg
 
         super().__init__(ctx, parent)
-        title = QLabel("Normality Explorer")
-        title.setObjectName("viewTitle")
         self.symbol = QLineEdit()
         self.symbol.setPlaceholderText("Symbol, e.g. RELIANCE")
         self.symbol.returnPressed.connect(self.refresh)
         show = QPushButton("Show")
+        show.setObjectName("primary")
         show.clicked.connect(self.refresh)
         head = QHBoxLayout()
-        for w in (title, self.symbol, show):
-            head.addWidget(w)
-        head.addStretch(1)
-
+        head.addWidget(self.symbol, 1)
+        head.addWidget(show)
+        head.addStretch(2)
         self.info = QLabel("Pick an instrument. Bands are the learned baseline ± 2 scales. The models learn "
                            "only in the daily cycle (Daily Briefing → Run daily cycle).")
+        self.info.setObjectName("viewSubtitle")
         self.info.setWordWrap(True)
-        self.plots = {}
-        layout = QVBoxLayout(self)
-        layout.addLayout(head)
-        layout.addWidget(self.info)
-        for key, label in (("price", "Close price"), ("volume", "Volume (shares)"), ("delivery", "Delivery %")):
-            p = pg.PlotWidget(background=None)
-            p.setTitle(label, color=theme.css("text.secondary"))
-            p.setMinimumHeight(120)
-            layout.addWidget(p, 1)
+        self.chart = EvidenceChart()
+        self.chart.setMinimumHeight(320)
+        self.plots = {"price": self.chart.price}
+        small = QHBoxLayout()
+        small.setSpacing(12)
+        for key, label in (("volume", "Volume (shares)"), ("delivery", "Delivery %")):
+            p = pg.PlotWidget()
+            theme.style_plot(p)
+            p.setMenuEnabled(False)
+            p.hideButtons()
+            small.addWidget(titled_card(label, p, hint="value against its learned baseline ± 2 scales", height=150), 1)
             self.plots[key] = p
         self.peers = QLabel("")
         self.peers.setWordWrap(True)
-        layout.addWidget(self.peers)
-        self.table, self.model, _ = make_table(RESIDUAL_COLUMNS)
-        layout.addWidget(self.table, 1)
+        self.peers.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        peer_card, pl = card("Peers")
+        pl.addWidget(self.peers, 1)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        top.addWidget(titled_card("Price and volume", self.chart, hint="learned baseline ± 2 scales"), 4)
+        top.addWidget(peer_card, 1)
+        self.table, self.model, _ = make_table(RESIDUAL_COLUMNS, empty_text="Pick an instrument to see its residuals.")
+        layout = self.page()
+        layout.addLayout(head)
+        layout.addWidget(self.info)
+        layout.addLayout(top)
+        layout.addLayout(small)
+        layout.addWidget(titled_card("Latest residuals", self.table, height=300), 1)
         self.tables = [("Today's residuals", self.table)]
         self.data: dict = {}
 
@@ -93,6 +106,7 @@ class NormalityView(BaseView):
         for p in self.plots.values():
             p.clear()
         if not d.get("found"):
+            self.chart.set_series([], None)
             self.info.setText(d.get("message", "No data."))
             self.peers.setText("")
             self.model.set_rows([])
@@ -111,7 +125,13 @@ class NormalityView(BaseView):
                     else None for p, m, sc in zip(prev, lr["mu"], lr["scale"])]
         price_hi = [p * math.exp(m + 2 * sc) if p and m is not None and sc is not None and not math.isnan(m)
                     else None for p, m, sc in zip(prev, lr["mu"], lr["scale"])]
-        self._draw("price", x, d["close"], price_lo, price_hi, pg)
+        ok = lambda v: v is not None and not math.isnan(v)
+        z = [(v - m) / sc if ok(v) and ok(m) and ok(sc) and sc else None
+             for v, m, sc in zip(lr["value"], lr["mu"], lr["scale"])]
+        vol = [math.exp(v) if ok(v) else 0.0 for v in s["log_volume"]["value"]]
+        self.chart.set_series([{"date": day, "close": c, "volume": v} for day, c, v in zip(d["days"], d["close"], vol)],
+                              None, learned=([v if ok(v) else None for v in price_lo],
+                                             [v if ok(v) else None for v in price_hi], z))
         self._draw("volume", x, *bands(s["log_volume"]["value"], s["log_volume"]["mu"], s["log_volume"]["scale"],
                                        math.exp), pg=pg)
         self._draw("delivery", x, *bands(s["delivery_pct"]["value"], s["delivery_pct"]["mu"],

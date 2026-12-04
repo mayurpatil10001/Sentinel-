@@ -123,8 +123,8 @@ def icon(name: str, token: str = "text.secondary", size: int = 18):
 
 # ── pyqtgraph ─────────────────────────────────────────────────────────────────
 def style_plot(plot) -> None:
-    """Plot area in bg.card (no separate box), muted axes, faint grid, Inter labels (every PlotWidget)."""
-    plot.setBackground(color("bg.card"))
+    """The card shows through (no separate plot box), muted axes, faint grid, Inter labels (every PlotWidget)."""
+    plot.setBackground(None)
     item = plot.getPlotItem()
     for ax in ("left", "bottom", "right", "top"):
         a = item.getAxis(ax)
@@ -183,7 +183,7 @@ QLabel#breadcrumb {{ color: {t['text.muted']}; font-size: 12px; }}
 QLineEdit#masterSearch {{ background: {t['bg.raised']}; border: 1px solid {t['border.default']}; border-radius: 8px;
                           padding: 6px 10px; color: {t['text.primary']}; min-width: 240px; }}
 QLineEdit#masterSearch:focus {{ border: 2px solid {teal}; }}
-QWidget#paletteOverlay {{ background: transparent; }}
+QWidget#paletteOverlay, QGraphicsView, QGraphicsView > QWidget {{ background: transparent; border: none; }}
 QFrame#palettePanel QLabel {{ background: transparent; }}
 QFrame#chartFrame, QFrame#chartFrame QLabel {{ background: transparent; }}
 QLabel#richText {{ background: {t['bg.raised']}; border: 1px solid {t['border.default']}; border-radius: 8px;

@@ -6,17 +6,17 @@ Dropped from the HTML: the hardcoded "273 / 273 passed" and 125.62 s
 fallbacks, "0% thread deadlock", "Zero leakage", "Aadhaar redaction", and
 "6 of 6 engines online" (3 detectors need data no broker provides).
 """
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton
 
 from app.services import scan_service, system_service
-from desktop import theme
 from desktop.views.base import BaseView
 from desktop.widgets.common import StatTile, make_table
+from desktop.widgets.components import titled_card
 
 RUN_COLUMNS = [
     ("started_at", "Started (UTC)", "datetime"),
     ("mode", "Mode", "text"),
-    ("status", "Status", "text"),
+    ("status", "Status", "status"),
     ("symbols_scanned", "Symbols", "int"),
     ("symbols_failed", "Failed", "int"),
     ("detections", "Detections", "int"),
@@ -43,14 +43,8 @@ class SystemView(BaseView):
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
-        title = QLabel("System")
-        title.setObjectName("viewTitle")
         refresh = QPushButton("↻ Refresh")
         refresh.clicked.connect(self.refresh)
-        head = QHBoxLayout()
-        head.addWidget(title)
-        head.addStretch(1)
-        head.addWidget(refresh)
 
         self.t_tests = StatTile("Last recorded test run")
         self.t_db = StatTile("Database")
@@ -70,6 +64,7 @@ class SystemView(BaseView):
         sched.addWidget(self.start_btn)
         sched.addWidget(self.stop_btn)
         sched.addWidget(self.sched_detail, 1)
+        sched.addWidget(refresh)
 
         self.health_text = QPlainTextEdit()
         self.health_text.setReadOnly(True)
@@ -77,16 +72,15 @@ class SystemView(BaseView):
         self.counts, self.counts_model, _ = make_table(TABLE_COLUMNS)
         self.runs, self.runs_model, _ = make_table(RUN_COLUMNS)
         lower = QHBoxLayout()
-        lower.addWidget(self.counts, 1)
-        lower.addWidget(self.runs, 3)
+        lower.setSpacing(12)
+        lower.addWidget(titled_card("Database tables", self.counts, height=300), 1)
+        lower.addWidget(titled_card("Recent scan runs", self.runs, height=300), 3)
 
-        layout = QVBoxLayout(self)
-        layout.addLayout(head)
+        layout = self.page()
         layout.addLayout(tiles)
         layout.addLayout(sched)
-        layout.addWidget(QLabel("Engineering health (from the last recorded test run)"))
-        layout.addWidget(self.health_text)
-        layout.addWidget(QLabel("Database tables  ·  recent scan runs"))
+        layout.addWidget(titled_card("Engineering health", self.health_text, hint="from the last recorded test run",
+                                     height=100))
         layout.addLayout(lower, 1)
         self.tables = [("Database tables", self.counts), ("Scan runs", self.runs)]
 

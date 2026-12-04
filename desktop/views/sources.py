@@ -8,17 +8,17 @@ cache" on every source (not true for all), and the Audit pane's
 """
 from datetime import datetime, timezone
 
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton
 
 from app.services import audit_service, ingest_service, system_service
-from desktop import theme
 from desktop.views.base import BaseView
-from desktop.widgets.common import Banner, StatTile, make_table
+from desktop.widgets.common import StatTile, make_table
+from desktop.widgets.components import InfoBanner, titled_card
 
 SOURCE_COLUMNS = [
     ("source", "Source", "text"),
     ("circuit_state", "Circuit", "text"),
-    ("health", "Health", "text"),
+    ("health", "Health", "status"),
     ("failures", "Consecutive failures", "text"),
     ("cooldown_seconds", "Cooldown (s)", "int"),
     ("last_success", "Last successful fetch", "text"),
@@ -30,7 +30,7 @@ PUBLIC_COLUMNS = [
     ("latest_day", "Latest day stored", "text"),
     ("days_stored", "Days stored", "int"),
     ("rows_latest", "Rows (latest good day)", "int"),
-    ("gate", "Quality gate (last day checked)", "text"),
+    ("gate", "Quality gate (last day checked)", "status"),
     ("last_checked_day", "Last day checked", "text"),
     ("days_failed", "Days failed", "int"),
     ("availability", "Availability", "text"),
@@ -69,32 +69,28 @@ class SourcesView(BaseView):
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
-        title = QLabel("Sources")
-        title.setObjectName("viewTitle")
         refresh = QPushButton("↻ Refresh")
         refresh.clicked.connect(self.refresh)
         head = QHBoxLayout()
-        head.addWidget(title)
-        head.addStretch(1)
-        head.addWidget(refresh)
         self.overall = StatTile("Overall data-source health")
+        head.addWidget(self.overall, 1)
+        head.addWidget(refresh)
         self.table, self.model, _ = make_table(SOURCE_COLUMNS)
         self.note = QLabel("")
         self.note.setWordWrap(True)
-        self.public_title = QLabel("Public NSE files (market store)")
+        self.public_title = QLabel("Market store")
+        self.public_title.setObjectName("muted")
+        self.public_title.setWordWrap(True)
         self.public_table, self.public_model, _ = make_table(PUBLIC_COLUMNS)
-        self.public_note = QLabel(
+        self.public_note = InfoBanner(
             "Filled by the backfill / daily ingest (python -m app.ingest.backfill). A day whose files fail "
             "the quality gate is not stored and is not used for learning. 'Latest only' sources have no "
             "history on NSE; their history builds up from the daily runs.")
-        self.public_note.setWordWrap(True)
-        layout = QVBoxLayout(self)
+        layout = self.page()
         layout.addLayout(head)
-        layout.addWidget(self.overall)
-        layout.addWidget(self.table, 1)
+        layout.addWidget(titled_card("Data sources", self.table), 1)
         layout.addWidget(self.note)
-        layout.addWidget(self.public_title)
-        layout.addWidget(self.public_table, 1)
+        layout.addWidget(titled_card("Public NSE files", self.public_title, self.public_table, height=300), 1)
         layout.addWidget(self.public_note)
         self.tables = [("Data sources", self.table), ("Public NSE files", self.public_table)]
 
@@ -104,7 +100,7 @@ class SourcesView(BaseView):
 
     def _public_loaded(self, data: dict) -> None:
         self.public_model.set_rows(data["sources"])
-        self.public_title.setText(f"Public NSE files (market store: {data['data_dir']})")
+        self.public_title.setText(f"Market store: {data['data_dir']}")
 
     def _loaded(self, data: dict) -> None:
         health = data.get("overall_health", "unknown")
@@ -119,8 +115,6 @@ class AuditView(BaseView):
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
-        title = QLabel("Audit")
-        title.setObjectName("viewTitle")
         self.alert_filter = QLineEdit()
         self.alert_filter.setPlaceholderText("Filter by alert ID (exact)")
         self.alert_filter.returnPressed.connect(self.refresh)
@@ -130,16 +124,15 @@ class AuditView(BaseView):
         bar.addWidget(self.alert_filter, 1)
         bar.addWidget(refresh)
         self.count = QLabel("")
-        self.table, self.model, _ = make_table(AUDIT_COLUMNS)
-        layout = QVBoxLayout(self)
-        layout.addWidget(title)
-        layout.addWidget(Banner(
+        self.count.setObjectName("muted")
+        self.table, self.model, _ = make_table(AUDIT_COLUMNS, empty_text="No evidence has been opened yet.")
+        layout = self.page()
+        layout.addWidget(InfoBanner(
             "Evidence-access log: one row each time an alert's order-level evidence was opened "
             "(API or desktop), with who opened it and whether raw or hashed account IDs were shown. "
             "Rows are ordinary database records written by the app."))
         layout.addLayout(bar)
-        layout.addWidget(self.count)
-        layout.addWidget(self.table, 1)
+        layout.addWidget(titled_card("Evidence access log", self.count, self.table, height=360), 1)
         self.tables = [("Evidence access log", self.table)]
 
     def refresh(self) -> None:
