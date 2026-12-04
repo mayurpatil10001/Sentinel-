@@ -32,7 +32,7 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Risk Forecast → "Add to scan watchlist…": one confirmation per stock, at most 10 at a time, listed in Watchlist as "source: forecast" with a Remove button. Adds and removes are in Audit ("scan add:…", "scan remove:…"). Nothing is added automatically; with none added, every scan reads exactly the same list as before. Added stocks are read by scheduled scans and by Scan now (after its first 15).
 - Recording a verdict without a reviewer name now asks "Set your reviewer name to record verdicts" and opens Settings on that field; the notes typed so far are kept.
 - The packaging test looked for a file name that the spec now covers with `*.yaml`; corrected.
-- Tests (real `.venv` runs): fast suite on the final code 1022 passed, 1 skipped. The per-commit suite ran just before the last small screen fixes: 1086 passed, 1 skipped (4 of those are in a test file that is not committed).
+- Tests (real `.venv` runs): fast suite on the final code 1022 passed, 1 skipped. The per-commit suite ran just before the last small screen fixes: 1086 passed, 1 skipped (4 of those were in a duplicate test file, since deleted).
 
 ### Phase L — risk forecast (2026-12-04, branch `jkl`)
 - The dataset `forecast` is the ledger: one row per stock and day, written once. One forecast day in five is scored and learned from (neighbouring days are near-copies), and only after its 30 or 90 days have passed. Labels: confirmed analyst verdicts (weight 1) and SEBI orders confirmed in the app, by the start of their period (weight 3); each only counts from the day a person decided it.
