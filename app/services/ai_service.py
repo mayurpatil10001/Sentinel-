@@ -35,7 +35,7 @@ def current_version(db: Session) -> int:
     return db.query(func.max(KbVersion.version)).scalar() or 0
 
 
-NON_STATE = ("pattern_promoted", "pattern_dismissed", "threshold_proposed", "threshold_applied", "threshold_rejected", "drift_detected", "freeze", "unfreeze")
+NON_STATE = ("fingerprint_weights", "pattern_promoted", "pattern_dismissed", "threshold_proposed", "threshold_applied", "threshold_rejected", "drift_detected", "freeze", "unfreeze")
 
 
 def write_event(db: Session, event_type: str, actor: str = "engine", payload=None, evidence=None,

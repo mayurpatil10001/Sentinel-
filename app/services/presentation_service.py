@@ -111,6 +111,7 @@ def masker(db) -> Masker:
     from app.db.models import EntityMention, Instrument, Verdict
     from app.platform.profile import get_platform
     from app.services.network_service import NAME_COLUMNS
+    from app.services.sebi_order_service import hidden_names
     key = (str(db.get_bind().url), own_names)
     with _lock:
         if _cache and time.monotonic() - _cache["at"] < REFRESH_S and _cache["key"] == key:
@@ -119,6 +120,7 @@ def masker(db) -> Masker:
         ms, names, symbols = platform.market_store, set(own_names), set()
         names |= {n for (n,) in db.query(EntityMention.raw_name)} | {n for (n,) in db.query(Verdict.reviewer).distinct()}
         symbols |= {s for (s,) in db.query(Instrument.symbol)}
+        names |= hidden_names(db)
         for dataset, column in NAME_COLUMNS.items():
             names |= _column(ms, dataset, column)
         for dataset in ("bulk_deals", "block_deals"):

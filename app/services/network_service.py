@@ -193,6 +193,10 @@ def _config() -> dict:
     return {**cl.DEFAULTS, **(config().get("network") or {})}
 
 
+def graph(platform, db: Session, as_of: date) -> _Graph:
+    return _Graph(platform, db, as_of, _config())
+
+
 def _illiquid(ms, day: date) -> set:
     days = [d for d in ms.dates("cm_bhavcopy") if d <= day][-20:]
     if not days:
@@ -274,11 +278,17 @@ def _planted_ring_rank(db: Session, day: date) -> int:
     return 1 + next(i for i, c in enumerate(ranked) if c["members"] == ring["members"])
 
 
-def rebuild(platform, db: Session, now: Optional[datetime] = None) -> dict:
-    """Manual: rebuild links and clusters from every stored disclosure. Not during market hours."""
+def refuse_in_market_hours(what: str, now: Optional[datetime] = None) -> datetime:
+    """Heavy manual work waits until the live scan is over. Returns the time in India."""
     now = now or datetime.utcnow() + timedelta(hours=5, minutes=30)
     if now.weekday() < 5 and (9, 0) <= (now.hour, now.minute) < (15, 45):
-        raise RuntimeError("The network can't be rebuilt during market hours (09:00–15:45 IST). Try again later.")
+        raise RuntimeError(f"{what} during market hours (09:00–15:45 IST). Try again later.")
+    return now
+
+
+def rebuild(platform, db: Session, now: Optional[datetime] = None) -> dict:
+    """Manual: rebuild links and clusters from every stored disclosure. Not during market hours."""
+    now = refuse_in_market_hours("The network can't be rebuilt", now)
     orders = [x for x in platform.graph_store.links([f"M:{m}" for (m,) in db.query(EntityMention.id)]) if x["type"] == cl.ORDER]
     platform.graph_store.clear_links()
     platform.graph_store.add_links(orders)                # confirmed orders are people's decisions, not stored disclosures

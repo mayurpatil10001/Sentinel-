@@ -594,7 +594,52 @@ class NetworkDay(Base):
     links = Column(Integer, nullable=False)
 
 
+class SebiOrder(Base):
+    """A published SEBI order and what was read from it. Nothing here is used until a person confirms it."""
+
+    __tablename__ = "sebi_orders"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    url = Column(String(1024), nullable=False, unique=True)
+    title = Column(String(1024), nullable=False)
+    order_date = Column(Date, nullable=False, index=True)
+    status = Column(String(16), nullable=False, default="new")   # new, proposed, needs_manual, confirmed, rejected
+    fields = Column(JSON, nullable=False, default=dict)          # extracted, without tax IDs
+
+
+class SebiOrderReview(Base):
+    """Append-only log of people's decisions on SEBI orders; the fingerprint library is rebuilt from it."""
+
+    __tablename__ = "sebi_order_reviews"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    order_id = Column(Integer, ForeignKey("sebi_orders.id"), nullable=False, unique=True)
+    decision = Column(String(16), nullable=False)                # confirmed, rejected
+    fields = Column(JSON, nullable=False)
+    reviewer = Column(String(128), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class Fingerprint(Base):
+    """Library of past cases (derived: confirmed SEBI orders and confirmed verdicts)."""
+
+    __tablename__ = "fingerprints"
+
+    ref = Column(String(64), primary_key=True)                   # sebi:<order id> or verdict:<alert id>
+    label = Column(String(256), nullable=False)
+    symbol = Column(String(64), nullable=False)
+    kind = Column(String(64), nullable=False)
+    start = Column(Date, nullable=False)
+    end = Column(Date, nullable=False)
+    known_on = Column(Date, nullable=False)                      # a case is only matched with days after this one
+    status = Column(String(16), nullable=False)                  # confirmed, needs_prices, no_price_data
+    url = Column(String(1024), nullable=False, default="")
+    data = Column(JSON, nullable=False, default=dict)            # seq, profile, rotation, mentions
+
+
+@_sa_event.listens_for(SebiOrderReview, "before_update")
+@_sa_event.listens_for(SebiOrderReview, "before_delete")
 @_sa_event.listens_for(EntityResolutionEvent, "before_update")
 @_sa_event.listens_for(EntityResolutionEvent, "before_delete")
 def _resolution_log_is_append_only(mapper, connection, target):
-    raise VerdictImmutable("entity_resolution_events is append-only")
+    raise VerdictImmutable(f"{target.__tablename__} is append-only")

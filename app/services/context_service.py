@@ -22,6 +22,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote
 
+from app.nirikshak_ai.network import DISCLAIMER
+from app.nirikshak_ai.network.clusters import ORDER
+
 logger = logging.getLogger(__name__)
 API = "https://www.nseindia.com/api/"
 INDUSTRY_URL = "https://nsearchives.nseindia.com/content/indices/ind_niftytotalmarket_list.csv"
@@ -31,7 +34,8 @@ CLOSE = 0.5                       # network closeness worth a look
 PRICE_CHANGING = re.compile(r"bonus|split|sub-division|consolidation|rights|demerger|capital reduction", re.I)
 LABELS = {"news": "Company news (±3 days)", "actions": "Corporate actions (±5 days)", "market": "Move vs NIFTY and sector",
           "events": "Expiry, rebalance, F&O changes", "traders": "Bulk-deal clients", "delivery": "Delivery % vs usual",
-          "surveillance": "ASM / GSM list", "network": "Links in public disclosures"}
+          "surveillance": "ASM / GSM list", "network": "Links in public disclosures",
+          "fingerprint": "Resembles a past case", "sebi": "Earlier SEBI orders"}
 # which "ok" checks can explain which pattern
 _MOVES = {"price_anomaly", "volume_spike", "sustained_volume", "momentum_reversal", "thin_volume_pump", "l3_anomaly",
           "volume_delivery_divergence"}
@@ -287,7 +291,6 @@ def _surveillance(p, symbol, day, is_index):
 
 
 def _network(p, symbol, day, is_index):
-    from app.nirikshak_ai.network import DISCLAIMER
     src = "Network Map (exchange and SEBI disclosures)"
     days = [d for d in p.market_store.dates("network_proximity") if d <= day][-1:]
     if is_index or not days:
@@ -300,8 +303,30 @@ def _network(p, symbol, day, is_index):
             f"Linked to a top cluster or to someone named in a SEBI order (closeness {near:.2f} of 1). {DISCLAIMER}", src)
 
 
+def _fingerprint(p, symbol, day, is_index):
+    src = "Fingerprint Library (confirmed SEBI orders and verdicts)"
+    days = [d for d in p.market_store.dates("fingerprint_matches") if d <= day][-1:]
+    if is_index or not days:
+        return "none", "Doesn't apply to an index." if is_index else "No past cases to compare with yet.", src
+    df = p.market_store.read("fingerprint_matches", days[0], days[0])
+    best = df[df["symbol"] == symbol].head(1).to_dict("records")
+    if not best:
+        return "none", "Doesn't resemble a past case, or wasn't compared that day.", src
+    return ("warn" if best[0]["similarity"] >= CLOSE else "none",
+            f"{best[0]['reason']} (Similarity {best[0]['similarity']:.2f} of 1.) {DISCLAIMER}", src)
+
+
+def _sebi_orders(p, symbol, day, is_index):
+    src = "Confirmed SEBI orders"
+    links = [] if is_index else p.graph_store.links([f"S:{symbol}"], None, day)
+    docs = sorted({(x["day"], x["doc"]) for x in links if x["type"] == ORDER}, reverse=True)
+    if not docs:
+        return "none", "Doesn't apply to an index." if is_index else "No confirmed SEBI order is about this stock.", src
+    return "warn", f"An earlier SEBI order is about this stock: {docs[0][1]}.", src
+
+
 CHECKS = {"news": _news, "actions": _actions, "market": _market, "events": _events, "traders": _traders,
-          "delivery": _delivery, "surveillance": _surveillance, "network": _network}
+          "delivery": _delivery, "surveillance": _surveillance, "network": _network, "fingerprint": _fingerprint, "sebi": _sebi_orders}
 
 
 def _after_hours(alert) -> bool:
@@ -319,7 +344,7 @@ def _suggest(pattern: str, checks: list, after_hours: bool) -> str:
     if unclear and pattern == "bulk_deal_roundtrip":
         return unclear["text"]
     why = [c for c in checks if c["status"] == "ok" and pattern in EXPLAINS.get(c["key"], ())]
-    keys, ignore = {c["key"] for c in why}, {"network"}       # an association is never a reason by itself
+    keys, ignore = {c["key"] for c in why}, {"network", "fingerprint", "sebi"}       # an association is never a reason by itself
     if keys & {"news", "actions"}:
         ignore |= {"market"}                          # the news explains the move
     if "traders" in keys:
@@ -346,7 +371,7 @@ def context(db, alert_id: str) -> dict:
         return {"checks": [], "suggestion": "Sample data: there is nothing real to check."}
     p = get_platform()
     day = alert.event_date or (alert.detected_at + timedelta(hours=5, minutes=30)).date()
-    key = (alert_id, day, date.today(), *(len(p.market_store.dates(n)) for n in ("cm_bhavcopy", "bulk_deals", "asm", "network_proximity")),
+    key = (alert_id, day, date.today(), *(len(p.market_store.dates(n)) for n in ("cm_bhavcopy", "bulk_deals", "asm", "network_proximity", "fingerprint_matches")),
            json.dumps(rebalances.load(p.data_dir)["sources"]))
     if key in _results:
         return _results[key]

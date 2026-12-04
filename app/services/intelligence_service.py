@@ -1,5 +1,5 @@
 """
-The daily intelligence steps (network, and later fingerprints and forecast). Each runs on its own: if one fails, it is
+The daily intelligence steps (network, fingerprints, and later the forecast). Each runs on its own: if one fails, it is
 logged and the cycle carries on. Time and peak memory of every step go into the cycle's timing log.
 """
 from __future__ import annotations
@@ -44,7 +44,13 @@ def _network(platform, db, day) -> tuple[dict, dict]:
     return {"network_proximity": out.pop("proximity")}, out
 
 
-STEPS = {"network": _network}
+def _fingerprints(platform, db, day) -> tuple[dict, dict]:
+    from app.services import fingerprint_service
+    found, summary = fingerprint_service.run_day(platform, db, day)
+    return {"fingerprint_match": found}, summary
+
+
+STEPS = {"network": _network, "fingerprints": _fingerprints}
 
 
 def run_day(platform, day) -> dict:

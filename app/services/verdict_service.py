@@ -151,30 +151,34 @@ def import_sebi_orders(db: Session, csv_path: str, dry_run: bool = False) -> dic
     falls in the period and whose pattern_type matches; writes one sebi_order verdict per match.
     Unmatched rows are reported, never invented. dry_run=True only previews.
     """
-    matched, unmatched = [], []
     with open(csv_path, newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            try:
-                lo, hi = date.fromisoformat(row["period_start"]), date.fromisoformat(row["period_end"])
-                label = {"confirmed": "confirmed_manipulation", "dismissed": "false_positive"}[row["outcome"].strip()]
-            except (KeyError, ValueError) as e:
-                unmatched.append({**row, "reason": f"invalid row: {e}"})
-                continue
-            alerts = (db.query(Alert).join(Instrument, Alert.instrument_id == Instrument.id)
-                      .filter(Instrument.symbol == row["symbol"].strip(), Instrument.exchange == row["exchange"].strip(),
-                              Alert.pattern_type == row["pattern_type"].strip(),
-                              Alert.event_date >= lo, Alert.event_date <= hi).all())
-            if not alerts:
-                unmatched.append({**row, "reason": "no alert of that symbol / pattern in the period"})
-                continue
-            for a in alerts:
-                matched.append({"order_ref": row["order_ref"], "alert_id": a.id, "event_date": a.event_date.isoformat(),
-                                "label": label})
-                if not dry_run:
-                    record_verdict(db, a.id, label, "sebi_order", reviewer=f"SEBI order {row['order_ref']}",
-                                   order_type=row.get("order_type", "final").strip(), sebi_order_ref=row["order_ref"],
-                                   sebi_order_date=date.fromisoformat(row["order_date"]),
-                                   sebi_order_url=row.get("order_url"), notes="imported from SEBI order CSV")
+        return import_sebi_rows(db, csv.DictReader(f), dry_run)
+
+
+def import_sebi_rows(db: Session, rows, dry_run: bool = False, notes: str = "imported from SEBI order CSV") -> dict:
+    matched, unmatched = [], []
+    for row in rows:
+        try:
+            lo, hi = date.fromisoformat(row["period_start"]), date.fromisoformat(row["period_end"])
+            label = {"confirmed": "confirmed_manipulation", "dismissed": "false_positive"}[row["outcome"].strip()]
+        except (KeyError, ValueError) as e:
+            unmatched.append({**row, "reason": f"invalid row: {e}"})
+            continue
+        alerts = (db.query(Alert).join(Instrument, Alert.instrument_id == Instrument.id)
+                  .filter(Instrument.symbol == row["symbol"].strip(), Instrument.exchange == row["exchange"].strip(),
+                          Alert.pattern_type == row["pattern_type"].strip(),
+                          Alert.event_date >= lo, Alert.event_date <= hi).all())
+        if not alerts:
+            unmatched.append({**row, "reason": "no alert of that symbol / pattern in the period"})
+            continue
+        for a in alerts:
+            matched.append({"order_ref": row["order_ref"], "alert_id": a.id, "event_date": a.event_date.isoformat(),
+                            "label": label})
+            if not dry_run:
+                record_verdict(db, a.id, label, "sebi_order", reviewer=f"SEBI order {row['order_ref']}",
+                               order_type=row.get("order_type", "final").strip(), sebi_order_ref=row["order_ref"],
+                               sebi_order_date=date.fromisoformat(row["order_date"]),
+                               sebi_order_url=row.get("order_url"), notes=notes)
     return {"matched": matched, "unmatched": unmatched, "dry_run": dry_run}
 
 

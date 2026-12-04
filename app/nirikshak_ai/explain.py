@@ -24,6 +24,8 @@ def explain(a: dict) -> str:
     if a.get("network_proximity"):
         parts.append(f"Linked through public disclosures to entities in SEBI orders or to a top cluster "
                      f"(network proximity {a['network_proximity']:.2f}). {DISCLAIMER}")
+    if a.get("fingerprint_match"):
+        parts.append(f"Resembles a past confirmed case (fingerprint match {a['fingerprint_match']:.2f}). {DISCLAIMER}")
     if a.get("trained_on_demo"):
         parts.append("Trained on synthetic/demo verdicts.")
     if a.get("drift"):

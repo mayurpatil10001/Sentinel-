@@ -63,6 +63,20 @@ def _verdict_count() -> int:
         return 0
 
 
+def _sebi_orders(platform) -> None:
+    """New SEBI orders wait for a person's review; a refusal or an error never blocks the cycle."""
+    from app.db.session import SessionLocal
+    from app.services import sebi_order_service
+    db = SessionLocal()
+    try:
+        logger.info("SEBI orders: %s", sebi_order_service.refresh(platform, db))
+    except Exception as e:
+        db.rollback()
+        logger.warning("SEBI orders not read: %s", e)
+    finally:
+        db.close()
+
+
 def build_steps(platform, ingest: Optional[Callable[[date], None]] = None, verdicts=_verdict_count) -> Steps:
     ms = platform.market_store
 
@@ -74,6 +88,7 @@ def build_steps(platform, ingest: Optional[Callable[[date], None]] = None, verdi
                 ingest_holders(platform, day, HOLDER_FILINGS_PER_DAY)
             except Exception as e:                       # only the network uses holders: never blocks the cycle
                 logger.warning("Shareholding filings not read for %s: %s", day, e)
+            _sebi_orders(platform)
         else:
             ingest(day)
         st = IngestState(platform.data_dir)

@@ -34,3 +34,8 @@ emerging:                   # architecture Phase H: weekly clustering of unexpla
   min_members: 5
   min_dims: 3               # residual features that must be present
   max_clusters: 50
+fingerprints:               # how much each part of a match with a past case counts, until learned from 30 verdicts
+  shape: 0.5
+  profile: 0.15
+  rotation: 0.1
+  entities: 0.25
