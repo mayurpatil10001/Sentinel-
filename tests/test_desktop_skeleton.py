@@ -75,6 +75,14 @@ def test_nav_switches_views(make_window):
 
 # ── workers ───────────────────────────────────────────────────────────────────
 
+def test_a_closed_window_shows_no_error_dialog(make_window, error_dialogs):
+    """A worker that fails during shutdown used to open a dialog on the dying window (heap corruption)."""
+    w = make_window()
+    w.close()
+    w.show_error("too late")
+    assert error_dialogs == []
+
+
 def test_failing_worker_shows_error_dialog(make_window, qtbot, error_dialogs):
     shown = error_dialogs
     w = make_window()

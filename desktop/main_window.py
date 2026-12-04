@@ -107,6 +107,7 @@ class MainWindow(QMainWindow):
         self.settings = settings
         self._status_fn, self._start_fn, self._stop_fn = status_fn, start_fn, stop_fn
         self._settings_path = settings_path
+        self._closing = False
 
         self.setWindowTitle("NIRIKSHAK — Market Anomaly Surveillance")
         self.resize(1366, 820)
@@ -214,7 +215,8 @@ class MainWindow(QMainWindow):
     def show_error(self, message: str, details: str = "") -> None:
         if details:
             logger.error("Background task failed: %s\n%s", message, details)
-        QMessageBox.critical(self, "Something went wrong", message)
+        if not self._closing:                            # a dialog on a window being destroyed crashes Qt
+            QMessageBox.critical(self, "Something went wrong", message)
 
     def refresh_status(self):
         self.run_task(self._status_fn, self._status_loaded)
@@ -440,6 +442,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         from app.services import presentation_service
         presentation_service.active = False
+        self._closing = True
         self._timer.stop()
         self._clock.stop()
         self._scan_timer.stop()
