@@ -35,7 +35,7 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Matching: DTW over 40 steps, profile, rotation, entities. Profile uses turnover, price, volatility, delivery % and promoter %; market cap, free float, pledge and sector are not stored. Part weights are in `config/nirikshak_ai.yaml` until 30 verdicts teach them (KB event `fingerprint_weights`). `fingerprint_match` starts at fusion weight 0.
 - New: Fingerprint Library screen, "Resembles" panel on the investigation page, briefing section (similarity 0.5 and up), two context checks (resembles a past case, earlier SEBI orders). Neither check can change a suggestion.
 - Real data (scratch copy): 14 orders read in 85 s; one 2021–22 case downloaded in 4 min and fingerprinted in 14 s (181 MB peak); daily matching of 176 stocks with one case in 3.4 s (141 MB peak).
-- Tests (real `.venv` run, 2026-12-04, per-commit suite, which includes the fast one): TESTCOUNT.
+- Tests (real `.venv` run, 2026-12-04, per-commit suite, which includes the fast one): 1070 passed, 1 skipped, 12 warnings.
 
 ### Phase J — public entity network + Presentation mode (2026-12-04, branch `jkl`)
 - Sources: NSE shareholding patterns and SAST Regulation 29 (date ranges work back to 2024); up to 40 filings a day are read for named holders. Tax IDs are blanked before a file is cached. Not available, listed in Sources, not worked around: historical bulk/block deals, BSE bulk archive, promoter pledges, insider trades (PIT). So there are no `pledged_in` / `insider_in` links.
