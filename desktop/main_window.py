@@ -72,6 +72,7 @@ def _real_views() -> dict:
     from desktop.views.home import HomeView
     from desktop.views.instruments import InstrumentsView
     from desktop.views.briefing import BriefingView, ModelLabView
+    from desktop.views.fingerprints import FingerprintView
     from desktop.views.network import NetworkView
     from desktop.views.normality import NormalityView
     from desktop.views.sources import AuditView, SourcesView
@@ -85,7 +86,7 @@ def _real_views() -> dict:
         "home": HomeView, "alerts": AlertsView, "watchlist": WatchlistView,
         "instruments": InstrumentsView, "detectors": DetectorsView, "backtest": BacktestView,
         "sources": SourcesView, "audit": AuditView, "system": SystemView, "normality": NormalityView,
-        "network": NetworkView, "briefing": BriefingView, "modellab": ModelLabView,
+        "network": NetworkView, "fingerprints": FingerprintView, "briefing": BriefingView, "modellab": ModelLabView,
     }
 
 

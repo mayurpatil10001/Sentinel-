@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from desktop import theme
+from desktop.views.fingerprints import ResemblesCard
 from desktop.widgets.common import Banner
 from desktop.widgets.components import (
     EmptyState, EvidenceChart, ai_chip, card, pill, progress_bar, section_label, severity_pill, source_pill,
@@ -139,6 +140,8 @@ class InvestigationPanel(QWidget):
             xl.addWidget(w)
         self.context_card.hide()
         b.addWidget(self.context_card)
+        self.resembles = ResemblesCard(view)
+        b.addWidget(self.resembles.frame)
         # 4 compared with peers + 5 AI card, side by side
         row = QBoxLayout(QBoxLayout.LeftToRight)     # stacked on narrow panels (see resizeEvent)
         row.setSpacing(12)
@@ -249,6 +252,7 @@ class InvestigationPanel(QWidget):
         aid, sym, day = alert["id"], alert.get("instrument_symbol") or alert.get("symbol"), alert.get("event_date")
         current = lambda: self.alert is not None and self.alert["id"] == aid
         self.view.run(lambda: _market(sym, day), lambda m: current() and self._market(m, day))
+        self.resembles.load(sym, day, current)
         self.view.load(_ai_context, aid, on_result=lambda a: current() and self._ai(a))
 
     def _market(self, m: dict, day) -> None:

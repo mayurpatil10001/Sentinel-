@@ -111,6 +111,17 @@ class CaseCard(QFrame):
         lay.addWidget(src)
 
 
+def _section(title: str, hint: str, disclaimer: str) -> tuple:
+    """A short text card with its disclaimer, hidden while there is nothing to say."""
+    frame, lay = card(title, hint=hint)
+    text = QLabel("")
+    text.setWordWrap(True)
+    lay.addWidget(text)
+    lay.addWidget(Banner(disclaimer, "warn"))
+    frame.hide()
+    return frame, text
+
+
 class BriefingView(BaseView):
     key = "briefing"
     TOP_N = 20
@@ -157,12 +168,8 @@ class BriefingView(BaseView):
         self.empty = EmptyState("No daily cycle yet.", action="Run daily cycle", on_action=self.run_cycle,
                                 icon="newspaper")
         self.empty.hide()
-        self.network, net = card("Top network clusters", hint="from public disclosures")
-        self.network_text = QLabel("")
-        self.network_text.setWordWrap(True)
-        net.addWidget(self.network_text)
-        net.addWidget(Banner(DISCLAIMER, "warn"))
-        self.network.hide()
+        self.network, self.network_text = _section("Top network clusters", "from public disclosures", DISCLAIMER)
+        self.fingerprints, self.fingerprints_text = _section("Top fingerprint matches", "stocks that resemble a past confirmed case", DISCLAIMER)
         self.note = InfoBanner(SYNTHETIC_NOTE + " Case priority is an interim transparent formula "
                            "(coverage-weighted daily percentile of the anomaly models + strongest detector score); "
                            "public-data cases are patterns, not proof.")
@@ -175,6 +182,7 @@ class BriefingView(BaseView):
         layout.addWidget(self.table, 1)
         layout.addWidget(self.empty)
         layout.addWidget(self.network)
+        layout.addWidget(self.fingerprints)
         layout.addWidget(self.note)
         layout.addStretch(1)
         self.tables = [("Daily case list", self.table)]
@@ -249,7 +257,11 @@ class BriefingView(BaseView):
         self._set_cards(cases)
         self.model.set_rows(_join(_join(cases, "detectors"), "top_features"))
         self._mode(self.view_mode.current())
-        clusters = ((b.get("intelligence") or {}).get("network") or {}).get("top_clusters") or []
+        intel = b.get("intelligence") or {}
+        matches = (intel.get("fingerprints") or {}).get("top") or []
+        self.fingerprints_text.setText("\n".join(f"{i}. {m['symbol']} ({m['similarity']:.0%}): {m['reason']}" for i, m in enumerate(matches, 1)))
+        self.fingerprints.setVisible(bool(matches))
+        clusters = (intel.get("network") or {}).get("top_clusters") or []
         self.network_text.setText("\n".join(f"{c['rank']}. {c['members']} entities share {', '.join(c['stock_names'][:6])} "
                                             f"({c['reason']}, score {c['score']:.2f})" for c in clusters))
         self.network.setVisible(bool(clusters))

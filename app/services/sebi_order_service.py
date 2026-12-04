@@ -7,6 +7,7 @@ Its lists only show the latest 25 orders; older ones come from SEBI's yearly sum
 """
 from __future__ import annotations
 
+import csv
 import io
 import logging
 import re
@@ -21,7 +22,8 @@ from sqlalchemy.orm import Session
 
 from app.db.models import SebiOrder, SebiOrderReview
 from app.ingest.disclosures import without_pan
-from app.ingest.sebi_extract import KINDS, MIN_TEXT, extract, kind_of
+from app.ingest.sebi_extract import KINDS, MIN_TEXT, company_only, extract, kind_of
+from app.nirikshak_ai.network.names import normalise
 from app.services import network_service, presentation_service, verdict_service
 
 logger = logging.getLogger(__name__)
@@ -29,6 +31,7 @@ SITE = "https://www.sebi.gov.in/"
 LISTS = [f"{SITE}sebiweb/home/HomeAction.do?doListing=yes&sid=2&ssid=9&smid={n}" for n in (2, 6)]   # Members, Adjudicating Officers
 YEARLY = [f"{SITE}enforcement/orders/{f}" for f in ("Order-11B-2020_new.xlsx", "Order-11B-2021.xlsx", "Order-11B-2022.xlsx",
                                                     "11B%20Order%20Summar%2001.01.2022%20to%2031.08.2022.xlsx")]
+COMPANIES = "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"
 FIRST_DAY, PER_DAY, MAX_PAGES = date(2020, 1, 1), 10, 250
 OPEN = ("new", "proposed", "needs_manual")
 ROW = re.compile(r'<td>([A-Z][a-z]{2} \d{2}, \d{4})</td>\s*<td><a href="(https://www\.sebi\.gov\.in/enforcement/orders/[^"]+)"[^>]*title="([^"]*)"')
@@ -60,7 +63,7 @@ def parse_yearly(raw: bytes, url: str) -> list[dict]:
         names = [re.sub(r"\b\d{6,}\b|^[\d.\s]+", "", n).strip(" .,") for n in re.split(r"\n|,|;|\s\d{1,3}\.\s", c.get("D", ""))]
         interim = bool(re.search("interim", kind, re.I))
         out.append({"url": f"{url}#{ref}", "title": f"{kind} in the matter of {company}", "order_date": date(1899, 12, 30) + timedelta(int(float(day))),
-                    "fields": {"order_ref": ref, "order_type": "interim" if interim else "final", "outcome": "", "company": company,
+                    "fields": {"order_ref": ref, "order_type": "interim" if interim else "final", "outcome": "", "company": company_only(company),
                                "period_start": "", "period_end": "", "kind": kind_of(company, text),
                                "noticees": list(dict.fromkeys(n for n in names if re.search("[A-Za-z]{3}", n)))}})
     return out
@@ -81,40 +84,39 @@ def pdf_text(raw: bytes) -> str:
     return without_pan("\n".join(p.extract_text() or "" for p in list(PdfReader(io.BytesIO(raw)).pages)[:MAX_PAGES]))
 
 
-def _symbol(platform, company: str) -> str:
-    """The NSE symbol of a company name, from names NSE has published with a symbol."""
-    from app.nirikshak_ai.network.names import normalise
-    want, ms = normalise(company)[0], platform.market_store
-    for dataset, column in (("announcements", "company"), ("bulk_deals", "security_name")) if want else ():
-        for d in reversed(ms.dates(dataset)[-presentation_service.COMPANY_DAYS:]):
-            for r in ms.read(dataset, d, d, columns=["symbol", column]).to_dict("records"):
-                if normalise(str(r[column]))[0] == want:
-                    return r["symbol"]
-    return ""
+def _companies(fetcher) -> dict[str, str]:
+    """{company name: NSE symbol} from NSE's list of listed companies; empty when it can't be read (a person fills it in)."""
+    try:
+        text = (fetcher.fetch_url(COMPANIES, "NSE company list") or b"").decode("utf-8", "replace")
+    except Exception as e:
+        logger.warning("NSE company list not read: %s", e)
+        return {}
+    return {normalise(r["NAME OF COMPANY"])[0]: r["SYMBOL"] for r in csv.DictReader(io.StringIO(text)) if r.get("NAME OF COMPANY")}
 
 
-def _read(platform, order: SebiOrder, fetcher) -> None:
+def _read(companies: dict, order: SebiOrder, fetcher) -> None:
     page = fetcher.fetch_url(order.url, "SEBI order") or b""
     m = re.search(r"file=(https?://[^'\"&]+\.pdf)", page.decode("utf-8", "replace"), re.I)
     link = _sebi_url(urljoin(order.url, m[1])) if m else ""
-    _propose(platform, order, pdf_text(fetcher.fetch_url(link, "SEBI order PDF") or b"") if link else "")
+    _propose(companies, order, pdf_text(fetcher.fetch_url(link, "SEBI order PDF") or b"") if link else "")
 
 
-def _propose(platform, order: SebiOrder, text: str) -> None:
+def _propose(companies: dict, order: SebiOrder, text: str) -> None:
     fields = extract(text, order.title)
-    order.fields = {**fields, "symbol": _symbol(platform, fields["company"])}
+    order.fields = {**fields, "symbol": companies.get(normalise(fields["company"])[0], "") if fields["company"] else ""}
     order.status = "proposed" if len(text) >= MIN_TEXT else "needs_manual"
 
 
-def refresh(platform, db: Session, fetcher=None, limit: int = PER_DAY) -> dict:
+def refresh(db: Session, fetcher=None, limit: int = PER_DAY) -> dict:
     """List new orders and read up to `limit` of them, newest first. SourceRefused is the caller's to show."""
     from app.ingest.fetch import NSEFetcher, SourceRefused
     fetcher = fetcher or NSEFetcher()
     added = sum(_add(db, parse_listing((fetcher.fetch_url(u, "SEBI orders list") or b"").decode("utf-8", "replace"))) for u in LISTS)
-    read = 0
-    for order in db.query(SebiOrder).filter_by(status="new").order_by(SebiOrder.order_date.desc(), SebiOrder.id).limit(limit).all():
+    read, todo = 0, db.query(SebiOrder).filter_by(status="new").order_by(SebiOrder.order_date.desc(), SebiOrder.id).limit(limit).all()
+    companies = _companies(fetcher) if todo else {}
+    for order in todo:
         try:
-            _read(platform, order, fetcher)
+            _read(companies, order, fetcher)
         except SourceRefused:
             raise
         except Exception as e:                              # a broken PDF: a person can still fill it in
@@ -129,10 +131,13 @@ def refresh(platform, db: Session, fetcher=None, limit: int = PER_DAY) -> dict:
 def add_yearly(db: Session, fetcher=None) -> dict:
     from app.ingest.fetch import NSEFetcher
     fetcher = fetcher or NSEFetcher()
-    added = 0
+    companies, added = _companies(fetcher), 0
     for u in YEARLY:
         raw = fetcher.fetch_url(u, "SEBI yearly summary")
-        added += _add(db, parse_yearly(raw, u)) if raw else 0
+        rows = parse_yearly(raw, u) if raw else []
+        for r in rows:
+            r["fields"]["symbol"] = companies.get(normalise(r["fields"]["company"])[0], "")
+        added += _add(db, rows)
     presentation_service.forget()
     return {"added": added}
 
@@ -144,7 +149,7 @@ def _sebi_url(url: str) -> str:
     return u._replace(scheme="https").geturl()
 
 
-def add_link(platform, db: Session, url: str, fetcher=None) -> int:
+def add_link(db: Session, url: str, fetcher=None) -> int:
     """Add one order by the link to its page on sebi.gov.in."""
     from app.ingest.fetch import NSEFetcher
     fetcher, url = fetcher or NSEFetcher(), _sebi_url(url)
@@ -158,7 +163,7 @@ def add_link(platform, db: Session, url: str, fetcher=None) -> int:
         raise ValueError("That page doesn't look like a SEBI order.")
     order = SebiOrder(url=url, title=" ".join(unescape(title[1]).replace("SEBI |", "").split())[:1024],
                       order_date=datetime.strptime(day[1], "%b %d, %Y").date())
-    _read(platform, order, fetcher)
+    _read(_companies(fetcher), order, fetcher)
     db.add(order)
     db.commit()
     presentation_service.forget()

@@ -3,6 +3,7 @@ import csv
 import uuid
 from datetime import date, datetime
 
+import pandas as pd
 import pytest
 
 pytest.importorskip("PySide6")
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 )
 
 import desktop.main_window as mw  # noqa: E402
-from app.db.models import Alert, Instrument, InstrumentType, Verdict  # noqa: E402
+from app.db.models import Alert, Fingerprint, Instrument, SebiOrder, InstrumentType, Verdict  # noqa: E402
 from app.nirikshak_ai.network import DISCLAIMER  # noqa: E402
 from app.security.access_log import EvidenceAccessLog  # noqa: E402
 from app.services import network_service, presentation_service  # noqa: E402
@@ -46,6 +47,17 @@ def window(qtbot, memory_db, error_dialogs, tmp_path, monkeypatch):
     db.add(EvidenceAccessLog(alert_id=alert.id, accessed_by=PEOPLE[0], used_raw_ids=False, evidence_row_count=0))
     network_service.add_names(db, [(n, "bulk_deals", DAY) for n in PEOPLE])
     network_service.add_order(platform, db, "WTM/1", DAY, PEOPLE[:2], ["RELIANCE"], "https://www.sebi.gov.in/x")
+    db.add(SebiOrder(url="https://www.sebi.gov.in/order-in-respect-of-ms-harshita-examplewala-in-the-matter-of-zebronix-widgets-limited.html", order_date=DAY,
+                     title="Order in respect of Harshita Examplewala in the matter of Zebronix Widgets Limited", status="proposed",
+                     fields={"order_ref": "WTM/1", "company": PEOPLE[2], "kind": "pump and dump", "noticees": PEOPLE[:2], "symbol": "RELIANCE"}))
+    db.add(Fingerprint(ref="sebi:1", label="SEBI order WTM/1", symbol="OLDCASE", kind="pump and dump", start=DAY, end=DAY, known_on=DAY, status="confirmed",
+                       url="https://www.sebi.gov.in/harshita-examplewala.html", data={"seq": [[float(i)] * 8 for i in range(20)]}))
+    db.commit()
+    match = dict.fromkeys(("shape", "profile", "rotation", "entities"), 0.5)
+    platform.market_store.write("fingerprint_matches", DAY, pd.DataFrame([{"symbol": "RELIANCE", "rank": 1, "similarity": 0.8, "case_ref": "sebi:1",
+        "case_label": "SEBI order WTM/1", "days": 10, "case_days": 12, "strongest": "shape", "reason": "Trajectory resembles SEBI order WTM/1.", **match}]))
+    platform.market_store.write("residuals", DAY, pd.DataFrame([{"symbol": "RELIANCE", "log_return_pz": 1.0}]))
+    platform.market_store.write("cm_bhavcopy", DAY, pd.DataFrame([{"symbol": "RELIANCE", "close": 1.0, "high": 1.0, "low": 1.0, "turnover": 1.0, "volume": 1.0}]))
     db.close()
     w = mw.MainWindow(Settings(mode="live", reviewer_name=PEOPLE[0]), status_fn=lambda: {})
     qtbot.addWidget(w)
@@ -86,6 +98,12 @@ def all_screens(w) -> dict:
         if table is not None and key in ("alerts", "review"):
             table.selectRow(0)
             settle()
+        if key == "sebi":
+            view.review.table.selectRow(0)
+            settle()
+        if key == "fingerprints":
+            view.table.selectRow(0)
+            settle()
         if key == "network":
             view.find.setText("RELIANCE")
             view.search()
@@ -96,7 +114,8 @@ def all_screens(w) -> dict:
 
 def test_no_name_on_any_screen(window):
     named = all_screens(window)
-    for key in ("network", "audit", "alerts"):                     # names are there without Presentation mode
+    assert "resembles SEBI order WTM/1" in named["alerts"] and not window.views["alerts"].detail.resembles.frame.isHidden()
+    for key in ("network", "audit", "alerts", "sebi", "fingerprints"):                     # names are there without Presentation mode
         assert any(h in named[key].lower() for h in HIDDEN), key
     window.status.presentation_button.setChecked(True)
     settle()

@@ -106,6 +106,8 @@ class Site:
     def fetch_url(self, url, name, json_api=False):
         from app.ingest.fetch import SourceRefused
         self.asked.append(url)
+        if "EQUITY_L" in url:
+            return b"SYMBOL,NAME OF COMPANY\nLELAVOIR,LE LAVOIR LTD\n"
         if "HomeAction" in url:
             return (FIX / "orders_listing.html").read_bytes()
         if self.refuse:
@@ -129,33 +131,33 @@ def platform(tmp_path):
     p.job_runner.shutdown()
 
 
-def test_refresh_reads_a_few_orders_a_day_and_nothing_is_used_yet(platform, db, monkeypatch):
+def test_refresh_reads_a_few_orders_a_day_and_nothing_is_used_yet(db, monkeypatch):
     monkeypatch.setattr(so, "pdf_text", lambda raw: ORDERS[0]["text"])
     site = Site()
-    out = so.refresh(platform, db, site, limit=3)
-    assert out == {"added": 25, "read": 3, "waiting": 22} and len(site.asked) == 2 + 3 * 2
-    assert so.refresh(platform, db, Site(), limit=0)["added"] == 0                        # listed once
+    out = so.refresh(db, site, limit=3)
+    assert out == {"added": 25, "read": 3, "waiting": 22} and len(site.asked) == 2 + 1 + 3 * 2
+    assert so.refresh(db, Site(), limit=0)["added"] == 0                        # listed once
     first = so.orders(db)[0]
     assert first["status"] == "proposed" and first["fields"]["order_type"] == "final" and first["fields"]["noticees"]
     assert db.query(Verdict).count() == db.query(Fingerprint).count() == db.query(SebiOrderReview).count() == 0
 
 
-def test_a_refusal_stops_and_a_scan_without_text_waits_for_a_person(platform, db, monkeypatch):
+def test_a_refusal_stops_and_a_scan_without_text_waits_for_a_person(db, monkeypatch):
     from app.ingest.fetch import SourceRefused
     site = Site(refuse=True)
     with pytest.raises(SourceRefused):
-        so.refresh(platform, db, site)
-    assert len(site.asked) == 3                                                            # not asked again
+        so.refresh(db, site)
+    assert len(site.asked) == 4                                                            # not asked again
     monkeypatch.setattr(so, "pdf_text", lambda raw: "  ")
-    so.refresh(platform, db, Site(), limit=1)
+    so.refresh(db, Site(), limit=1)
     assert so.orders(db)[0]["status"] == "needs_manual"
 
 
-def test_only_sebi_links_are_fetched(platform, db):
+def test_only_sebi_links_are_fetched(db):
     site = Site()
     for url in ("https://example.com/www.sebi.gov.in/x", "file:///C:/x", "https://www.sebi.gov.in.example.com/x"):
         with pytest.raises(ValueError):
-            so.add_link(platform, db, url, site)
+            so.add_link(db, url, site)
     assert site.asked == []
 
 

@@ -70,14 +70,26 @@ def _period(flat: str) -> tuple[Optional[date], Optional[date]]:
     return best or (None, None)
 
 
+def _is_name(s: str) -> bool:
+    words = [w for w in s.split("(formerly")[0].split() if w.lower() not in ("and", "of", "the")]
+    return sum(not w.strip("(\"'").islower() for w in words) > 0.7 * len(words)
+
+
 def _noticees(text: str) -> list[str]:
     start = re.search(r"in respect of", text, re.I)
     out: list[str] = []
+    header = False
     for line in text[start.end():].splitlines() if start else ():
         line = " ".join(line.split())
         if out and NOTICEES_END.match(line):
             break
         m = ROW.match(line)
+        if m and not _is_name(m[1]):
+            break                                                   # the order's first numbered paragraph
+        if not m and not out and header and not FURNITURE.search(line) and _is_name(line) and re.match("[A-Z]", line):
+            out.append(line)                                        # a single noticee has no number
+            continue
+        header = header or bool(re.search(r"\bPAN\b", line))
         if m and not FURNITURE.search(line.split(" ", 1)[1]):
             out.append(m[1])
         elif out and not m and not FURNITURE.search(line) and len(line) < 40 and re.match(r"[A-Z(]", line):
@@ -87,10 +99,14 @@ def _noticees(text: str) -> list[str]:
     return list(dict.fromkeys(n for n in (x.strip(" .,") for x in out) if re.search(r"[A-Za-z]{3}", n)))
 
 
+def company_only(s: str) -> str:
+    return re.sub(r"^(?:financial statements|affairs|IPO|GDR issue|GDRs?|enquiry proceedings) (?:of|by|against) (?:M/s\.? )?", "", s, flags=re.I)
+
+
 def _company(title: str, flat: str) -> str:
     """The company the order is about, as written."""
     if m := COMPANY.search(" ".join(title.split())):
-        return m[1]
+        return company_only(m[1])
     names = Counter(re.findall(rf"scrip of (?:M/s\.? )?([A-Z][\w.&-]*(?: {CAP}){{0,5}} (?:Limited|Ltd))\b", flat))
     return names.most_common(1)[0][0] if names else ""
 

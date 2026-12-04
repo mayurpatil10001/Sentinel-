@@ -303,9 +303,13 @@ def run_day(platform, db: Session, day: date) -> tuple[dict, dict]:
 
 
 # ── what the desktop shows ───────────────────────────────────────────────────
+def _dna(seq: list) -> list[tuple[str, list]]:
+    return [(name, c.tolist()) for name, c in zip(("Return vs peers", "Volume", "Delivery %"), match.resample(seq).T)]
+
+
 def library(db: Session) -> list[dict]:
     return [{"ref": f.ref, "label": f.label, "symbol": f.symbol or "—", "kind": f.kind or "—", "period": f"{f.start} to {f.end}", "status": f.status, "url": f.url,
-             "seq": f.data.get("seq", [])} for f in db.query(Fingerprint).order_by(Fingerprint.known_on.desc(), Fingerprint.ref)]
+             "dna": _dna(f.data["seq"]) if f.data else []} for f in db.query(Fingerprint).order_by(Fingerprint.known_on.desc(), Fingerprint.ref)]
 
 
 def resembles(db: Session, symbol: str, day: date) -> dict:

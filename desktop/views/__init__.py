@@ -16,6 +16,7 @@ VIEWS = [
     ("review", "Review Queue", "Open alerts to review, most uncertain first; write verdicts the AI learns from."),
     ("instruments", "Instruments", "Instrument table and detail."),
     ("network", "Network Map", "Links between entities and stocks in exchange and SEBI disclosures."),
+    ("fingerprints", "Fingerprint Library", "Past confirmed cases that today's stocks are compared with."),
     ("normality", "Normality", "Per-instrument baselines, peer group and today's residuals (L1)."),
     ("nearmiss", "Near-misses", "Random sample of near-misses (checks that almost fired) to review."),
     ("emerging", "Emerging Patterns", "Clusters of unexplained anomalies; name and promote, or dismiss."),
@@ -28,17 +29,17 @@ VIEWS = [
     ("sources", "Sources", "Data-source health."),
     ("detectors", "Detectors", "Each detector, its data source, live vs synthetic-only, and thresholds."),
     ("backtest", "Backtest", "Backtest results, including the cases that could not be tested."),
-    ("sebi", "SEBI Import", "Import SEBI order outcomes as verdicts; preview matches and unmatched rows."),
+    ("sebi", "SEBI Import", "Review published SEBI orders and import their outcomes as verdicts."),
     ("audit", "Audit", "Evidence-access audit log."),
     ("system", "System", "Engineering health, database stats and scheduler controls."),
 ]
 GROUPS = [("MONITOR", ("home", "watchlist", "alerts", "briefing")),
-          ("INVESTIGATE", ("review", "instruments", "network", "normality", "nearmiss", "emerging")),
+          ("INVESTIGATE", ("review", "instruments", "network", "fingerprints", "normality", "nearmiss", "emerging")),
           ("AI", ("aihealth", "aiknowledge", "modellab", "thresholds")),
           ("DATA & SYSTEM", ("sources", "detectors", "backtest", "sebi", "audit", "system"))]
 GROUP_OF = {k: g for g, ks in GROUPS for k in ks}
 ICONS = {"home": "house", "watchlist": "eye", "alerts": "bell", "briefing": "newspaper", "review": "inbox",
-         "instruments": "chart-candlestick", "network": "share-2", "normality": "activity", "nearmiss": "crosshair",
+         "instruments": "chart-candlestick", "network": "share-2", "fingerprints": "fingerprint", "normality": "activity", "nearmiss": "crosshair",
          "emerging": "sparkles", "aihealth": "heart-pulse", "aiknowledge": "brain", "modellab": "flask-conical",
          "thresholds": "sliders-horizontal", "sources": "database", "detectors": "radar", "backtest": "history",
          "sebi": "gavel", "audit": "shield-check", "system": "settings"}

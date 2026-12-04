@@ -249,6 +249,7 @@ def test_scheduled_cycle_waits_for_evening_and_runs_once(tmp_path, monkeypatch):
     p, ingest = make(tmp_path)
     monkeypatch.setattr(bf, "run_backfill", lambda platform, s, e, sources=None, **k: ingest(s))
     monkeypatch.setattr(daily_service, "_verdict_count", lambda: 0)
+    monkeypatch.setattr(daily_service, "_sebi_orders", lambda: None)
     d = DAYS[0]
     assert daily_service.scheduled_daily_cycle(p, datetime.combine(d, datetime.min.time()).replace(hour=17)) is None
     sat = d + timedelta(days=(5 - d.weekday()) % 7)

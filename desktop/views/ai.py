@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from desktop import theme
 from desktop.views.base import BaseView
+from desktop.views.sebi_review import OrderReview
 from desktop.widgets.common import Banner, make_table
 from desktop.widgets.components import (
     CardList, EmptyState, InfoBanner, KpiTile, ProfileBars, card, pill, titled_card,
@@ -436,11 +437,17 @@ class SebiImportView(_AiView):
         head.addWidget(self.result, 1)
         head.addWidget(self.pick_btn)
         head.addWidget(self.confirm_btn)
+        self.review = OrderReview(self)
+        self.tables.insert(0, ("sebi_orders", self.review.table))
         lay = self.page()
+        lay.addWidget(titled_card("SEBI Order Review", self.review, hint="nothing is used until you confirm it"))
         lay.addWidget(self.info)
         lay.addLayout(head)
         lay.addWidget(titled_card("Matches (preview)", self.matched), 2)
         lay.addWidget(titled_card("Unmatched rows", self.unmatched), 1)
+
+    def refresh(self) -> None:
+        self.review.refresh()
 
     def pick(self) -> None:
         path = self.choose_open("SEBI order CSV", "CSV (*.csv)")
