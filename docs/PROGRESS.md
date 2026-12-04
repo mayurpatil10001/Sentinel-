@@ -38,6 +38,9 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Real data (scratch copy, 2,425 stocks): under 1 s a day after the first, 155 MB peak.
 - Tests (real `.venv` run, 2026-12-04, per-commit suite, which includes the fast one): 1080 passed, 1 skipped, 12 warnings.
 
+- Nightly suite: both 60-day replays pass, after correcting two stale expectations (the list of timed steps; "at least 50 promotions", which `b8947bf` had made impossible because warm-up days are no longer promotions; `main` fails the same way).
+- .exe rebuilt in `D:\Sentinel-jkl\dist` (347 MB), starts cleanly with a fresh data folder. Fixed on the way: `config/nirikshak_ai.yaml` was never packaged, so recording a verdict would have failed in the built app.
+
 ### Phase K — operator fingerprinting (2026-12-04, branch `jkl`)
 - SEBI orders: the two public lists (latest 25 each) are checked in the daily cycle and up to 10 orders are read; SEBI's yearly 11B summaries add 2020–2022, without periods, so those need filling in by hand. Orders from late 2022 to mid 2026 that are no longer on the lists are added by link. The list's older pages refuse automated requests and are not worked around.
 - Extraction is rule-based and only a proposal. Nothing is used until it is confirmed in SEBI Import → SEBI Order Review. Decisions are append-only. A confirmed order goes through the CSV import's own code (`import_sebi_rows`), links its noticees in the network and adds a library case. Orders that dismiss the case never link anyone.

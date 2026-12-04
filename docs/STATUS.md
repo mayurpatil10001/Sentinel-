@@ -1,10 +1,10 @@
 # NIRIKSHAK: AIML-Powered Financial Market Surveillance and Manipulation Detection System
 ## Project Status
 
-> **Generated:** 2026-12-04 11:26 IST (audit fixes, bulk-deal concentration, scan cooldown)  
+> **Generated:** 2026-12-04 22:17 IST (Phases J, K and L complete)  
 > **Method:** Numbers copied from a real `pytest` run. No value typed by hand.  
-> **Suite command:** `.venv\Scripts\python -m pytest tests/ -q --tb=short -n auto` (xdist, 3 workers; Python 3.11.9 venv: requirements.txt + requirements-desktop.txt, no broker SDK, no PyTorch). Warning counts are summed per worker under xdist.  
-> **Result (last run):** `1008 passed, 1 skipped, 18 warnings in 303.58s (0:05:03)`
+> **Suite command:** `.venv\Scripts\python -m pytest tests/ -q --tb=short -n 2` (xdist, 2 workers; Python 3.11.9 venv: requirements.txt + requirements-desktop.txt, no broker SDK, no PyTorch). Warning counts are summed per worker under xdist.  
+> **Result (last run):** `1080 passed, 1 skipped, 12 warnings in 623.27s (0:10:23)`
 
 ---
 
@@ -19,7 +19,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | E1 | Old Fyers app secret in git history (commits 720b9ad, 6f68912, 93f727e) | ⚠️ **Partial** — Secret rotated by user. R3-A: scanner files (`tests/test_security_secrets.py`, `.github/hooks/pre-commit`) no longer contain literal credential values; structural patterns used instead; `scripts/install_hooks.sh` created; CI hook test added. History purge pending user action (see `docs/SECURITY_HISTORY_REWRITE.md` — Step 0 must be run AFTER this commit). GitHub may still cache old objects via PR refs; contact GitHub Support after force-push. | — |
 | E2 | Token stored as plain JSON at repo root `.fyers_token.json`; path wrong in docs | ✅ Fixed — default path `~/.sentinel/fyers_token.json` (outside repo), env override `SENTINEL_TOKEN_PATH`; gitignored under `**/.fyers_token.json` | `543c54e` |
 | E3 | `pip install -r requirements.txt` fails: `requests==2.32.3` vs broker SDK conflict | ✅ Fixed — requests pin loosened; broker SDKs moved to `requirements-brokers.txt` | `cdde3f0` |
-| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **1008 passed, 1 skipped** (skip = optional broker SDK not installed) | `cdde3f0` |
+| E4 | Full suite not 471 green; collection errors without broker SDK | ✅ Fixed — broker-SDK tests marked/skipped; suite now **1080 passed, 1 skipped** (skip = optional broker SDK not installed) | `cdde3f0` |
 | E5 | `test_concurrent_same_window_detection_produces_one_alert` fails 5/6 runs | ✅ Fixed — passes 50/50 consecutive runs | `cdde3f0` |
 | E6 | UNIQUE constraint on `(instrument_id, pattern_type, event_date)` bypassed when `event_date=NULL` | ✅ Fixed — `event_date NOT NULL`, `create_or_update_alert()` enforced everywhere. Phase 0: same-day re-fire no longer crashes (`670a5fa`); old DBs backfilled with IST dates, collisions merged and audited, unique index ensured (`b84255e`) | `cdde3f0`, `670a5fa`, `b84255e` |
 | E7 | `pytest` modifies tracked files (`guard_audit.log`, `phase8_calibration.json`) | ✅ Fixed — audit log → `runtime/`; calibration JSON gitignored; cleanliness test added | `543c54e` |
@@ -188,10 +188,10 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 
 ---
 
-## Test Suite Breakdown (1009 collected)
+## Test Suite Breakdown (1081 collected)
 
-> Source: `.venv\Scripts\python -m pytest tests/ -q --tb=short` — 2026-12-04 11:26 IST  
-> **1008 passed, 1 skipped, 18 warnings in 303.58s**  
+> Source: `.venv\Scripts\python -m pytest tests/ -q --tb=short` — 2026-12-04 22:17 IST  
+> **1080 passed, 1 skipped, 12 warnings in 623.27s**  
 > Per-file counts from `python -m pytest tests/ --collect-only -q`.
 
 | Test file | Tests |
@@ -212,21 +212,26 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `test_api_auth.py` | 40 |
 | `test_audit_fixes_2026_12_04.py` | 27 |
 | `test_benchmark_sizing.py` | 5 |
+| `test_context_checks.py` | 11 |
 | `test_daily_cycle_claim.py` | 3 |
 | `test_daily_cycle_memory.py` | 1 |
 | `test_daily_loop_phase_f.py` | 9 |
-| `test_desktop_honesty.py` | 44 |
+| `test_desktop_forecast.py` | 2 |
+| `test_desktop_honesty.py` | 46 |
 | `test_desktop_phase2a.py` | 19 |
 | `test_desktop_phase2b.py` | 11 |
 | `test_desktop_phase2c.py` | 14 |
-| `test_desktop_skeleton.py` | 12 |
+| `test_desktop_presentation.py` | 3 |
+| `test_desktop_skeleton.py` | 13 |
 | `test_detection_phase2.py` | 19 |
 | `test_detection_phase3.py` | 27 |
 | `test_empirical_calibration.py` | 4 |
 | `test_eod_daily_alerts.py` | 3 |
 | `test_event_date_migration.py` | 5 |
 | `test_event_study_numpy.py` | 13 |
+| `test_fingerprints.py` | 23 |
 | `test_fo_gate.py` | 5 |
+| `test_forecast.py` | 8 |
 | `test_fusion_phase_g.py` | 5 |
 | `test_harm_estimation.py` | 29 |
 | `test_holidays.py` | 5 |
@@ -239,6 +244,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `test_missing_not_zero.py` | 4 |
 | `test_ml_phase4.py` | 21 |
 | `test_near_miss_eod.py` | 8 |
+| `test_network.py` | 16 |
 | `test_no_pickle_models.py` | 3 |
 | `test_normality_phase_c.py` | 11 |
 | `test_normality_service.py` | 6 |
@@ -250,6 +256,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `test_phase8_backtest.py` | 4 |
 | `test_phase_h.py` | 5 |
 | `test_platform_phase_a.py` | 17 |
+| `test_presentation.py` | 5 |
 | `test_public_detectors_phase_d.py` | 10 |
 | `test_r3b_no_pfutp_in_api.py` | 2 |
 | `test_repo_cleanliness.py` | 1 |
@@ -268,7 +275,7 @@ The table below tracks the 14 findings (E1–E14) from the external audit.
 | `test_status_workflow.py` | 26 |
 | `test_t3_replay.py` | 1 |
 | `test_theme_tokens.py` | 3 |
-| `test_ui_redesign_part1.py` | 4 |
+| `test_ui_redesign_part1.py` | 5 |
 | `test_ui_redesign_part2.py` | 21 |
 
 **4 deselected** = tests marked `live` (need network / Fyers credentials; excluded by `addopts = -m "not live"`)  

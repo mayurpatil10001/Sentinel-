@@ -52,7 +52,8 @@ def clear_claims():
     db.query(DailyCycleRun).delete()
     db.commit()
     db.close()
-STEPS = {"ingest", "score", "adapt", "evaluate", "promote", "report"}
+STEPS = {"ingest", "score", "detect", "intelligence", "adapt", "evaluate", "promote", "report",
+         *(k + s for k in ("network", "fingerprints", "forecast") for s in ("", "_peak_mb"))}
 
 
 def make(tmp_path, name="d", seed=4, data_dir=None):
@@ -106,7 +107,8 @@ def test_60_day_replay_completes_and_logs_each_step(tmp_path):
     promoted = sum(b["decision"] == "promoted" for b in briefs)
     # Regression: warm-up days (no L3 scores) must not count as case history and freeze the champion.
     assert not any("case count" in r for b in briefs for r in b["reasons"])
-    assert promoted >= 50, [b["reasons"] for b in briefs if b["decision"] != "promoted"][:5]
+    # warm-up days are "not_evaluable"; once the anomaly models score, the champion must not freeze
+    assert promoted >= 30 and sum(b["decision"] == "rejected" for b in briefs) <= 10, [b["reasons"] for b in briefs if b["decision"] != "promoted"][:5]
     events = [p.model_store.load(EVENTS, v)["type"] for v in p.model_store.versions(EVENTS)]
     assert events.count("daily_cycle_started") == 60
     assert sum(e.startswith("challenger_") for e in events) == 60
