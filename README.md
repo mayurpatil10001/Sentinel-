@@ -140,6 +140,7 @@ The cluster adapters are stubs that raise `NotImplementedError`; the design docu
                     │                                   ▼
                     └──────────────────────────► L2 detectors (rules) ──┐
                                                 L3 anomaly (HST + Mahalanobis) ──┤
+ NSE disclosures, SEBI orders ─► Intelligence: Network · Fingerprints · Forecast ┤
                                                                        ▼
                                 L4 verdict learning (Nirikshak AI) ──► L5 fusion: case_priority
                                          ▲                                      │
@@ -330,8 +331,9 @@ A native Windows app (`desktop/`, PySide6 + pyqtgraph, no web views). Run `pytho
 | **Normality** | A stock's features against its baseline bands and peer group |
 | **Daily Briefing / Model Lab** | Today's ranked case list with layer breakdown, regime, data quality, promote/reject decision; champion vs challenger over time |
 | **Review Queue** | Open alerts without a verdict — **"Most uncertain first"** (best for teaching the AI) or **"Most urgent first"** (case priority); explanation, context checks (news, corporate actions, market move, expiry, bulk-deal clients, delivery, ASM/GSM) with a suggestion that is never a verdict, top features, similar cases; keys 1/2/3 write a verdict |
+| **Network Map / Fingerprint Library / Risk Forecast** | Entities linked through exchange and SEBI disclosures; past confirmed cases that today's stocks are compared with; which stocks look most exposed, and why. Associations and forecasts, never accusations |
 | **Near-misses** | Random sample of checks that almost fired (live, end-of-day, derivative) to review |
-| **SEBI Import** | CSV of SEBI order outcomes → preview matches and unmatched rows → write verdicts |
+| **SEBI Import** | Published SEBI orders to review (nothing is used until confirmed); CSV of SEBI order outcomes → preview matches and unmatched rows → write verdicts |
 | **AI Knowledge** | KB timeline, diff between versions, rollback, freeze, export (all confirmed) |
 | **Threshold Proposals** | Pending changes with evidence and posterior; approve / reject; base vs adapted values |
 | **AI Health** | Verdicts per pattern, active models, ensemble weights, metrics with their verdict window, calibration curve (0–1 axes), drift and safety-rollback warnings, fusion weights |
@@ -485,8 +487,7 @@ The project was built in phases, each ending with a passing test suite, a commit
 | 3–7 | Nirikshak AI: frozen features and verdicts, online learners, engine with drift, adaptive thresholds and versioned KB, AI desktop screens |
 | G–I | L5 fusion, emerging patterns + feature library, cluster design + T3 scale test |
 | After | Near-misses for all detectors, Review Queue ordering, daily cases → `eod_daily` alerts, live-market fixes (quotes, baselines, data folder, leak guard), IST session dates |
-
-The next specification, [`NIRIKSHAK_JKL_SPEC.md`](NIRIKSHAK_JKL_SPEC.md) (entity networks from disclosures, a case library from SEBI orders, playbook forecasting), is written but not started.
+| J–L | Entity network and Presentation mode, SEBI order review and fingerprint library, risk forecast ([`NIRIKSHAK_JKL_SPEC.md`](NIRIKSHAK_JKL_SPEC.md)) |
 
 ---
 
