@@ -335,7 +335,14 @@ def test_scan_now_shows_results_in_home_and_watchlist(window, qtbot, monkeypatch
     assert calls == [(mw.MainWindow.SCAN_LIMIT, "manual")]
     assert "1 new alerts" in view.scan_status.text()
     assert w.views["home"].results_model.rowCount() == 1
-    assert view.scan_button.isEnabled()
+    home = w.views["home"]
+    for b in (view.scan_button, home.scan_button):               # 60 s cooldown, so scans can't use up the rate limit
+        assert not b.isEnabled() and b.text().startswith("Scan again in ")
+    w.scan_now()                                                 # the command palette can't get around it
+    assert len(calls) == 1
+    w._scan_wait = 1
+    w._scan_tick()
+    assert view.scan_button.isEnabled() and home.scan_button.text() == "▶ Scan now"
 
 
 def test_scan_now_reports_other_process(window, qtbot, monkeypatch):

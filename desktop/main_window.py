@@ -153,6 +153,9 @@ class MainWindow(QMainWindow):
         self._build_menus()
         self.nav.setCurrentRow(0)
 
+        self._scanning, self._scan_wait = False, 0       # "Scan now": running / seconds until the next one
+        self._scan_timer = QTimer(self)
+        self._scan_timer.timeout.connect(self._scan_tick)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh_status)
         self._timer.start(STATUS_REFRESH_MS)
@@ -321,6 +324,7 @@ class MainWindow(QMainWindow):
             self.go_to("alerts")
 
     # ── shared actions ───────────────────────────────────────────────────────
+    SCAN_COOLDOWN_S = 60
     SCAN_LIMIT = 15  # same as the HTML dashboard's "Scan now"
 
     def _scan_views(self):
@@ -331,12 +335,16 @@ class MainWindow(QMainWindow):
         from app.services import scan_service
         from desktop.workers import with_session
 
+        if self._scanning or self._scan_wait:          # also stops the command palette and the keyboard
+            self.status.showMessage("A scan is running." if self._scanning else
+                                    f"Next scan possible in {self._scan_wait} s.", 5_000)
+            return
+        self._scanning = True
         for v in self._scan_views():
             v.set_scan_running(True)
 
         def failed(message, tb):
-            for v in self._scan_views():
-                v.set_scan_running(False)
+            self._start_scan_cooldown()
             self.show_error(message, tb)
 
         run_async(
@@ -345,9 +353,25 @@ class MainWindow(QMainWindow):
             on_result=self._scan_done, on_error=failed, owner=self,
         )
 
-    def _scan_done(self, result: dict) -> None:
+    def _start_scan_cooldown(self) -> None:
+        """Repeated scans would use up the Fyers rate limit: the buttons count down before the next one."""
+        self._scanning, self._scan_wait = False, self.SCAN_COOLDOWN_S
+        self._scan_timer.start(1000)
+        self._show_scan_wait()
+
+    def _scan_tick(self) -> None:
+        self._scan_wait = max(0, self._scan_wait - 1)
+        if not self._scan_wait:
+            self._scan_timer.stop()
+        self._show_scan_wait()
+
+    def _show_scan_wait(self) -> None:
         for v in self._scan_views():
-            v.set_scan_running(False)
+            v.set_scan_running(False, self._scan_wait)
+
+    def _scan_done(self, result: dict) -> None:
+        self._start_scan_cooldown()
+        for v in self._scan_views():
             v.set_scan_result(result)
         if result.get("status") == "already_running":
             self.status.showMessage(result.get("message") or "Scan already running", 10_000)
@@ -390,6 +414,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         self._timer.stop()
         self._clock.stop()
+        self._scan_timer.stop()
         self._data_timer.stop()
         QThreadPool.globalInstance().waitForDone(5000)  # let in-flight workers finish
         event.accept()

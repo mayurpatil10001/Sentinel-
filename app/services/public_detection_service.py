@@ -133,7 +133,8 @@ def _run(platform, day: date) -> dict:
 
     # 2. bulk / block round trips completing today
     deals, context = _deals(ms, day, seg), _deal_context(ms, day, today, turnover_cr)
-    signals += detect_bulk_deal_roundtrips(deals, day, everyday_traders(deals), context)
+    trader_days = len({d["day"] for d in deals})
+    signals += detect_bulk_deal_roundtrips(deals, day, everyday_traders(deals), context, trader_days)
 
     # 3. pump lifecycle — state in the KB, stepped once per day
     kb_state = kb.load(PUMP_KB) or {"last_day": None, "instruments": {}}

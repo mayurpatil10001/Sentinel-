@@ -212,7 +212,7 @@ The total is similar because the daily list still has 20 places. What changed is
 
 **Worth knowing**
 
-- **Five of the 12 stocks from "review first" no longer make the list:** MARKOLINES, SMCGLOBAL, SHALPAINTS, HUBTOWN and SHRINGARMS. Most are capped at medium because they are liquid, had no large price move and are not on ASM/GSM. SHRINGARMS, and HUBTOWN on 3 December, drop out because their one client now counts as an everyday trader. In several of them one client made up 10% to 34% of the day's volume, which could be added as extra evidence.
+- **Five of the 12 stocks from "review first" no longer make the list:** MARKOLINES, SMCGLOBAL, SHALPAINTS, HUBTOWN and SHRINGARMS. Most are capped at medium because they are liquid, had no large price move and are not on ASM/GSM. SHRINGARMS, and HUBTOWN on 3 December, drop out because their one client now counts as an everyday trader. In several of them one client made up 10% to 34% of the day's volume. Since then (4 December) this counts as extra evidence, by your decision; the replay above was not run again.
 - **The everyday-trader list is still thin.** Only 4 days of bulk deals are stored, and it needs 20. NSE refused access to older ones, so the 30 November deals stay missing.
 - **The 22:59 scan on 3 December was manual.** "Scan now" was used three times in 36 seconds, which used up the Fyers limit. Nothing scans automatically at that hour.
 - **NIFTY futures check:** the app asked for a contract that does not exist (`NIFTY50...` instead of `NIFTY26DECFUT`). No scan has run since the fix because today's Fyers login is missing. Each scan now records how many of the 3 index checks ran (System screen).

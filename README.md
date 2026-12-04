@@ -25,7 +25,7 @@
 | **Order-level detectors** (spoofing / layering, circular trading, coordinated pump) | Code complete and tested **on synthetic order flow only** — market-wide order and account data is only available to exchanges and SEBI |
 | **Nirikshak AI** (learning from human/SEBI verdicts, adaptive thresholds, versioned knowledge base) | Built and tested on **synthetic verdicts**; waiting for real reviews |
 | **Real-data replay** of 2024-01-01 → today on public data | **Partial** (2024-01-01 → 2024-12-16, 236 trading days) — see [Measured results](#13-measured-results) |
-| Tests | Latest recorded per-commit run: **933 passed, 2 skipped** ([`docs/STATUS.md`](docs/STATUS.md), generated from real pytest output) |
+| Tests | Latest recorded per-commit run: **1008 passed, 1 skipped** ([`docs/STATUS.md`](docs/STATUS.md), generated from real pytest output) |
 
 ---
 

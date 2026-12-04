@@ -63,6 +63,18 @@ from sqlalchemy import create_engine as _create_engine  # noqa: E402
 from sqlalchemy.orm import sessionmaker as _sessionmaker  # noqa: E402
 
 
+def _finish_workers():
+    """Background loads end, and deliver their results, while the test's DB and dialog stand-ins are still in place.
+    Later they would fail on the real ones and open a real (modal) error dialog."""
+    import sys
+    if "PySide6.QtWidgets" in sys.modules:
+        from PySide6.QtCore import QThreadPool
+        from PySide6.QtWidgets import QApplication
+        QThreadPool.globalInstance().waitForDone(10_000)
+        if QApplication.instance() is not None:
+            QApplication.processEvents()
+
+
 @pytest.fixture
 def memory_db(monkeypatch, tmp_path):
     """
@@ -80,7 +92,8 @@ def memory_db(monkeypatch, tmp_path):
     factory = _sessionmaker(bind=engine)
     monkeypatch.setattr(session_mod, "SessionLocal", factory)
     monkeypatch.setattr(sched, "SessionLocal", factory)
-    return factory
+    yield factory
+    _finish_workers()
 
 
 @pytest.fixture
@@ -90,7 +103,8 @@ def error_dialogs(monkeypatch):
 
     shown = []
     monkeypatch.setattr(mw.QMessageBox, "critical", lambda *a, **k: shown.append(a[2]))
-    return shown
+    yield shown
+    _finish_workers()
 
 
 @pytest.fixture(autouse=True)

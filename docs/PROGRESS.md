@@ -232,6 +232,11 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Screen-switch limit is 150 ms for first and later shows (measured: ≤ 32 ms); it times the switch plus first paint, not data that workers deliver later.
 - Fast suite: 924 passed, 1 skipped. Per-commit and nightly suites not run. Screenshots of every screen: `docs/screens/part2/` (`python -m tools.render_screens --part 2`; SYNTHETIC demo rows).
 
+### Bulk-deal concentration, scan cooldown (2026-12-04, owner decision)
+- One client's round trip (both legs within 15 %, not an everyday trader) of at least 10 % of the day's volume is extra evidence. On its own it lifts the score cap from 0.65 (10 %) to 0.80 (25 % or more): high severity, never critical.
+- While fewer than 20 days of deals are stored, new bulk-deal alerts say "Trader list incomplete (n/20 days)". Existing alerts are unchanged.
+- "Scan now" counts down 60 s after each scan (buttons and command palette).
+
 ### Fixes from the alert audit (2026-12-04)
 - **AI:** "Warm start from backfill" (250 stored days into the app's own store; offered once, button in the Briefing; run on 2026-12-04: 2,760 instruments scored). Partial replays can be adopted, labelled partial. New decision `not_evaluable`: the champion stays and the challenger keeps learning in `kb["candidate"]`.
 - **Rules:** no end-of-day basis rule; everyday traders learned from bulk deals; high bulk-deal scores need extra evidence; at most 30 % of the case list per pattern; end-of-day severity capped at high; sustained-volume and circuit alerts dated on the last day of the run. New values are in `threshold_registry.py` and `config/daily_loop.yaml`.

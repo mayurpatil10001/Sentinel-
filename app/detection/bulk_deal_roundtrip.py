@@ -7,7 +7,8 @@ block_deals. Client names are compared after normalising case, punctuation and s
 
 Everyday traders (high-frequency and proprietary firms that trade in and out of many stocks) are learned from the
 deals themselves, never from a list of names, and don't count. One signal per stock lists every remaining client.
-A high score needs extra evidence: an illiquid stock, a large price move, or ASM/GSM membership.
+A high score needs extra evidence: an illiquid stock, a large price move, ASM/GSM membership, or one client whose own
+round trip is a large part of the day's volume.
 """
 from __future__ import annotations
 
@@ -92,20 +93,34 @@ def _extra_evidence(ctx: dict) -> list[str]:
     return out
 
 
-def detect_bulk_deal_roundtrips(deals: list[dict], as_of: date, everyday=frozenset(),
-                                context: Optional[dict] = None) -> list[PublicSignal]:
+def _concentration(clients: list[dict]) -> Optional[dict]:
+    """The client with the largest real round trip (both legs within 15 %), if it is ≥ 10 % of the day's volume."""
+    real = [c for c in clients if c["match"] >= reg.get("bulk_concentration_min_match")
+            and (c["share_of_volume"] or 0) >= reg.get("bulk_concentration_min_share")]
+    return max(real, key=lambda c: c["share_of_volume"], default=None)
+
+
+def _concentration_cap(share: float) -> float:
+    """Highest score on concentration alone: grows from the weak to the strong share."""
+    lo, hi = reg.get("bulk_concentration_min_share"), reg.get("bulk_concentration_strong_share")
+    weak, strong = reg.get("bulk_score_concentration_weak"), reg.get("bulk_score_concentration_strong")
+    return weak + (strong - weak) * clamp01((share - lo) / (hi - lo))
+
+
+def detect_bulk_deal_roundtrips(deals: list[dict], as_of: date, everyday=frozenset(), context: Optional[dict] = None,
+                                trader_days: Optional[int] = None) -> list[PublicSignal]:
     """
     One signal per stock whose round trips complete on `as_of`. everyday: normalised client names to ignore.
     context: {symbol: {"volume", "ret_pct", "median_turnover_cr", "surveillance"}} (missing values = unknown).
+    trader_days: days of deals the everyday-trader list was learned from; too few is said in every explanation.
     """
-    window, out = reg.get("bulk_roundtrip_days"), []
+    window, out, need = reg.get("bulk_roundtrip_days"), [], int(reg.get("bulk_everyday_days"))
+    note = "" if trader_days is None or trader_days >= need else f" Trader list incomplete ({trader_days}/{need} days)."
     for symbol, trips in sorted(_best_trips(deals, as_of, everyday).items()):
         ctx = (context or {}).get(symbol, {})
         match, gap, _c, b0, s0 = trips[0]
         extra = _extra_evidence(ctx)
         score = clamp01(0.35 + 0.4 * match + 0.05 * (window - gap))
-        if not extra:
-            score = min(score, reg.get("bulk_score_without_evidence"))
         clients, parts = [], []
         for m, g, _client, b, s in trips:
             share = min(float(b["quantity"]), float(s["quantity"])) / ctx["volume"] if ctx.get("volume") else None
@@ -115,9 +130,17 @@ def detect_bulk_deal_roundtrips(deals: list[dict], as_of: date, everyday=frozens
                          + ("" if share is None else f"({share:.1%} of the day's volume) ")
                          + f"bought {int(b['quantity']):,} at ₹{float(b['price']):,.2f} on {b['day']} and sold "
                          f"{int(s['quantity']):,} at ₹{float(s['price']):,.2f} on {s['day']} ({m:.0%} matched)")
+        top = _concentration(clients)
+        if not extra:
+            score = min(score, _concentration_cap(top["share_of_volume"]) if top else
+                        reg.get("bulk_score_without_evidence"))
+        if top:
+            strong = top["share_of_volume"] >= reg.get("bulk_concentration_strong_share")
+            extra.append(f"one client's round trip was {top['share_of_volume']:.0%} of the day's volume"
+                         + (" (strong)" if strong else ""))
         expl = (f"{symbol}: {len(trips)} client(s) both bought and sold in disclosed bulk/block deals: "
                 f"{'; '.join(parts)}. A disclosed round trip can create volume without a change of ownership. "
-                f"Extra evidence: {', '.join(extra) or 'none, so the score is capped'}. {PUBLIC_DATA_NOTE}")
+                f"Extra evidence: {', '.join(extra) or 'none, so the score is capped'}.{note} {PUBLIC_DATA_NOTE}")
         out.append(PublicSignal(NAME, symbol, as_of, score, severity(score), expl,
                                 {"clients": clients, "clients_count": len(trips), "extra_evidence": extra,
                                  "client": b0["client_name"], "buy_day": b0["day"].isoformat(),

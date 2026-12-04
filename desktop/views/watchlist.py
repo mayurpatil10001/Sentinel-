@@ -207,9 +207,9 @@ class WatchlistView(BaseView):
         ))
 
     # called by MainWindow after a scan
-    def set_scan_running(self, running: bool) -> None:
-        self.scan_button.setEnabled(not running)
-        self.scan_button.setText("⏳ Scanning…" if running else "▶ Scan now")
+    def set_scan_running(self, running: bool, wait_s: int = 0) -> None:
+        self.scan_button.setEnabled(not running and not wait_s)
+        self.scan_button.setText("⏳ Scanning…" if running else f"Scan again in {wait_s} s" if wait_s else "▶ Scan now")
 
     def set_scan_result(self, result: dict) -> None:
         self.scan_status.setText(scan_summary(result))

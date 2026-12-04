@@ -108,6 +108,30 @@ def test_bug4_everyday_traders_are_learned_and_high_scores_need_evidence():
         assert s.severity == "high" and word in s.explanation
 
 
+def _concentrated(share, sell=1.0, **kw):
+    """One client buys `share` of the day's volume of a liquid, quiet stock and sells `sell` times that."""
+    qty = share * 10_000
+    deals = [_deal("BIG LTD", "S1", "BUY", qty), _deal("BIG LTD", "S1", "SELL", qty * sell)]
+    ctx = {"S1": {"volume": 10_000, "median_turnover_cr": 500.0, "ret_pct": 0.5}}
+    return detect_bulk_deal_roundtrips(deals, DAY, context=ctx, **kw)
+
+
+def test_concentration_is_extra_evidence_scaled_with_the_share():
+    cap = lambda share, **kw: round(_concentrated(share, **kw)[0].score, 3)
+    assert cap(0.09) == 0.6                                              # below 10 %: no evidence
+    assert (cap(0.10), cap(0.25), cap(0.60)) == (0.65, 0.8, 0.8)         # weak → strong, then flat
+    assert _concentrated(0.10)[0].severity == "medium"
+    strong = _concentrated(0.60)[0]
+    assert strong.severity == "high" and "60% of the day's volume (strong)" in strong.explanation
+    assert cap(0.30, sell=0.84) == 0.6 and cap(0.30, sell=0.86) == 0.8   # both legs within 15 %: a real round trip
+    assert _concentrated(0.60, everyday={"BIG LTD"}) == []               # everyday traders never count
+
+
+def test_bulk_alerts_say_when_the_trader_list_is_incomplete():
+    assert "Trader list incomplete (4/20 days)" in _concentrated(0.3, trader_days=4)[0].explanation
+    assert "incomplete" not in _concentrated(0.3, trader_days=20)[0].explanation
+
+
 def test_bug4_one_pattern_gets_at_most_30_percent_of_the_list():
     loop = DailyLoop(None, None, None)
     cases = [{"symbol": f"B{i}", "detectors": ["bulk_deal_roundtrip"], "detector_scores": [1.0]} for i in range(30)]
