@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
+from app.nirikshak_ai.forecast import DISCLAIMER as FORECAST_DISCLAIMER
 from app.nirikshak_ai.network import DISCLAIMER
 from desktop import theme
 from desktop.views.base import BaseView
@@ -169,6 +170,7 @@ class BriefingView(BaseView):
                                 icon="newspaper")
         self.empty.hide()
         self.network, self.network_text = _section("Top network clusters", "from public disclosures", Banner(DISCLAIMER, "warn"))
+        self.forecast, self.forecast_text = _section("Top 25 forecast risks", "next 30 days", Banner(FORECAST_DISCLAIMER, "warn"))
         self.fingerprints, self.fingerprints_text = _section("Top fingerprint matches", "stocks that resemble a past confirmed case", Banner(DISCLAIMER, "warn"))
         self.note = InfoBanner(SYNTHETIC_NOTE + " Case priority is an interim transparent formula "
                            "(coverage-weighted daily percentile of the anomaly models + strongest detector score); "
@@ -183,6 +185,7 @@ class BriefingView(BaseView):
         layout.addWidget(self.empty)
         layout.addWidget(self.network)
         layout.addWidget(self.fingerprints)
+        layout.addWidget(self.forecast)
         layout.addWidget(self.note)
         layout.addStretch(1)
         self.tables = [("Daily case list", self.table)]
@@ -261,6 +264,9 @@ class BriefingView(BaseView):
         matches = (intel.get("fingerprints") or {}).get("top") or []
         self.fingerprints_text.setText("\n".join(f"{i}. {m['symbol']} ({m['similarity']:.0%}): {m['reason']}" for i, m in enumerate(matches, 1)))
         self.fingerprints.setVisible(bool(matches))
+        risk = intel.get("forecast") or {}
+        self.forecast_text.setText("\n".join([risk.get("label", "")] + [f"{i}. {r['symbol']} ({r['risk_30d']:.3f}): {r['drivers']}" for i, r in enumerate(risk.get("top") or [], 1)]))
+        self.forecast.setVisible(bool(risk.get("top")))
         clusters = (intel.get("network") or {}).get("top_clusters") or []
         self.network_text.setText("\n".join(f"{c['rank']}. {c['members']} entities share {', '.join(c['stock_names'][:6])} "
                                             f"({c['reason']}, score {c['score']:.2f})" for c in clusters))

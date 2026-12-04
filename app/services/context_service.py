@@ -142,6 +142,21 @@ def _returns(p, day) -> tuple:
     return tuple(out)
 
 
+def _industry_list(p):
+    import pandas as pd
+    # the industry list changes rarely: refreshed monthly
+    return pd.read_csv(io.BytesIO(_download(p, f"industry_{date.today():%Y-%m}.csv", INDUSTRY_URL, date.min, False))).set_index("Symbol")["Industry"]
+
+
+def industries(p) -> dict:
+    """{stock: industry}; empty when NSE's list can't be read."""
+    try:
+        return _industry_list(p).to_dict()
+    except Exception as e:
+        logger.info("Industry list unavailable: %s", e)
+        return {}
+
+
 def _market(p, symbol, day, is_index):
     import pandas as pd
     from app.detection.fyers_adapters import FUTURES_ROOT
@@ -155,10 +170,9 @@ def _market(p, symbol, day, is_index):
     peers, parts = [nifty], [f"{symbol} {own:+.1f}%", f"NIFTY {nifty:+.1f}%"]
     if not is_index:
         try:
-            # the industry list changes rarely: refreshed monthly
-            ind = pd.read_csv(io.BytesIO(_download(p, f"industry_{date.today():%Y-%m}.csv", INDUSTRY_URL, date.min, False)))
-            name = ind.set_index("Symbol")["Industry"].get(symbol)
-            moves = [stocks[s] for s in ind.loc[ind["Industry"] == name, "Symbol"] if s in stocks and s != symbol]
+            ind = _industry_list(p)
+            name = ind.get(symbol)
+            moves = [stocks[s] for s in ind[ind == name].index if s in stocks and s != symbol]
             if moves:
                 peers.append(float(pd.Series(moves).median()))
                 parts.append(f"{name} {peers[-1]:+.1f}% (median of {len(moves)})")

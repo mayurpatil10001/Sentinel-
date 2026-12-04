@@ -311,8 +311,13 @@ def run_day(platform, db: Session, day: date) -> tuple[dict, dict]:
                             "days": len(seq) - start, "case_days": m["days"], "strongest": best, "reason": _reason(m, f, len(seq) - start), **m["parts"]})
     df = pd.DataFrame(out, columns=["symbol", "rank", "similarity", "case_ref", "case_label", "days", "case_days", "strongest", "reason", *match.PARTS])
     ms.write(DATASET, day, df.astype({p: float for p in (*match.PARTS, "similarity")}))
+    planted = None
+    if library:                                                                      # benchmark (reported only): the first half of a stored case in a quiet stock
+        half = {"seq": library[0].data["seq"][:len(library[0].data["seq"]) // 2], "profile": {}, "rotation": [], "entities": set()}
+        planted = match.top_matches(half, [{**f.data, "entities": set()} for f in library], set(), weights(db))[0]
+        planted = {"found": planted["case"] == 0, "similarity": round(planted["similarity"], 4)}
     best = sorted((r for r in out if r["rank"] == 1), key=lambda r: (-r["similarity"], r["symbol"]))
-    return {r["symbol"]: r["similarity"] for r in best}, {"cases": len(library), "stocks": len(best), "top": [{k: r[k] for k in ("symbol", "similarity", "reason")} for r in best[:5] if r["similarity"] >= SHOWN]}
+    return {r["symbol"]: r["similarity"] for r in best}, {"cases": len(library), "stocks": len(best), "replayed_case": planted, "top": [{k: r[k] for k in ("symbol", "similarity", "reason")} for r in best[:5] if r["similarity"] >= SHOWN]}
 
 
 # ── what the desktop shows ───────────────────────────────────────────────────

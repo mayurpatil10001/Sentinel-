@@ -34,6 +34,20 @@ emerging:                   # architecture Phase H: weekly clustering of unexpla
   min_members: 5
   min_dims: 3               # residual features that must be present
   max_clusters: 50
+forecast:
+  clusters: 20              # top network clusters that count as high-scoring
+  training_days: 100        # forecast days learned from (one in five trading days, so about two years)
+  weights:                  # rule-based risk index, shown until 30 confirmed cases exist
+    low_turnover: 0.15
+    promoter_holding: 0.1
+    promoter_fell: 0.1
+    low_delivery: 0.1
+    no_trade_days: 0.05
+    on_list: 0.15
+    left_list: 0.15
+    band_cut: 0.1
+    past_alerts: 0.05
+    past_confirmed: 0.05
 fingerprints:               # how much each part of a match with a past case counts, until learned from 30 verdicts
   shape: 0.5
   profile: 0.15

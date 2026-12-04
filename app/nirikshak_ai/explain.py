@@ -1,6 +1,7 @@
 """Plain-text explanation of an AI assessment (build-prompt Phase 5, principle 5). Honest wording only."""
 from __future__ import annotations
 
+from app.nirikshak_ai.forecast import DISCLAIMER as FORECAST_DISCLAIMER
 from app.nirikshak_ai.network import DISCLAIMER
 
 
@@ -26,6 +27,8 @@ def explain(a: dict) -> str:
                      f"(network proximity {a['network_proximity']:.2f}). {DISCLAIMER}")
     if a.get("fingerprint_match"):
         parts.append(f"Resembles a past confirmed case (fingerprint match {a['fingerprint_match']:.2f}). {DISCLAIMER}")
+    if a.get("forecast_prior"):
+        parts.append(f"Ranks higher than {a['forecast_prior']:.0%} of stocks in the risk forecast. {FORECAST_DISCLAIMER}")
     if a.get("trained_on_demo"):
         parts.append("Trained on synthetic/demo verdicts.")
     if a.get("drift"):

@@ -20,7 +20,7 @@ from app.nirikshak_ai.schema import FEATURE_NAMES, SCHEMA_VERSION, build_vector,
 logger = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30))
 INTELLIGENCE = (("network_proximity", "proximity", "lib_network_proximity"), ("fingerprint_matches", "similarity", "lib_fingerprint_match"),
-                ("forecast", "risk_30d", "lib_forecast_risk_30d"))
+                ("forecast", "rank_30d", "lib_forecast_risk_30d"))
 
 
 def _latest_row(ms, dataset: str, symbol: str, before, columns: list):
