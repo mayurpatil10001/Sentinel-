@@ -33,6 +33,8 @@ REF = re.compile(r"\b(?:WTM|QJA|Order|AO)/[A-Z][\w.&/ -]*?\d{4}-\d{2}(?:/ ?\d+(?
 ROW = re.compile(r"^(?:noticee )?(?:no\. ?)?\d{1,3}[.)]?\s+(?:\d{1,3}[.)]?\s+)?(\S.*)$", re.I)
 FURNITURE = re.compile(r"Page \d+ of \d+|^(?:noticee|sr\.?|sl\.?|no\.?|names? of|pan|permanent|number|\W*$)", re.I)
 NOTICEES_END = re.compile(r"\(?(?:the )?(?:above|aforesaid|entities)|\(the|in the matter|table of contents|(?:[A-Z]\. ?)?(?:brief )?background", re.I)
+NOT_NAMES = {"order", "background", "category", "limited", "ltd", "member", "management", "noticee", "nse", "bse", "pan", "segment", "firm",
+             "consultants", "securities", "private limited", "company"}
 CAP = r"(?:[A-Z][\w.&()-]*|and|of|&)"
 COMPANY = re.compile(rf"(?i:in the (?:matter|scrip) of )(?:.*?\b(?:of|in|by) (?:the )?)??((?!IPO\b)[A-Z][\w.&()-]*(?: {CAP})*? (?:Limited|LIMITED|Ltd))\b")
 GUILTY = re.compile(r"hereby impose|penalty is (?:being |hereby )?imposed|impose the following penalt|restrained from accessing|"
@@ -70,6 +72,12 @@ def _period(flat: str) -> tuple[Optional[date], Optional[date]]:
     return best or (None, None)
 
 
+def clean_names(names) -> list[str]:
+    """Without duplicates, registration numbers and leftover table words."""
+    found = (" ".join(re.sub(r"^\s*\d{1,3}[.)]?\s*(?=[A-Z*(])|\S*\d{4,}\S*", "", n).split()).strip(" .,*:") for n in names)
+    return list(dict.fromkeys(n for n in found if re.search(r"[A-Za-z]{3}", n) and n.lower() not in NOT_NAMES))
+
+
 def _is_name(s: str) -> bool:
     words = [w for w in s.split("(formerly")[0].split() if w.lower() not in ("and", "of", "the")]
     return sum(not w.strip("(\"'").islower() for w in words) > 0.7 * len(words)
@@ -96,7 +104,7 @@ def _noticees(text: str) -> list[str]:
             out[-1] += " " + line                                   # a name that wrapped to the next line
         if len(out) >= 300:
             break
-    return list(dict.fromkeys(n for n in (x.strip(" .,") for x in out) if re.search(r"[A-Za-z]{3}", n)))
+    return clean_names(out)
 
 
 def company_only(s: str) -> str:

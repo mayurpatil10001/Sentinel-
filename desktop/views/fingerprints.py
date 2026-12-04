@@ -48,7 +48,8 @@ def lines(plot, series: list) -> None:
 
 def plot_widget(bottom: str, left: str, height: int):
     p = pg.PlotWidget()
-    p.addLegend(offset=(8, 4))
+    p.addLegend(offset=(8, 1), colCount=4)
+    p.getViewBox().setDefaultPadding(0.12)             # room for the legend above the lines
     p.setLabel("bottom", bottom)
     p.setLabel("left", left)
     p.setFixedHeight(height)
@@ -62,7 +63,7 @@ class ResemblesCard:
     def __init__(self, view):
         self.view = view
         self.frame, lay = card("Resembles", hint="past confirmed cases")
-        self.plot = plot_widget("Days since the start", "Return vs peers, added up (σ)", 200)
+        self.plot = plot_widget("Days since the start", "Return vs peers (σ, summed)", 200)
         self.text = QLabel("")
         self.text.setWordWrap(True)
         for w in (self.plot, self.text, Banner(DISCLAIMER, "warn")):
@@ -89,7 +90,7 @@ class FingerprintView(BaseView):
         self.table, self.model, self.proxy = make_table(COLUMNS, empty_text="No cases yet. Confirm SEBI orders in SEBI Import, or give confirmed verdicts.")
         self.table.selectionModel().selectionChanged.connect(lambda *_: self.show_case())
         self.tables = [("Fingerprint library", self.table)]
-        self.plot = plot_widget("Step (the case's period in 40 steps)", "Compared with the case's own average (σ)", 260)
+        self.plot = plot_widget("Step (the case's period in 40 steps)", "σ from its average", 260)
         self.prices, self.rebuild = QPushButton("Download prices"), QPushButton("Rebuild library")
         self.prices.setToolTip("Downloads NSE prices for the selected case: its period and 60 days either side. Not during market hours.")
         self.prices.clicked.connect(self.download)

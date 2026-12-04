@@ -199,7 +199,7 @@ def market(ms, days, names=24):
                          "delivery_pct": 50 + rng.normal() * 2 + (25 if 0 <= k < 8 else -25 if 12 <= k < 35 else 0)})
         df = pd.DataFrame(rows)
         ms.write("cm_bhavcopy", day, df.drop(columns="delivery_pct"))
-        ms.write("delivery", day, df[["symbol", "delivery_pct"]].assign(series="EQ"))
+        ms.write("delivery", day, df[["symbol", "delivery_pct", "close", "volume"]].assign(series="EQ", turnover_lacs=df["turnover"] / 1e5))
         dd = normality_service.build_day_data(ms, day)
         ms.write("residuals", day, normality_service.residual_frame(engine.step(dd), dd.close))
 
@@ -274,10 +274,15 @@ def test_prices_of_old_cases_stay_out_of_the_daily_data(platform, db, monkeypatc
 
     def backfill(store, start, end, sources, fetcher):
         assert start == DAYS[40] - fp.AROUND and end == DAYS[70] + fp.AROUND and sources == ["cm_bhavcopy", "delivery"]
-        market(store.market_store, DAYS[:110])
+        ms = store.market_store
+        market(ms, DAYS[:110])
+        for d in DAYS[50:60]:                                         # moved to the trade-to-trade series
+            cm = ms.read("cm_bhavcopy", d, d)
+            ms.write("cm_bhavcopy", d, cm[cm["symbol"] != "OLDCASE"])
         return {}
     monkeypatch.setattr("app.ingest.backfill.run_backfill", backfill)
     assert fp.fetch_prices(platform, db, f"sebi:{order}")["status"] == "confirmed"
+    assert len(db.query(Fingerprint).one().data["seq"]) == sum(DAYS[40] <= d <= DAYS[70] + fp.AROUND for d in DAYS[:110])
     assert platform.market_store.dates("cm_bhavcopy") == []
 
 

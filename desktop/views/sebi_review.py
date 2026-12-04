@@ -4,14 +4,14 @@ from __future__ import annotations
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QComboBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSplitter, QVBoxLayout, QWidget,
+    QComboBox, QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSplitter, QVBoxLayout, QWidget,
 )
 
 from app.ingest.sebi_extract import KINDS
 from desktop.views.fingerprints import _platform, told
 from desktop.widgets.common import make_table
 
-COLUMNS = [("order_date", "Date", "text"), ("title", "Order", "text"), ("kind", "Kind", "text"), ("noticees", "Noticees", "int"), ("status_text", "Status", "text")]
+COLUMNS = [("order_date", "Date", "text"), ("status_text", "Status", "text"), ("kind", "Kind", "text"), ("title", "Order", "text")]
 STATUS = {"new": "not read yet", "proposed": "to review", "needs_manual": "fill in by hand", "confirmed": "confirmed", "rejected": "not used"}
 TEXTS = [("order_ref", "Order number"), ("company", "Company"), ("symbol", "NSE symbol (empty if not on NSE)"), ("period_start", "Period from (YYYY-MM-DD)"),
          ("period_end", "Period to (YYYY-MM-DD)")]
@@ -60,7 +60,8 @@ class OrderReview(QWidget):
         buttons = QHBoxLayout()
         for b in (self.open, self.reject, self.accept):
             buttons.addWidget(b)
-        right = QWidget()
+        right = QFrame()
+        right.setObjectName("card")
         rl = QVBoxLayout(right)
         rl.addLayout(form)
         rl.addLayout(buttons)

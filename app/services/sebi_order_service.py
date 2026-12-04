@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import SebiOrder, SebiOrderReview
 from app.ingest.disclosures import without_pan
-from app.ingest.sebi_extract import KINDS, MIN_TEXT, company_only, extract, kind_of
+from app.ingest.sebi_extract import KINDS, MIN_TEXT, clean_names, company_only, extract, kind_of
 from app.nirikshak_ai.network.names import normalise
 from app.services import network_service, presentation_service, verdict_service
 
@@ -60,12 +60,12 @@ def parse_yearly(raw: bytes, url: str) -> list[dict]:
         if not re.fullmatch(r"\d{5}(\.\d+)?", day) or NOT_A_CASE.search(kind) or not re.search(r"\b(?:Limited|Ltd)\b", company, re.I):
             continue
         text = " ".join(c.get("E", "").split())
-        names = [re.sub(r"\b\d{6,}\b|^[\d.\s]+", "", n).strip(" .,") for n in re.split(r"\n|,|;|\s\d{1,3}\.\s", c.get("D", ""))]
+        names = re.split(r"\n|,|;|(?:^|\s)\d{1,3}[.)]?\s*(?=[A-Z*(])", c.get("D", ""))
         interim = bool(re.search("interim", kind, re.I))
         out.append({"url": f"{url}#{ref}", "title": f"{kind} in the matter of {company}", "order_date": date(1899, 12, 30) + timedelta(int(float(day))),
                     "fields": {"order_ref": ref, "order_type": "interim" if interim else "final", "outcome": "", "company": company_only(company),
                                "period_start": "", "period_end": "", "kind": kind_of(company, text),
-                               "noticees": list(dict.fromkeys(n for n in names if re.search("[A-Za-z]{3}", n)))}})
+                               "noticees": clean_names(names)}})
     return out
 
 
@@ -249,4 +249,4 @@ def hidden_names(db: Session) -> set[str]:
         out |= {f.get("company") or "", *f.get("noticees", [])}
         for part in re.split(r"(?i)\bin (?:the matter|respect) of\b", title)[1:]:
             out.add(part.strip(" .,-"))
-    return {n for n in out if n}
+    return set(clean_names(out))

@@ -34,6 +34,7 @@ VERDICT_DAYS, RECENT_DAYS, MIN_DAYS = 60, 60, 8
 LINK_DAYS = 365
 MIN_VERDICTS, MATCH_AGE = 30, timedelta(days=7)
 CHUNK = 20
+SHOWN = 0.5                                  # weaker likenesses stay out of the briefing
 
 
 # ── one stock's daily sequence ───────────────────────────────────────────────
@@ -189,6 +190,17 @@ def rebuild(platform, db: Session) -> int:
     return sync_library(platform, db, replay=True)
 
 
+def _add_special_series(ms, symbol: str) -> None:
+    """Stocks moved to trade-to-trade or SME series are missing from the stored price file; the delivery file has their closing prices."""
+    for d in ms.dates("delivery"):
+        cm, dl = ms.read("cm_bhavcopy", d, d), ms.read("delivery", d, d)
+        row = dl[dl["symbol"] == symbol].head(1)
+        if len(cm) and len(row) and symbol not in set(cm["symbol"]):
+            r = row.iloc[0]
+            one = {"symbol": symbol, "series": r["series"], **dict.fromkeys(("open", "high", "low", "close"), r["close"]), "volume": r["volume"], "turnover": r["turnover_lacs"] * 1e5}
+            ms.write("cm_bhavcopy", d, pd.concat([cm, pd.DataFrame([one])], ignore_index=True))
+
+
 def fetch_prices(platform, db: Session, ref: str, fetcher=None) -> dict:
     """Manual: download the prices of one old case (its period and 60 days either side), then make its fingerprint."""
     from app.ingest.backfill import run_backfill
@@ -197,6 +209,7 @@ def fetch_prices(platform, db: Session, ref: str, fetcher=None) -> dict:
     store = _case_store(platform)
     try:
         done = run_backfill(store, f.start - AROUND, min(f.end + AROUND, platform.clock.today_ist()), ["cm_bhavcopy", "delivery"], fetcher)
+        _add_special_series(store.market_store, f.symbol)
     finally:
         store.market_store.close()
     if any(done.get(s, {}).get("refused") for s in ("cm_bhavcopy", "delivery")):
@@ -255,7 +268,7 @@ def learn_weights(platform, db: Session) -> Optional[dict]:
 def _reason(m: dict, case: Fingerprint, days: int) -> str:
     p, total = m["parts"], len(case.data["seq"])
     part = "the build-up phase" if m["days"] < total * 0.6 else "most" if m["days"] < total else "the whole"
-    out = [f"Trajectory over the last {days} days resembles {part} of {case.label}" if p["shape"] >= 0.3 else f"Some likeness to {case.label}, but not in its trajectory"]
+    out = [f"Trajectory over the last {days} days resembles {part} of {case.label}" if p["shape"] >= 0.4 else f"Some likeness to {case.label}, but not in its trajectory"]
     if p["profile"] is not None:
         out.append("target profile similar" if p["profile"] >= 0.6 else "target profile different")
     out.append("no entity overlap" if not p["entities"] else f"entity overlap {p['entities']:.0%}")
@@ -299,7 +312,7 @@ def run_day(platform, db: Session, day: date) -> tuple[dict, dict]:
     df = pd.DataFrame(out, columns=["symbol", "rank", "similarity", "case_ref", "case_label", "days", "case_days", "strongest", "reason", *match.PARTS])
     ms.write(DATASET, day, df.astype({p: float for p in (*match.PARTS, "similarity")}))
     best = sorted((r for r in out if r["rank"] == 1), key=lambda r: (-r["similarity"], r["symbol"]))
-    return {r["symbol"]: r["similarity"] for r in best}, {"cases": len(library), "stocks": len(best), "top": [{k: r[k] for k in ("symbol", "similarity", "reason")} for r in best[:5]]}
+    return {r["symbol"]: r["similarity"] for r in best}, {"cases": len(library), "stocks": len(best), "top": [{k: r[k] for k in ("symbol", "similarity", "reason")} for r in best[:5] if r["similarity"] >= SHOWN]}
 
 
 # ── what the desktop shows ───────────────────────────────────────────────────
