@@ -111,13 +111,13 @@ class CaseCard(QFrame):
         lay.addWidget(src)
 
 
-def _section(title: str, hint: str, disclaimer: str) -> tuple:
+def _section(title: str, hint: str, disclaimer: Banner) -> tuple:
     """A short text card with its disclaimer, hidden while there is nothing to say."""
     frame, lay = card(title, hint=hint)
     text = QLabel("")
     text.setWordWrap(True)
     lay.addWidget(text)
-    lay.addWidget(Banner(disclaimer, "warn"))
+    lay.addWidget(disclaimer)
     frame.hide()
     return frame, text
 
@@ -168,8 +168,8 @@ class BriefingView(BaseView):
         self.empty = EmptyState("No daily cycle yet.", action="Run daily cycle", on_action=self.run_cycle,
                                 icon="newspaper")
         self.empty.hide()
-        self.network, self.network_text = _section("Top network clusters", "from public disclosures", DISCLAIMER)
-        self.fingerprints, self.fingerprints_text = _section("Top fingerprint matches", "stocks that resemble a past confirmed case", DISCLAIMER)
+        self.network, self.network_text = _section("Top network clusters", "from public disclosures", Banner(DISCLAIMER, "warn"))
+        self.fingerprints, self.fingerprints_text = _section("Top fingerprint matches", "stocks that resemble a past confirmed case", Banner(DISCLAIMER, "warn"))
         self.note = InfoBanner(SYNTHETIC_NOTE + " Case priority is an interim transparent formula "
                            "(coverage-weighted daily percentile of the anomaly models + strongest detector score); "
                            "public-data cases are patterns, not proof.")

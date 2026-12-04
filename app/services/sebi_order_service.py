@@ -34,9 +34,8 @@ YEARLY = [f"{SITE}enforcement/orders/{f}" for f in ("Order-11B-2020_new.xlsx", "
 COMPANIES = "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"
 FIRST_DAY, PER_DAY, MAX_PAGES = date(2020, 1, 1), 10, 250
 OPEN = ("new", "proposed", "needs_manual")
-ROW = re.compile(r'<td>([A-Z][a-z]{2} \d{2}, \d{4})</td>\s*<td><a href="(https://www\.sebi\.gov\.in/enforcement/orders/[^"]+)"[^>]*title="([^"]*)"')
+ROW = re.compile(rf'<td>([A-Z][a-z]{{2}} \d{{2}}, \d{{4}})</td>\s*<td><a href="({re.escape(SITE)}enforcement/orders/[^"]+)"[^>]*title="([^"]*)"')
 NOT_A_CASE = re.compile(r"exemption|corrigendum|revocation|confirmatory|settlement", re.I)
-XL = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
 
 # ── reading SEBI's site ──────────────────────────────────────────────────────
@@ -51,10 +50,10 @@ def parse_listing(html: str) -> list[dict]:
 def parse_yearly(raw: bytes, url: str) -> list[dict]:
     """SEBI's yearly summary of 11B orders: no investigation period, so a person has to add it."""
     book, out = zipfile.ZipFile(io.BytesIO(raw)), []
-    strings = [without_pan("".join(t.text or "" for t in si.iter(f"{XL}t")))
+    strings = [without_pan("".join(t.text or "" for t in si.findall(".//{*}t")))
                for si in ElementTree.fromstring(book.read("xl/sharedStrings.xml"))] if "xl/sharedStrings.xml" in book.namelist() else []
-    for row in ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml")).iter(f"{XL}row"):
-        c = {re.sub(r"\d", "", x.get("r")): (strings[int(v)] if x.get("t") == "s" else v) for x in row if (v := x.findtext(f"{XL}v"))}
+    for row in ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml")).findall(".//{*}row"):
+        c = {re.sub(r"\d", "", x.get("r")): (strings[int(v)] if x.get("t") == "s" else v) for x in row if (v := x.findtext("{*}v"))}
         ref, day, company = (" ".join(c.get(k, "").split()) for k in "ABC")
         kind = " ".join(c.get("F", "").split())
         if not re.fullmatch(r"\d{5}(\.\d+)?", day) or NOT_A_CASE.search(kind) or not re.search(r"\b(?:Limited|Ltd)\b", company, re.I):
