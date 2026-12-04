@@ -14,7 +14,7 @@ import json
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
+    QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
     QSpinBox, QSplitter, QVBoxLayout, QWidget,
 )
 
@@ -495,12 +495,14 @@ class AiKnowledgeView(_AiView):
         self.unfreeze_btn.clicked.connect(lambda: self.set_frozen(False))
         self.export_btn = QPushButton("Export…")
         self.export_btn.clicked.connect(self.export)
+        self.real_names = QCheckBox("Real names (recorded)")
+        self.real_names.setToolTip("Off: the export has tokens instead of reviewer names. On: real names, recorded in the Audit screen.")
         head = QHBoxLayout()
         head.addWidget(self.state, 1)
         head.addWidget(QLabel("Show"))
         head.addWidget(self.filter)
         actions = QHBoxLayout()
-        for b in (self.rollback_btn, self.freeze_btn, self.unfreeze_btn, self.export_btn):
+        for b in (self.rollback_btn, self.freeze_btn, self.unfreeze_btn, self.export_btn, self.real_names):
             actions.addWidget(b)
         actions.addStretch(1)
         diffrow = QHBoxLayout()
@@ -562,7 +564,7 @@ class AiKnowledgeView(_AiView):
     def export(self) -> None:
         path = self.choose_save("Export AI knowledge (audit)", "nirikshak_ai_kb.json", "JSON (*.json)")
         if path and self.confirm("Export", f"Write the verdict log, KB events and current state to {path}?"):
-            self.load(_ai().export_kb, path, on_result=lambda r: self.state.setText(
+            self.load(_ai().export_kb, path, self.reviewer, self.real_names.isChecked(), on_result=lambda r: self.state.setText(
                 f"Exported {r['verdicts']} verdicts and {r['kb_versions']} KB events to {r['path']}"))
 
 

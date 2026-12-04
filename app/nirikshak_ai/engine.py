@@ -102,19 +102,21 @@ class NirikshakEngine:
         return m
 
     def _components(self, x: np.ndarray, xs: np.ndarray, pattern: str) -> dict:
-        """Fusion inputs for one alert, from its frozen features and the heads' current estimates."""
+        """Fusion inputs for one alert: its frozen features (unmasked) and the heads' current estimates."""
         g = lambda n: None if np.isnan(x[self._ix[n]]) else float(x[self._ix[n]])
         from app.nirikshak_ai.normality.cusum import NAMES as CUSUM
         return fu.components(detector=g("rule_score"), anomaly=g("l3_anomaly_score"),
                              verdict_head=self.models.predict(xs, pattern)["probability"],
                              weak_head=self.weak.predict(xs, pattern)["probability"],
-                             cusum={c: g(f"l1_{c}") for c in CUSUM})
+                             cusum={c: g(f"l1_{c}") for c in CUSUM},
+                             network_proximity=g("lib_network_proximity"), fingerprint_match=g("lib_fingerprint_match"),
+                             forecast_prior=g("lib_forecast_risk_30d"))
 
     def priority(self, features, pattern: str) -> dict:
         """case_priority with its per-component breakdown (cheap: no similar-case search)."""
         with self.lock:
-            x = self._mask(np.array([np.nan if v is None else float(v) for v in features], dtype=float))
-            comp = self._components(x, self._std(x), pattern)
+            raw = np.array([np.nan if v is None else float(v) for v in features], dtype=float)
+            comp = self._components(raw, self._std(self._mask(raw)), pattern)
             p, br = fu.priority(comp, self.fusion.weights)
             return {"case_priority": round(p, 4), "breakdown": br, "components": comp,
                     "fusion_learned": self.fusion.active()}
@@ -135,7 +137,7 @@ class NirikshakEngine:
             before = self.models.bundles.get(pattern)
             metrics_before = before.metrics.rolling() if before else None
             if y is not None:
-                comp = self._components(x, self._std(x), pattern)      # prequential: before learning this verdict
+                comp = self._components(raw, self._std(x), pattern)    # prequential: before learning this verdict
                 w = self.cap.weight(pattern, rec["reviewer"], float(rec["weight"]))
                 p = self.models.update(self._std(x), y, w, pattern)["pattern"]
                 self.ll_hist.append([int(version), self.models.bundles[GLOBAL].metrics.rolling_log_loss(50)])
@@ -204,7 +206,7 @@ class NirikshakEngine:
             a.setdefault("needed", self.models.min_verdicts)
             pr = self.priority(features, pattern)
             a.update(case_priority=pr["case_priority"], priority_breakdown=pr["breakdown"],
-                     fusion_learned=pr["fusion_learned"])
+                     fusion_learned=pr["fusion_learned"], **{c: pr["components"][c] for c in (*fu.INTEL, fu.FORECAST)})
             a["explanation"] = explain(a)
             return a
 

@@ -97,7 +97,7 @@ def test_backfill_is_idempotent_and_resumable(platform, files):
     assert first["cm_bhavcopy"] == {"stored": 5} and first["delivery"] == {"stored": 5}
     assert first["bulk_deals"] == {"stored": 1} and first["asm"] == {"stored": 1}
     h1 = _parquet_hashes(platform)
-    assert len(h1) == 5 * 5 + 4                  # 5 dated sources × 5 days + 4 current sources × 1
+    assert len(h1) == 7 * 5 + 4                  # 7 dated sources × 5 days + 4 current sources × 1
 
     calls_before = len(fetcher.calls)
     second = run_backfill(platform, WEEK[0], WEEK[-1], fetcher=fetcher)

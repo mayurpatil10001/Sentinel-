@@ -1,0 +1,41 @@
+[
+ {
+  "acqSaleType": "Acquisition",
+  "acquirerName": "Example Promoter One",
+  "promoterType": "Y",
+  "noOfShareAcq": "600",
+  "noOfShareSale": null,
+  "totAftShare": "2.29",
+  "symbol": "INFY",
+  "company": "Infosys Limited",
+  "regType": "Reg29(2)",
+  "attachement": "https://nsearchives.nseindia.in/corporate/example_0.zip",
+  "timestamp": "27-Nov-2026 17:37"
+ },
+ {
+  "acqSaleType": "Sale",
+  "acquirerName": "Example Capital Private Limited",
+  "promoterType": "N",
+  "noOfShareAcq": null,
+  "noOfShareSale": "173905",
+  "totAftShare": "3.67",
+  "symbol": "SBIN",
+  "company": "State Bank of India",
+  "regType": "Reg29(2)",
+  "attachement": "https://nsearchives.nseindia.in/corporate/example_1.zip",
+  "timestamp": "27-Nov-2026 17:37"
+ },
+ {
+  "acqSaleType": "Acquisition",
+  "acquirerName": null,
+  "promoterType": "N",
+  "noOfShareAcq": "10",
+  "noOfShareSale": null,
+  "totAftShare": "1.0",
+  "symbol": "TCS",
+  "company": "Tata Consultancy Services Limited",
+  "regType": "Reg29(2)",
+  "attachement": "https://nsearchives.nseindia.in/corporate/example_2.zip",
+  "timestamp": "27-Nov-2026 17:37"
+ }
+]

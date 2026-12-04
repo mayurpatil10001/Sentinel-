@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QWidget,
 )
 
+from app.services import presentation_service
 from desktop.settings import Settings
 
 
@@ -58,6 +59,8 @@ class SettingsDialog(QDialog):
         self.target.setValue(settings.review_target)
         self.target.setSuffix(" reviews / day")
         self.reviewer = QLineEdit(settings.reviewer_name)
+        if presentation_service.active:
+            self.reviewer.setEchoMode(QLineEdit.Password)
         self.reviewer.setPlaceholderText("your name, recorded on each verdict")
 
         form = QFormLayout(self)

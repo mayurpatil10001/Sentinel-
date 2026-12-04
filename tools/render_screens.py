@@ -167,6 +167,7 @@ def main(argv=None) -> int:
                             "message": "Scheduler running · scan lease held by this app"},
               "fyers": {"token_valid": True, "token_date": None, "error": None}}
     w = mw.MainWindow(Settings(mode="demo", reviewer_name="demo reviewer", reduce_motion=True), status_fn=lambda: status)
+    w.status.presentation_button.setChecked(True)            # screenshots leave the app: names as tokens
 
     def settle(n=60):
         for _ in range(n):

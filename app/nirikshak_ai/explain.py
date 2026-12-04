@@ -1,6 +1,8 @@
 """Plain-text explanation of an AI assessment (build-prompt Phase 5, principle 5). Honest wording only."""
 from __future__ import annotations
 
+from app.nirikshak_ai.network import DISCLAIMER
+
 
 def explain(a: dict) -> str:
     parts = []
@@ -19,6 +21,9 @@ def explain(a: dict) -> str:
     if a.get("weak_probability") is not None:
         parts.append(f"Separate weak-label head (exchange surveillance lists / price-band cuts, not verdicts): "
                      f"{a['weak_probability']:.0%}.")
+    if a.get("network_proximity"):
+        parts.append(f"Linked through public disclosures to entities in SEBI orders or to a top cluster "
+                     f"(network proximity {a['network_proximity']:.2f}). {DISCLAIMER}")
     if a.get("trained_on_demo"):
         parts.append("Trained on synthetic/demo verdicts.")
     if a.get("drift"):

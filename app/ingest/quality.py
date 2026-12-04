@@ -26,7 +26,8 @@ from data.ingest.nse_bhavcopy import _sources
 
 MIN_HISTORY = 5
 POSSIBLE_HOLIDAY = "possible_holiday_unconfirmed"
-MAY_BE_EMPTY = {"bulk_deals", "block_deals", "price_bands", "asm", "gsm", "announcements"}
+MAY_BE_EMPTY = {"bulk_deals", "block_deals", "price_bands", "asm", "gsm", "announcements",
+                "shareholding_filings", "sast"}
 
 
 def is_trading_day(day: date, holidays=()) -> bool:

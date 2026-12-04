@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from app.ingest.sources import LEARNING_SOURCES, SOURCES
+from app.ingest.sources import LEARNING_SOURCES, SOURCES, UNAVAILABLE
 from app.ingest.state import IngestState
 
 
@@ -38,4 +38,7 @@ def source_overview(platform=None) -> dict:
             "availability_detail": (status or {}).get("detail", ""),
             "used_for_learning": name in LEARNING_SOURCES,
         })
+    rows += [{"source": name, "description": why, "history": "—", "latest_day": None, "days_stored": 0, "rows_latest": None,
+              "last_checked_day": None, "gate": "not used", "days_failed": 0, "availability": "unavailable",
+              "availability_detail": why, "used_for_learning": False} for name, why in UNAVAILABLE.items()]
     return {"profile": platform.profile, "data_dir": str(platform.data_dir), "sources": rows}

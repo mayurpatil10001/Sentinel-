@@ -9,7 +9,10 @@ case_priority = Σ w_c · x_c / Σ w_c over the components present, every x_c in
   cusum_*              one-sided CUSUM / decision interval h, clipped to [0, 1] (persistence evidence)
 Absent heads drop out and the rest are renormalised, so with no heads the fixed formula orders cases
 exactly like the earlier interim priority (anomaly + detector). The CUSUM channels start at weight 0: the
-learned fusion decides from verdicts whether persistence helps.
+learned fusion decides from verdicts whether persistence helps. So do network_proximity and fingerprint_match.
+
+forecast_prior is added on top and never learned: at most FORECAST_CAP of the priority, so a forecast can move a case up
+a little but can't make one.
 
 Learned weights (once >= min_verdicts reviewed cases with >= min_per_class of each outcome): after each
 verdict, try moving `step` of weight between any two components and keep the single move that most improves
@@ -23,13 +26,16 @@ import numpy as np
 
 from app.nirikshak_ai.normality.cusum import H_DECISION, NAMES as CUSUM_NAMES
 
-COMPONENTS = ("detector", "anomaly", "verdict_head", "weak_head") + tuple(CUSUM_NAMES)
+INTEL = ("network_proximity", "fingerprint_match")
+COMPONENTS = ("detector", "anomaly", "verdict_head", "weak_head") + tuple(CUSUM_NAMES) + INTEL
+FORECAST, FORECAST_WEIGHT, FORECAST_CAP = "forecast_prior", 0.1, 0.1
 HEADS = ("verdict_head", "weak_head")
 FIXED = {"detector": 0.35, "anomaly": 0.35, "verdict_head": 0.2, "weak_head": 0.1,
-         **{c: 0.0 for c in CUSUM_NAMES}}
+         **{c: 0.0 for c in (*CUSUM_NAMES, *INTEL)}}
 
 
-def components(detector=None, anomaly=None, verdict_head=None, weak_head=None, cusum=None) -> dict:
+def components(detector=None, anomaly=None, verdict_head=None, weak_head=None, cusum=None, network_proximity=None,
+               fingerprint_match=None, forecast_prior=None) -> dict:
     """Raw inputs → component values in [0, 1]; heads stay None when absent."""
     out = {"detector": float(np.clip(detector or 0.0, 0, 1)),
            "anomaly": 0.0 if anomaly is None or anomaly != anomaly else float(np.clip(anomaly, 0, 1)),
@@ -39,6 +45,8 @@ def components(detector=None, anomaly=None, verdict_head=None, weak_head=None, c
     for c in CUSUM_NAMES:
         v = cusum.get(c)
         out[c] = 0.0 if v is None or v != v else float(np.clip(v / H_DECISION, 0, 1))
+    for c, v in zip(INTEL + (FORECAST,), (network_proximity, fingerprint_match, forecast_prior)):
+        out[c] = 0.0 if v is None or v != v else float(np.clip(v, 0, 1))
     return out
 
 
@@ -49,7 +57,11 @@ def priority(comp: dict, weights: dict) -> tuple:
     if wsum <= 0:
         return 0.0, {}
     contrib = {c: weights[c] * comp[c] / wsum for c in present}
-    return float(sum(contrib.values())), {c: round(v, 4) for c, v in contrib.items() if weights[c] > 0}
+    prior = min(FORECAST_WEIGHT * (comp.get(FORECAST) or 0.0), sum(contrib.values()) * FORECAST_CAP / (1 - FORECAST_CAP))
+    breakdown = {c: round(v, 4) for c, v in contrib.items() if weights[c] > 0}
+    if prior > 0:
+        breakdown[FORECAST] = round(prior, 4)
+    return float(sum(contrib.values()) + prior), breakdown
 
 
 def _matrix(records: list) -> tuple:
@@ -120,5 +132,5 @@ class FusionLearner:
     def load_state_dict(self, d: dict) -> None:
         for k in ("k", "min_verdicts", "min_per_class", "step", "window"):
             setattr(self, k, d[k])
-        self.weights = {c: float(v) for c, v in d["weights"].items()}
-        self.records = [[list(r[0]), int(r[1])] for r in d["records"]]
+        self.weights = {**dict.fromkeys(COMPONENTS, 0.0), **{c: float(v) for c, v in d["weights"].items()}}
+        self.records = [[list(r[0]) + [0.0] * (len(COMPONENTS) - len(r[0])), int(r[1])] for r in d["records"]]

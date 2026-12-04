@@ -15,11 +15,14 @@ import numpy as np
 from app.nirikshak_ai.normality.features import FEATURES as L1_FEATURES
 
 WINDOW = 5
-CATALOGUE = tuple(
+CATALOGUE_V2 = tuple(
     [f"lib_{f}_pz_mean5" for f in L1_FEATURES] + [f"lib_{f}_pz_maxabs5" for f in L1_FEATURES]
     + [f"lib_{f}_pz_lag1" for f in L1_FEATURES]
     + ["lib_volume_minus_delivery_pz", "lib_return_x_volume_pz"]
 )
+# Each stock's network proximity, SEBI-case resemblance and 30-day risk, as known the day before the alert.
+INTELLIGENCE = ("lib_network_proximity", "lib_fingerprint_match", "lib_forecast_risk_30d")
+CATALOGUE = CATALOGUE_V2 + INTELLIGENCE
 
 
 def compute(history: list) -> dict:

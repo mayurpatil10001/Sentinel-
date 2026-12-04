@@ -27,10 +27,11 @@ API = "https://www.nseindia.com/api/"
 INDUSTRY_URL = "https://nsearchives.nseindia.com/content/indices/ind_niftytotalmarket_list.csv"
 PAUSE_S, REFRESH, MAX_RESULTS = 600, timedelta(hours=6), 500
 MARKET_CLOSE = timedelta(hours=15, minutes=30)
+CLOSE = 0.5                       # network closeness worth a look
 PRICE_CHANGING = re.compile(r"bonus|split|sub-division|consolidation|rights|demerger|capital reduction", re.I)
 LABELS = {"news": "Company news (±3 days)", "actions": "Corporate actions (±5 days)", "market": "Move vs NIFTY and sector",
           "events": "Expiry, rebalance, F&O changes", "traders": "Bulk-deal clients", "delivery": "Delivery % vs usual",
-          "surveillance": "ASM / GSM list"}
+          "surveillance": "ASM / GSM list", "network": "Links in public disclosures"}
 # which "ok" checks can explain which pattern
 _MOVES = {"price_anomaly", "volume_spike", "sustained_volume", "momentum_reversal", "thin_volume_pump", "l3_anomaly",
           "volume_delivery_divergence"}
@@ -285,8 +286,22 @@ def _surveillance(p, symbol, day, is_index):
     return ("warn", f"On {' and '.join(on)}.", src) if on else ("ok", "Not on either list.", src)
 
 
+def _network(p, symbol, day, is_index):
+    from app.nirikshak_ai.network import DISCLAIMER
+    src = "Network Map (exchange and SEBI disclosures)"
+    days = [d for d in p.market_store.dates("network_proximity") if d <= day][-1:]
+    if is_index or not days:
+        return "none", "Doesn't apply to an index." if is_index else "No network data for this day yet.", src
+    df = p.market_store.read("network_proximity", days[0], days[0])
+    near = float(df.loc[df["symbol"] == symbol, "proximity"].max() if (df["symbol"] == symbol).any() else 0)
+    if not near:
+        return "none", "No link to a top cluster or to anyone named in a SEBI order.", src
+    return ("warn" if near >= CLOSE else "none",
+            f"Linked to a top cluster or to someone named in a SEBI order (closeness {near:.2f} of 1). {DISCLAIMER}", src)
+
+
 CHECKS = {"news": _news, "actions": _actions, "market": _market, "events": _events, "traders": _traders,
-          "delivery": _delivery, "surveillance": _surveillance}
+          "delivery": _delivery, "surveillance": _surveillance, "network": _network}
 
 
 def _after_hours(alert) -> bool:
@@ -304,7 +319,7 @@ def _suggest(pattern: str, checks: list, after_hours: bool) -> str:
     if unclear and pattern == "bulk_deal_roundtrip":
         return unclear["text"]
     why = [c for c in checks if c["status"] == "ok" and pattern in EXPLAINS.get(c["key"], ())]
-    keys, ignore = {c["key"] for c in why}, set()
+    keys, ignore = {c["key"] for c in why}, {"network"}       # an association is never a reason by itself
     if keys & {"news", "actions"}:
         ignore |= {"market"}                          # the news explains the move
     if "traders" in keys:
@@ -331,7 +346,7 @@ def context(db, alert_id: str) -> dict:
         return {"checks": [], "suggestion": "Sample data: there is nothing real to check."}
     p = get_platform()
     day = alert.event_date or (alert.detected_at + timedelta(hours=5, minutes=30)).date()
-    key = (alert_id, day, date.today(), *(len(p.market_store.dates(n)) for n in ("cm_bhavcopy", "bulk_deals", "asm")),
+    key = (alert_id, day, date.today(), *(len(p.market_store.dates(n)) for n in ("cm_bhavcopy", "bulk_deals", "asm", "network_proximity")),
            json.dumps(rebalances.load(p.data_dir)["sources"]))
     if key in _results:
         return _results[key]

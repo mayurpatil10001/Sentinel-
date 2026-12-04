@@ -2,7 +2,7 @@
 Status state for the main window. The slim 24 px status bar shows the DB path, last scan and scan lease; the
 clock / NSE session, mode, Fyers and scheduler widgets live here too but are shown as chips in the top bar.
 """
-from PySide6.QtWidgets import QLabel, QPushButton, QStatusBar
+from PySide6.QtWidgets import QCheckBox, QLabel, QPushButton, QStatusBar
 
 
 def _parse_utc(value):
@@ -73,7 +73,10 @@ class AppStatusBar(QStatusBar):
         self.scheduler_label = QLabel("Scheduler …")
         self.addWidget(self.db_label)
         self.addWidget(self.scan_label)
+        self.presentation_button = QCheckBox("Presentation mode")
+        self.presentation_button.setToolTip("Replace every person and company name with a token (ENT-…). Stock symbols stay. Ctrl+Shift+P")
         self.addPermanentWidget(self.scheduler_label)
+        self.addPermanentWidget(self.presentation_button)
 
     def chips(self) -> list:
         return [self.clock_label, self.mode_label, self.fyers_button, self.scheduler_button]

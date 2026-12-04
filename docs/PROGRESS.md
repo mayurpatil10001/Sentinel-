@@ -27,6 +27,17 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 
 ## Assumptions and decisions taken (by phase)
 
+### Phase J — public entity network + Presentation mode (2026-12-04, branch `jkl`)
+- Sources: NSE shareholding patterns and SAST Regulation 29 (date ranges work back to 2024); up to 40 filings a day are read for named holders. Tax IDs are blanked before a file is cached. Not available, listed in Sources, not worked around: historical bulk/block deals, BSE bulk archive, promoter pledges, insider trades (PIT). So there are no `pledged_in` / `insider_in` links.
+- Names → entities (`entity_mentions`, append-only `entity_resolution_events`): merge ≥ 0.92, review 0.80–0.92; every merge can be undone. Different legal forms (a person and their HUF) always wait for review.
+- Clusters are updated daily around new links only; *Rebuild network* replays every stored day, gives the same graph (tested) and refuses 09:00–15:45 IST. Days are only added in order, so no past day's proximity uses later disclosures; older backfilled days need one manual rebuild.
+- Everyday traders stay in the graph, flagged, and count for a tenth.
+- `network_proximity` starts at fusion weight 0 (like CUSUM) until verdicts teach the weights. The forecast prior and fingerprint components are in place for K and L. Feature schema v3.
+- Presentation mode (status bar, Ctrl+Shift+P): every worker result has names replaced by tokens (`ENT-` + 8 hex digits; 4 would collide with thousands of names). Exports, SAR copy/save, the AI knowledge export, watch reports and screenshots always use tokens; real names are a separate choice recorded in Audit. Limit: a person named only in free text, without a title, isn't recognised.
+- Time and peak memory of each intelligence step are in the cycle's timing log.
+- Real data, one month (scratch copy): 497 names → 458 entities, 22 days rebuilt in 5.6 s at 130 MB.
+- Tests (real `.venv` runs): RESULTLINE
+
 ### Phase 0
 - API key env var is `SENTINEL_API_KEY`, not the spec's `NIRIKSHAK_API_KEY` (owner's instruction).
 - Spoofing with no measurable market impact: impact condition and its 0.20 weight are skipped without re-normalising, so the score is ≤ 0.80 and never "critical" (owner confirmed).

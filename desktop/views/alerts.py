@@ -46,6 +46,13 @@ SEVERITIES = ["critical", "high", "medium", "low"]
 STATUSES = ["open", "investigating", "escalated", "closed"]
 
 
+def _sar(db, alert_id: str) -> dict:
+    """The draft for the screen, plus the text with names as tokens for copying and saving."""
+    from app.services import presentation_service
+    sar = alerts_service.generate_sar_draft(db, alert_id).model_dump()
+    return {**sar, "tokenised": presentation_service.masker(db)(sar.get("text_document") or "")}
+
+
 def _prepare(item: dict) -> dict:
     row = dict(item)
     row["pattern_label"] = item["pattern_type"].replace("_", " ")
@@ -339,8 +346,7 @@ class AlertsView(BaseView):
         """Build the draft for viewing/export only — the alert is not changed."""
         alert = self.detail.alert
         if alert:
-            self.load(alerts_service.generate_sar_draft, alert["id"],
-                      on_result=lambda sar: self.show_sar(sar.model_dump()))
+            self.load(_sar, alert["id"], on_result=self.show_sar)
 
     def show_sar(self, sar: dict) -> None:
         from desktop.dialogs.sar_dialog import SarDialog

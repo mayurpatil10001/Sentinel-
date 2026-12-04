@@ -74,6 +74,13 @@ def test_no_hardcoded_latency_or_throughput_numbers(ui_text):
     assert not re.search(r"\d+(\.\d+)?\s*(ms|msgs/s|ticks/s)\b", ui_text)
 
 
+@pytest.mark.parametrize("screen", ["network.py", "briefing.py"])
+def test_network_results_always_carry_the_association_disclaimer(screen):
+    from app.nirikshak_ai.network import DISCLAIMER
+    assert DISCLAIMER == "Statistical association from public disclosures. Not an allegation of wrongdoing."
+    assert "Banner(DISCLAIMER" in (DESKTOP / "views" / screen).read_text(encoding="utf-8")
+
+
 def test_auto_refresh_present(source):
     # HTML used setInterval; the desktop refreshes status on a QTimer.
     assert "QTimer" in source and "STATUS_REFRESH_MS" in source

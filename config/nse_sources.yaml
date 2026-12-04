@@ -32,6 +32,10 @@ ingest:
   asm:           {history: current, url: "https://www.nseindia.com/api/reportASM"}
   gsm:           {history: current, url: "https://www.nseindia.com/api/reportGSM"}
   announcements: {history: dated,   url: "https://www.nseindia.com/api/corporate-announcements?index=equities&from_date={dd}-{mm}-{yyyy}&to_date={dd}-{mm}-{yyyy}"}
+  # Public entity network. Verified 2026-11-30 and 2026-12-04: HTTP 200, date ranges work back to 2024.
+  # {since} = the day itself, or the Saturday before a Monday.
+  shareholding_filings: {history: dated, url: "https://www.nseindia.com/api/corporate-share-holdings-master?index=equities&from_date={since}&to_date={dd}-{mm}-{yyyy}"}
+  sast:          {history: dated,   url: "https://www.nseindia.com/api/corporate-sast-reg29?index=equities&from_date={since}&to_date={dd}-{mm}-{yyyy}"}
   # Trading-holiday list (app/ingest/holidays.py), refreshed monthly. Verified 2026-11-28:
   # HTTP 200, "CM" segment = 20 holidays, current year (2026) only.
   holidays:      {history: current, url: "https://www.nseindia.com/api/holiday-master?type=trading"}

@@ -16,6 +16,8 @@ pytest.importorskip("pytestqt")
 
 from PySide6.QtWidgets import QLabel  # noqa: E402
 
+from PySide6.QtCore import QThreadPool  # noqa: E402
+
 import desktop.main_window as mw  # noqa: E402
 from app.db.models import Alert, Instrument, InstrumentType, ScanRun  # noqa: E402
 from app.security.access_log import EvidenceAccessLog  # noqa: E402
@@ -141,9 +143,9 @@ def test_sources_and_audit(window, qtbot, seeded):
     s = _go(w, qtbot, "sources", lambda v: v.model.rowCount() > 0)
     assert any(r["source"] == "Fyers API v3" for r in s.model.rows)
     assert {r["health"] for r in s.model.rows} <= {"ok", "degraded", "not integrated"}
-    from app.ingest.sources import SOURCES
-    qtbot.waitUntil(lambda: s.public_model.rowCount() == len(SOURCES))
-    assert {r["gate"] for r in s.public_model.rows} == {"no data yet"}   # empty temp store, honest
+    from app.ingest.sources import SOURCES, UNAVAILABLE
+    qtbot.waitUntil(lambda: s.public_model.rowCount() == len(SOURCES) + len(UNAVAILABLE))
+    assert {r["gate"] for r in s.public_model.rows} == {"no data yet", "not used"}   # empty temp store, honest
     assert ("Public NSE files", s.public_table) in s.tables                # exportable to CSV
 
     a = _go(w, qtbot, "audit", lambda v: v.model.rowCount() == 2)
@@ -181,6 +183,7 @@ def test_export_alerts_csv_as_shown_with_sample_column_and_formula_guard(window,
     out = tmp_path / "alerts.csv"
     monkeypatch.setattr(w, "choose_export_path", lambda name: str(out))
     w.export_current()
+    QThreadPool.globalInstance().waitForDone(10_000)
     rows = list(csv.reader(out.open(encoding="utf-8-sig")))
     assert rows[0][0] == "Scrip" and rows[0][-1] == "Sample data"
     data = {r[0]: r for r in rows[1:]}
@@ -190,6 +193,7 @@ def test_export_alerts_csv_as_shown_with_sample_column_and_formula_guard(window,
 
     v.severity.setCurrentText("critical")       # export follows the filter
     w.export_current()
+    QThreadPool.globalInstance().waitForDone(10_000)
     rows = list(csv.reader(out.open(encoding="utf-8-sig")))
     assert [r[0] for r in rows[1:]] == ["DEMOCO"]
 
@@ -209,6 +213,7 @@ def test_export_picks_table_on_multi_table_screens(window, qtbot, monkeypatch, t
     monkeypatch.setattr(w, "choose_table", lambda tables: next(t for t in tables if t[0] == "Scan runs"))
     monkeypatch.setattr(w, "choose_export_path", lambda name: str(out))
     w.export_current()
+    QThreadPool.globalInstance().waitForDone(10_000)
     rows = list(csv.reader(out.open(encoding="utf-8-sig")))
     assert rows[0][:3] == ["Started (UTC)", "Mode", "Status"] and len(rows) == 2
 

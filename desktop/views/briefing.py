@@ -6,9 +6,10 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
+from app.nirikshak_ai.network import DISCLAIMER
 from desktop import theme
 from desktop.views.base import BaseView
-from desktop.widgets.common import make_table
+from desktop.widgets.common import Banner, make_table
 from desktop.widgets.components import (
     CardList, EmptyState, InfoBanner, KpiTile, Segmented, card, pill, section_label,
 )
@@ -156,6 +157,12 @@ class BriefingView(BaseView):
         self.empty = EmptyState("No daily cycle yet.", action="Run daily cycle", on_action=self.run_cycle,
                                 icon="newspaper")
         self.empty.hide()
+        self.network, net = card("Top network clusters", hint="from public disclosures")
+        self.network_text = QLabel("")
+        self.network_text.setWordWrap(True)
+        net.addWidget(self.network_text)
+        net.addWidget(Banner(DISCLAIMER, "warn"))
+        self.network.hide()
         self.note = InfoBanner(SYNTHETIC_NOTE + " Case priority is an interim transparent formula "
                            "(coverage-weighted daily percentile of the anomaly models + strongest detector score); "
                            "public-data cases are patterns, not proof.")
@@ -167,6 +174,7 @@ class BriefingView(BaseView):
         layout.addWidget(self.cards)
         layout.addWidget(self.table, 1)
         layout.addWidget(self.empty)
+        layout.addWidget(self.network)
         layout.addWidget(self.note)
         layout.addStretch(1)
         self.tables = [("Daily case list", self.table)]
@@ -241,6 +249,10 @@ class BriefingView(BaseView):
         self._set_cards(cases)
         self.model.set_rows(_join(_join(cases, "detectors"), "top_features"))
         self._mode(self.view_mode.current())
+        clusters = ((b.get("intelligence") or {}).get("network") or {}).get("top_clusters") or []
+        self.network_text.setText("\n".join(f"{c['rank']}. {c['members']} entities share {', '.join(c['stock_names'][:6])} "
+                                            f"({c['reason']}, score {c['score']:.2f})" for c in clusters))
+        self.network.setVisible(bool(clusters))
 
 
 class ModelLabView(BaseView):

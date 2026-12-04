@@ -14,7 +14,7 @@ import io
 import json
 import zipfile
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Callable, Optional
 
 import pandas as pd
@@ -162,6 +162,34 @@ def parse_announcements(raw: bytes, day: date):
                                        "attachment_url"]), day
 
 
+def _records(raw: bytes) -> list:
+    doc = json.loads(raw)
+    return doc if isinstance(doc, list) else doc.get("data") or []
+
+
+def parse_shareholding_filings(raw: bytes, day: date):
+    """Shareholding-pattern filings broadcast on `day` (one row each, with the link to the filing's XBRL file)."""
+    df = pd.DataFrame([{"symbol": r["symbol"], "isin": r.get("isin"), "quarter_end": _nse_day(r["date"]).isoformat(),
+                        "promoter_pct": r.get("pr_and_prgrp"), "public_pct": r.get("public_val"),
+                        "record_id": str(r["recordId"]), "xbrl_url": r.get("xbrl") or ""} for r in _records(raw)],
+                      columns=["symbol", "isin", "quarter_end", "promoter_pct", "public_pct", "record_id", "xbrl_url"])
+    for c in ("promoter_pct", "public_pct"):
+        df[c] = _num(df[c])
+    return df.drop_duplicates("record_id").reset_index(drop=True), day
+
+
+def parse_sast(raw: bytes, day: date):
+    """SAST Regulation 29 disclosures (large acquisitions and sales) broadcast on `day`."""
+    cols = {"symbol": "symbol", "acquirer_name": "acquirerName", "promoter": "promoterType", "side": "acqSaleType",
+            "shares_acquired": "noOfShareAcq", "shares_sold": "noOfShareSale", "pct_after": "totAftShare",
+            "source_url": "attachement"}
+    df = pd.DataFrame([{k: r.get(v) for k, v in cols.items()} for r in _records(raw)], columns=list(cols))
+    df["promoter"] = df["promoter"] == "Y"
+    for c in ("shares_acquired", "shares_sold", "pct_after"):
+        df[c] = _num(df[c])
+    return df[df["symbol"].notna() & df["acquirer_name"].notna()].reset_index(drop=True), day
+
+
 # ── registry ──────────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
@@ -182,7 +210,10 @@ class Source:
         if self.name == "cm_bhavcopy":
             from data.ingest.nse_bhavcopy import _bhavcopy_url
             return _bhavcopy_url(day)
-        return _fill(_sources()["ingest"][self.name]["url"], day)
+        # Filings sent at the weekend are read on Monday.
+        # shortcut: filings sent on a midweek exchange holiday are missed; use the last trading day if that matters
+        since = day - timedelta(days=2) if day.weekday() == 0 else day
+        return _fill(_sources()["ingest"][self.name]["url"].replace("{since}", f"{since:%d-%m-%Y}"), day)
 
     def available_on(self, day: date) -> bool:
         return self.min_day is None or day >= self.min_day
@@ -211,7 +242,20 @@ SOURCES: dict[str, Source] = {s.name: s for s in [
            description="GSM surveillance list (current list only)"),
     Source("announcements", "dated", "json", parse_announcements, (), json_api=True,
            description="Corporate announcements"),
+    Source("shareholding_filings", "dated", "json", parse_shareholding_filings, ("record_id",), json_api=True,
+           description="Quarterly shareholding patterns (promoter %, named holders from each filing)"),
+    Source("sast", "dated", "json", parse_sast, (), json_api=True,
+           description="SAST Regulation 29: large acquisitions and sales"),
 ]}
+
+# Asked once and not available. Shown in the Sources view; a refusal is never worked around.
+UNAVAILABLE = {
+    "bulk_deals_history": "NSE's historical bulk/block-deal API answers HTTP 503, so deals build up from the daily files",
+    "bse_bulk_deals": "BSE has no plain file for its bulk-deal archive (a JavaScript page only)",
+    "promoter_pledges": "NSE's pledge API returns no rows without a browser session, which its homepage refuses (HTTP 403)",
+    "insider_trades": "NSE's insider-trading (PIT) API returns no rows without a browser session, which its homepage "
+                      "refuses (HTTP 403)",
+}
 
 # Days on which these must all pass the gate before the day can teach a model.
 LEARNING_SOURCES = ("cm_bhavcopy", "delivery")

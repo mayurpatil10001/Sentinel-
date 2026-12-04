@@ -544,3 +544,57 @@ def _verdict_no_update(mapper, connection, target):
 @_sa_event.listens_for(Verdict, "before_delete")
 def _verdict_no_delete(mapper, connection, target):
     raise VerdictImmutable("verdicts are append-only and are never deleted")
+
+
+class EntityMention(Base):
+    """One disclosed name. The network graph and its clusters refer to it by id, never by name."""
+
+    __tablename__ = "entity_mentions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    raw_name = Column(String(512), nullable=False, unique=True)
+    base_name = Column(String(512), nullable=False)              # without legal suffixes
+    legal_form = Column(String(16), nullable=False)
+    block = Column(String(32), nullable=False, index=True)       # blocking key for matching
+    entity_id = Column(Integer, nullable=False, index=True)      # id of the entity's first mention (replayed from the events)
+    everyday = Column(Boolean, nullable=False, default=False)    # trades many stocks in and out daily
+    source = Column(String(64), nullable=False)
+    first_seen = Column(Date, nullable=False)
+
+
+class EntityResolutionEvent(Base):
+    """Append-only log of matching decisions: new_entity, auto_merge, review, merge, keep_separate, unmerge."""
+
+    __tablename__ = "entity_resolution_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    kind = Column(String(32), nullable=False)
+    payload = Column(JSON, nullable=False)
+    actor = Column(String(128), nullable=False, default="engine")
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class NetworkCluster(Base):
+    """Current clusters of connected entities (derived; rebuilt from the disclosures)."""
+
+    __tablename__ = "network_clusters"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    data = Column(JSON, nullable=False)                          # members (entity ids), stock_names and features
+    score = Column(Float, nullable=False, default=0.0)
+    last_day = Column(Date, nullable=False)
+
+
+class NetworkDay(Base):
+    """A day whose disclosures are in the graph."""
+
+    __tablename__ = "network_days"
+
+    day = Column(Date, primary_key=True)
+    links = Column(Integer, nullable=False)
+
+
+@_sa_event.listens_for(EntityResolutionEvent, "before_update")
+@_sa_event.listens_for(EntityResolutionEvent, "before_delete")
+def _resolution_log_is_append_only(mapper, connection, target):
+    raise VerdictImmutable("entity_resolution_events is append-only")

@@ -1,0 +1,24 @@
+[
+ {
+  "broadcastDate": "27-NOV-2026 16:35:49",
+  "date": "30-SEP-2026",
+  "isin": "INE009A01021",
+  "name": "Infosys Limited",
+  "pr_and_prgrp": "14.6",
+  "public_val": "85.4",
+  "recordId": "900001",
+  "symbol": "INFY",
+  "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/SHP_900001_WEB.xml"
+ },
+ {
+  "broadcastDate": "27-NOV-2026 16:35:49",
+  "date": "30-SEP-2026",
+  "isin": "INE062A01020",
+  "name": "State Bank of India",
+  "pr_and_prgrp": "57.1",
+  "public_val": "42.9",
+  "recordId": "900002",
+  "symbol": "SBIN",
+  "xbrl": "https://nsearchives.nseindia.in/corporate/xbrl/SHP_900002_WEB.xml"
+ }
+]

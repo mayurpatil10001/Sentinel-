@@ -50,6 +50,12 @@ def with_session(fn: Callable, *args, **kwargs) -> Callable[[], Any]:
     return job
 
 
+def presented(result: Any) -> Any:
+    """In Presentation mode every result reaches the screens with names replaced by tokens."""
+    from app.services import presentation_service
+    return with_session(presentation_service.masker)()(result) if presentation_service.active else result
+
+
 class WorkerSignals(QObject):
     result = Signal(object)
     error = Signal(str, str)      # (message, traceback)
@@ -103,9 +109,9 @@ def run_async(
 
     def job() -> None:
         try:
-            out = ensure_detached(fn())
+            out = presented(ensure_detached(fn()))
         except Exception as e:
-            _emit(signals.error, str(e) or type(e).__name__, traceback.format_exc())
+            _emit(signals.error, presented(str(e) or type(e).__name__), traceback.format_exc())
         else:
             _emit(signals.result, out)
 

@@ -72,6 +72,7 @@ def _real_views() -> dict:
     from desktop.views.home import HomeView
     from desktop.views.instruments import InstrumentsView
     from desktop.views.briefing import BriefingView, ModelLabView
+    from desktop.views.network import NetworkView
     from desktop.views.normality import NormalityView
     from desktop.views.sources import AuditView, SourcesView
     from desktop.views.system import SystemView
@@ -84,7 +85,7 @@ def _real_views() -> dict:
         "home": HomeView, "alerts": AlertsView, "watchlist": WatchlistView,
         "instruments": InstrumentsView, "detectors": DetectorsView, "backtest": BacktestView,
         "sources": SourcesView, "audit": AuditView, "system": SystemView, "normality": NormalityView,
-        "briefing": BriefingView, "modellab": ModelLabView,
+        "network": NetworkView, "briefing": BriefingView, "modellab": ModelLabView,
     }
 
 
@@ -114,12 +115,8 @@ class MainWindow(QMainWindow):
         self.sidebar = Sidebar(VIEWS, GROUPS, ICONS)
         self.nav = self.sidebar.nav
         self.stack = QStackedWidget()
-        real = _real_views()
         self.views = {}
-        for key, title, description in VIEWS:
-            view = real[key](self) if key in real else StubView(key, title, description)
-            self.views[key] = view
-            self.stack.addWidget(view)
+        self._build_views()
         self.nav.currentRowChanged.connect(self._switch_view)
 
         self.search = QLineEdit()
@@ -150,6 +147,8 @@ class MainWindow(QMainWindow):
         self.status.set_mode(settings.mode)
         self.status.scheduler_button.toggled.connect(self._toggle_scheduler)
         self.status.fyers_button.clicked.connect(self.open_fyers_login)
+        self.status.presentation_button.toggled.connect(self.set_presentation)
+        QShortcut(QKeySequence("Ctrl+Shift+P"), self, activated=self.status.presentation_button.toggle)
         self._build_menus()
         self.nav.setCurrentRow(0)
 
@@ -171,11 +170,34 @@ class MainWindow(QMainWindow):
         self._data_timer.timeout.connect(self._auto_refresh)
         self._data_timer.start(DATA_REFRESH_MS)
 
+    def _build_views(self) -> None:
+        real = _real_views()
+        for key, title, description in VIEWS:
+            self.views[key] = real[key](self) if key in real else StubView(key, title, description)
+            self.stack.addWidget(self.views[key])
+
+    # ── presentation mode ────────────────────────────────────────────────────
+    def set_presentation(self, on: bool) -> None:
+        """Replace names with tokens everywhere. All screens are built again, so no loaded name stays behind."""
+        from app.services import presentation_service
+        presentation_service.active, presentation_service.own_names = on, (self.settings.reviewer_name,)
+        row = self.nav.currentRow()
+        self.nav.blockSignals(True)
+        while self.stack.count():
+            view = self.stack.widget(0)
+            self.stack.removeWidget(view)
+            view.deleteLater()
+        self._build_views()
+        self.nav.blockSignals(False)
+        self._switch_view(row)
+        self.refresh_status()
+
     # ── menus ────────────────────────────────────────────────────────────────
     def _build_menus(self):
         file_menu = self.menuBar().addMenu("&File")
         self.export_action = file_menu.addAction("Export table as CSV…", self.export_current)
         self.export_action.setShortcut("Ctrl+E")
+        self.export_names_action = file_menu.addAction("Export table with real names (recorded)…", lambda: self.export_current(True))
         file_menu.addAction("Settings…", self.open_settings)
         file_menu.addSeparator()
         file_menu.addAction("Quit", self.close)
@@ -222,7 +244,8 @@ class MainWindow(QMainWindow):
         fade_in(view)
         if hasattr(view, "refresh"):
             view.refresh()
-        self.export_action.setEnabled(bool(getattr(view, "tables", None)))
+        for action in (self.export_action, self.export_names_action):
+            action.setEnabled(bool(getattr(view, "tables", None)))
 
     # ── export ───────────────────────────────────────────────────────────────
     def choose_table(self, tables):
@@ -238,8 +261,10 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "Export CSV", default_name, "CSV (*.csv)")
         return path or None
 
-    def export_current(self) -> None:
-        from desktop.export import export_csv
+    def export_current(self, real_names: bool = False) -> None:
+        """Names become tokens, unless real names are asked for: that is recorded in the Audit screen."""
+        from desktop.export import table_rows, write_csv
+        from desktop.workers import with_session
 
         view = self.stack.currentWidget()
         tables = getattr(view, "tables", None)
@@ -251,8 +276,9 @@ class MainWindow(QMainWindow):
         label, table = chosen
         path = self.choose_export_path(f"nirikshak_{getattr(view, 'key', 'table')}_{label.lower().replace(' ', '_')}.csv")
         if path:
-            n = export_csv(table, path)
-            self.status.showMessage(f"Exported {n} rows to {path}", 10_000)
+            headers, rows = table_rows(table)
+            self.run_task(with_session(write_csv, headers, rows, path, label, self.settings.reviewer_name, real_names),
+                          lambda n: self.status.showMessage(f"Exported {n} rows to {path}", 10_000))
 
     def _auto_refresh(self) -> None:
         view = self.stack.currentWidget()
@@ -412,6 +438,8 @@ class MainWindow(QMainWindow):
             theme.reduce_motion = bool(getattr(self.settings, "reduce_motion", False))
 
     def closeEvent(self, event):
+        from app.services import presentation_service
+        presentation_service.active = False
         self._timer.stop()
         self._clock.stop()
         self._scan_timer.stop()

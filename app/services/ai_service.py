@@ -385,12 +385,17 @@ VERDICT_COLS = ("id", "alert_id", "label", "source", "reviewer", "weight", "sebi
 KB_COLS = ("version", "created_at", "event_type", "actor", "payload", "evidence", "metrics_before", "metrics_after")
 
 
-def export_kb(db: Session, path: str) -> dict:
-    """Audit export (JSON): the verdict log, the KB event log and the current state."""
+def export_kb(db: Session, path: str, who: str = "", real_names: bool = False) -> dict:
+    """Audit export (JSON): the verdict log, the KB event log and the current state. Names are tokens unless `real_names`."""
     import json
+    from app.services import presentation_service as ps
     doc = {"exported_at": datetime.utcnow().isoformat(), "schema_version": SCHEMA_VERSION,
            "verdicts": [_row(v, VERDICT_COLS) for v in db.query(Verdict).order_by(Verdict.created_at, Verdict.id)],
            "kb_versions": [_row(e, KB_COLS) for e in events(db)], "state": get_engine(db).state_dict()}
+    if real_names:
+        ps.record_reveal(db, "AI knowledge export", who, len(doc["verdicts"]))
+    else:
+        doc = ps.masker(db)(doc)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False, sort_keys=True)
     return {"verdicts": len(doc["verdicts"]), "kb_versions": len(doc["kb_versions"]), "path": path}

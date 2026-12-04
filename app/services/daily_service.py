@@ -14,16 +14,18 @@ from typing import Callable, Optional
 import numpy as np
 import yaml
 
+from app.ingest.disclosures import ingest_holders
 from app.ingest.quality import day_quality, learnable_days
 from app.ingest.state import IngestState
 from app.nirikshak_ai.daily_loop import BRIEFING, EVENTS, KB, LAB, DailyLoop, Steps
 from app.nirikshak_ai.normality import FEATURES
-from app.services import anomaly_service, normality_service
+from app.services import anomaly_service, intelligence_service, normality_service
 from app.services.case_signals import case_signals
 
 logger = logging.getLogger(__name__)
 _CONFIG = Path(__file__).resolve().parents[2] / "config" / "daily_loop.yaml"
 _run_lock = threading.Lock()
+HOLDER_FILINGS_PER_DAY = 40          # polite: about 11 MB a day
 PRE_FIX = "promoted (pre-fix, not evaluable)"
 
 
@@ -68,6 +70,10 @@ def build_steps(platform, ingest: Optional[Callable[[date], None]] = None, verdi
         if ingest is None:
             from app.ingest.backfill import run_backfill
             run_backfill(platform, day, day)
+            try:
+                ingest_holders(platform, day, HOLDER_FILINGS_PER_DAY)
+            except Exception as e:                       # only the network uses holders: never blocks the cycle
+                logger.warning("Shareholding filings not read for %s: %s", day, e)
         else:
             ingest(day)
         st = IngestState(platform.data_dir)
@@ -106,7 +112,8 @@ def build_steps(platform, ingest: Optional[Callable[[date], None]] = None, verdi
                  write_scores=write_scores, signals=signals, quiet_inputs=quiet_inputs, verdict_count=verdicts,
                  recent_inputs=recent_inputs,
                  case_signals=case_signals,
-                 fusion_weights=_fusion_weights, near_miss_sink=_store_near_misses)
+                 fusion_weights=_fusion_weights, near_miss_sink=_store_near_misses,
+                 intelligence=lambda day: intelligence_service.run_day(platform, day))
 
 
 def _loop(platform, steps, **kw) -> DailyLoop:

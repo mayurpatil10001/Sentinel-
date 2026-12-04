@@ -19,6 +19,8 @@ from app.nirikshak_ai.schema import FEATURE_NAMES, SCHEMA_VERSION, build_vector,
 
 logger = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30))
+INTELLIGENCE = (("network_proximity", "proximity", "lib_network_proximity"), ("fingerprint_matches", "similarity", "lib_fingerprint_match"),
+                ("forecast", "risk_30d", "lib_forecast_risk_30d"))
 
 
 def _latest_row(ms, dataset: str, symbol: str, before, columns: list):
@@ -68,6 +70,10 @@ def build_snapshot(alert, instrument, platform=None) -> dict:
                                  [f"{f}_pz" for f in L1_FEATURES] + list(CUSUM_NAMES))
         lib = feature_library.compute(_history(ms, instrument.symbol, alert.event_date,
                                                [f"{f}_pz" for f in L1_FEATURES]))
+        for dataset, column, feature in INTELLIGENCE:
+            v = _clean(_latest_row(ms, dataset, instrument.symbol, alert.event_date, [column])[0].get(column))
+            if v is not None:
+                lib[feature] = float(v)
         l3, l3_day = _latest_row(ms, "anomaly", instrument.symbol, alert.event_date,
                                  ["anomaly_score", "anomaly_z", "score_source", "driver"])
         context.update({"l1_day": l1_day.isoformat() if l1_day else None,

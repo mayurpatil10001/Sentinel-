@@ -16,7 +16,7 @@ import numpy as np
 from app.nirikshak_ai.normality.cusum import NAMES as CUSUM_NAMES
 from app.nirikshak_ai.normality.features import FEATURES as L1_FEATURES
 
-SCHEMA_VERSION = 2          # v2 = v1 + the feature-library catalogue (architecture Phase H)
+SCHEMA_VERSION = 3          # v2 = v1 + the feature-library catalogue (architecture Phase H); v3 = v2 + network / fingerprint / forecast
 DETECTOR_FEATURES = (
     "circular_trading_score", "circular_cycle_length_norm", "circular_net_position", "circular_is_illiquid",
     "pump_score", "pump_num_accounts_norm", "pump_volume_multiple_norm", "pump_dormancy_fraction",
@@ -44,11 +44,11 @@ FEATURE_NAMES_V1 = (
     + tuple(f"l1_{f}_pz" for f in L1_FEATURES) + tuple(f"l1_{c}" for c in CUSUM_NAMES)
     + ("l3_anomaly_score", "l3_anomaly_z")
 )
-from app.nirikshak_ai.feature_library import CATALOGUE  # noqa: E402
+from app.nirikshak_ai.feature_library import CATALOGUE, CATALOGUE_V2  # noqa: E402
 
-FEATURE_NAMES_V2 = FEATURE_NAMES_V1 + CATALOGUE
-FEATURE_NAMES = FEATURE_NAMES_V2
-SCHEMAS = {1: FEATURE_NAMES_V1, 2: FEATURE_NAMES_V2}
+FEATURE_NAMES_V2 = FEATURE_NAMES_V1 + CATALOGUE_V2
+FEATURE_NAMES = FEATURE_NAMES_V1 + CATALOGUE
+SCHEMAS = {1: FEATURE_NAMES_V1, 2: FEATURE_NAMES_V2, 3: FEATURE_NAMES}
 
 
 def liquidity_bucket(avg_daily_volume) -> str | None:

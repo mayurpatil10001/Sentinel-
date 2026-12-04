@@ -43,9 +43,13 @@ def table_rows(table_view) -> tuple[list[str], list[list[Any]]]:
     return headers, out
 
 
-def export_csv(table_view, path: str) -> int:
-    """Write the table to `path` (UTF-8 with BOM so Excel reads ₹ etc.). Returns row count."""
-    headers, rows = table_rows(table_view)
+def write_csv(db, headers: list, rows: list, path: str, what: str, who: str = "", real_names: bool = False) -> int:
+    """Write rows to `path` (UTF-8 with BOM so Excel reads ₹ etc.), names as tokens unless `real_names`. Returns row count."""
+    from app.services import presentation_service as ps
+    if real_names:
+        ps.record_reveal(db, what, who, len(rows))
+    else:
+        rows = ps.masker(db)(rows)
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f)
         writer.writerow(headers)

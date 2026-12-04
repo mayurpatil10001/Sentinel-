@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
+import requests
+
 from app.ingest.sources import Source
 from data.ingest.errors import IngestError
 from data.ingest.resilience import retry_with_backoff
@@ -75,18 +77,22 @@ class NSEFetcher:
             self._last[host] = time.monotonic()
 
     def fetch(self, source: Source, day: date) -> Optional[bytes]:
-        url = source.url(day)
+        return self.fetch_url(source.url(day), source.name, source.json_api)
 
+    def fetch_url(self, url: str, name: str, json_api: bool = False) -> Optional[bytes]:
+        """One file (a filing, an order) with the same rate limit, retries and refusal rules."""
         @retry_with_backoff(max_retries=2, base_delay=2.0, max_delay=20.0, retryable_exceptions=(_Retryable,))
         def get():
             self._wait_turn(urlparse(url).netloc)
-            if source.json_api:
+            if json_api:
                 self._session._ensure_cookies()
                 # No brotli decoder is installed, so never accept "br".
                 r = self._session._session.get(url, timeout=30, headers={
                     "Accept": "application/json", "Accept-Encoding": "gzip, deflate"})
-            else:
+            elif urlparse(url).netloc.endswith(("nseindia.com", "nseindia.in")):
                 r = self._session.get(url)
+            else:
+                r = requests.get(url, timeout=60, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
             if r.status_code in (500, 502, 503, 504):
                 raise _Retryable(f"HTTP {r.status_code} from {url}")
             return r
@@ -94,11 +100,11 @@ class NSEFetcher:
         try:
             r = get()
         except Exception as e:  # retries exhausted / network down
-            raise SourceRefused(f"{source.name}: {e}") from e
+            raise SourceRefused(f"{name}: {e}") from e
         if r.status_code == 404:
             return None
         if r.status_code != 200:
-            raise SourceRefused(f"{source.name}: HTTP {r.status_code} from {url}")
+            raise SourceRefused(f"{name}: HTTP {r.status_code} from {url}")
         return r.content
 
 

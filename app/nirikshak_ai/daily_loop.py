@@ -108,6 +108,8 @@ class Steps:
     case_signals: Optional[Callable] = None          # (DayData, L1 result) → L2 signals computable on EOD data
     fusion_weights: Optional[Callable[[], dict]] = None   # current L5 fusion weights (learned from verdicts) or fixed
     near_miss_sink: Optional[Callable[[list], None]] = None   # stores near-misses from the REAL day's EOD rule checks
+    # day → {"components": {fusion component: {symbol: value}}, "summary": for the briefing, "timing": {step: …}}
+    intelligence: Optional[Callable[[date], dict]] = None
 
 
 def _state_ok(brain: Brain) -> bool:
@@ -123,6 +125,7 @@ class DailyLoop:
         self.ms, self.clock, self.steps = model_store, clock, steps
         self.cfg = {**DEFAULTS, **(config or {})}
         self.calendar = calendar
+        self._intel: dict = {}
         self.challenger_hook = challenger_hook      # tests: e.g. corrupt the challenger's weights
 
     def _fusion_weights(self) -> dict:
@@ -193,7 +196,7 @@ class DailyLoop:
     # ── the loop ─────────────────────────────────────────────────────────────
     def run(self, day: date) -> dict:
         timing, t = {}, time.perf_counter()
-        self._unexplained = []
+        self._unexplained, self._intel = [], {}
 
         def lap(name):
             nonlocal t
@@ -236,6 +239,10 @@ class DailyLoop:
             for s in real_day:
                 if (s["symbol"], s["detector"]) not in seen:
                     signals.append(s)
+        lap("detect")
+        self._intel = self.steps.intelligence(day) if self.steps.intelligence is not None else {}
+        lap("intelligence")
+        timing.update(self._intel.get("timing", {}))
         cases = self._cases(res, signals)
         n_cases = self._n_cases(res)      # every instrument over the threshold (the case list is capped at the budget)
         if self.challenger_hook:
@@ -295,7 +302,8 @@ class DailyLoop:
             top = np.argsort(-res.l3.attribution[i])[:3]
             comp = fu.components(detector=det, anomaly=a,
                                  cusum={c: float(res.l1.cusum[i, k]) for k, c in enumerate(fu.CUSUM_NAMES)}
-                                 if res.l1.cusum is not None else None)
+                                 if res.l1.cusum is not None else None,
+                                 **{c: v.get(sym) for c, v in self._intel.get("components", {}).items()})
             prio, breakdown = fu.priority(comp, weights)
             out.append({"symbol": sym, "case_priority": round(prio, 4), "priority_breakdown": breakdown,
                         "anomaly_score": None if a is None else round(a, 4),
@@ -409,6 +417,7 @@ class DailyLoop:
                  "metrics": verdict.get("metrics", {}), "drift": drift, "timing_s": dict(timing),
                  "signals_by_detector": dict(sorted(getattr(self, "_signal_counts", {}).items())),
                  "unexplained": list(getattr(self, "_unexplained", [])),
+                 "intelligence": self._intel.get("summary", {}),
                  "benchmark_note": "Synthetic injection benchmark: a regression test, not real-world accuracy."}
         self.ms.save(BRIEFING, json.loads(json.dumps(brief, default=float)))
         return brief

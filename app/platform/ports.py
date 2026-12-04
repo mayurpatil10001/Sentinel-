@@ -70,6 +70,18 @@ class GraphStore(ABC):
     @abstractmethod
     def neighbours(self, node: str) -> list[str]: ...
 
+    @abstractmethod
+    def add_links(self, links: Iterable[dict]) -> int:
+        """Disclosed links {src, hub, type, day, side, doc}; a link already stored is ignored. Returns the new ones."""
+
+    @abstractmethod
+    def links(self, nodes: Iterable[str], start: Optional[date] = None, end: Optional[date] = None) -> list[dict]:
+        """Links whose src or hub is one of `nodes`, in a stable order."""
+
+    @abstractmethod
+    def clear_links(self) -> None:
+        """Delete every link (they are rebuilt from the stored disclosures)."""
+
 
 class FeatureStore(ABC):
     """Per-entity feature vectors with point-in-time reads (no look-ahead)."""

@@ -39,7 +39,7 @@ class ParquetMarketStore(MarketStore):
     query, let the process grow by ~1 MB per daily cycle (measured: native memory, not Python objects).
     """
 
-    DERIVED = ("residuals", "anomaly")     # written by the daily loop (model outputs), not ingested files
+    DERIVED = ("residuals", "anomaly", "network_proximity", "fingerprint_matches", "forecast")     # written by the daily loop (model outputs), not ingested files
 
     def __init__(self, root: str, memory_limit: str = "256MB", derived_root: Optional[str] = None):
         self.root = Path(root)

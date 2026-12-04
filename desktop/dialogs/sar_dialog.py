@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtGui import QFont, QGuiApplication, QPageSize, QPdfWriter, QTextDocument
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QFileDialog, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout,
+    QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout,
 )
 
 from app.alerts.sebi_report import DRAFT_NOTICE
@@ -44,7 +44,8 @@ class SarDialog(QDialog):
     def __init__(self, sar: dict, parent=None):
         super().__init__(parent)
         self.sar = sar
-        self.text = sar.get("text_document") or ""
+        self.named = sar.get("text_document") or ""
+        self.text = sar.get("tokenised") or self.named           # what leaves the app, unless real names are asked for
         self.setWindowTitle(f"Draft SAR — {sar.get('case_reference', '')}")
         self.resize(820, 720)
 
@@ -53,17 +54,19 @@ class SarDialog(QDialog):
             "does not change the alert; use \"Mark escalated to SEBI\" to record an escalation. "
             "PFUTP mapping unverified: regulation references are informational.", kind="warn",
         )
-        self.body = QPlainTextEdit(self.text)
+        self.body = QPlainTextEdit(self.named)
         self.body.setReadOnly(True)
         self.body.setFont(QFont("Consolas", 9))
 
         copy_btn = QPushButton("Copy text")
-        copy_btn.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.text))
+        copy_btn.clicked.connect(lambda: self._release("copy", QGuiApplication.clipboard().setText))
         txt_btn = QPushButton("Save as .txt…")
         txt_btn.clicked.connect(lambda: self._save("Text (*.txt)", ".txt", save_sar_txt))
         pdf_btn = QPushButton("Save as .pdf…")
         pdf_btn.clicked.connect(lambda: self._save("PDF (*.pdf)", ".pdf", save_sar_pdf))
         self.saved_label = QLabel("")
+        self.real_names = QCheckBox("Include real names when copying or saving (recorded in Audit)")
+        self.real_names.setVisible(self.named != self.text)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.reject)
@@ -73,6 +76,7 @@ class SarDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(banner)
         layout.addWidget(self.body, 1)
+        layout.addWidget(self.real_names)
         layout.addWidget(self.saved_label)
         layout.addWidget(buttons)
 
@@ -80,5 +84,16 @@ class SarDialog(QDialog):
         default = f"SAR_DRAFT_{self.sar.get('case_reference', 'alert')}{suffix}"
         path, _ = QFileDialog.getSaveFileName(self, "Save draft SAR", default, filter_)
         if path:
-            writer(self.text, path)
-            self.saved_label.setText(f"Saved: {path}")
+            def save(text):
+                writer(text, path)
+                self.saved_label.setText(f"Saved: {path}")
+            self._release("save", save)
+
+    def _release(self, how: str, use) -> None:
+        """Names leave as tokens; with real names only after that choice is in the audit log."""
+        if not self.real_names.isChecked():
+            use(self.text)
+            return
+        from app.services.presentation_service import record_reveal
+        view = self.parent()
+        view.load(record_reveal, f"SAR {how}", view.ctx.settings.reviewer_name, 1, on_result=lambda _: use(self.named))
