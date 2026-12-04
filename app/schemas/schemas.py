@@ -31,6 +31,7 @@ class AlertOut(BaseModel):
     source: str = "live_fyers"
     event_date: Optional[str] = None      # ISO date string, e.g. "2026-11-10"
     occurrences: int = 1
+    clients_count: Optional[int] = None   # bulk-deal alerts: clients listed in the explanation
     last_seen_at: Optional[datetime] = None
     # UI badge: "SAMPLE DATA" if source == "synthetic_demo"
     is_sample_data: bool = False

@@ -65,7 +65,7 @@ def test_explorer_data(platform):
     d = ns.explorer_data(platform, "g1s03")
     assert d["found"] and d["symbol"] == "G1S03" and len(d["days"]) == len(DAYS) - 1
     assert len(d["close"]) == len(d["series"]["log_volume"]["mu"]) == len(d["days"])
-    assert {r["feature"] for r in d["latest"]["residuals"]} == set(ns.FEATURES)
+    assert {r["feature"] for r in d["latest"]["residuals"]} == {ns.LABELS.get(f, f) for f in ns.FEATURES}
     assert not ns.explorer_data(platform, "NOPE")["found"]
 
 

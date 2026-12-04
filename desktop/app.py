@@ -8,8 +8,9 @@ RESOURCES = Path(__file__).parent / "resources"
 
 def offer_replay_adoption(window, settings, ask=None) -> dict | None:
     """
-    Once, when the real-data replay has finished and the app has no champion of its own: offer to copy the
-    replay's final champion model and KB state into the app's AI folder (the replay's files are only read).
+    Once, when there is a real-data replay and the app has no champion of its own: offer to copy the replay's last
+    champion and KB state into the app's AI folder (the replay's files are only read). A replay that stopped before the
+    stored data ends is offered too, labelled partial.
     """
     from desktop.settings import ai_dir, market_dir, save_settings
     from app.services import adopt_service
@@ -24,7 +25,8 @@ def offer_replay_adoption(window, settings, ask=None) -> dict | None:
     if ask is None:
         from PySide6.QtWidgets import QMessageBox
         ask = lambda text: QMessageBox.question(window, "Adopt the replay's model?", text) == QMessageBox.Yes
-    yes = ask(f"The real-data replay finished (up to {st['replay_last_day']}). Copy its final champion model and "
+    state = "is PARTIAL: it stopped at" if st["partial"] else "finished: it reached"
+    yes = ask(f"The real-data replay {state} {st['replay_last_day']}. Copy its last champion model and "
               "knowledge base into this app, so it doesn't start learning from zero? The replay's own files "
               "are not changed.")
     settings.replay_adoption_answered = True
@@ -35,9 +37,34 @@ def offer_replay_adoption(window, settings, ask=None) -> dict | None:
     return {"adopted": True, **out}
 
 
+def offer_warm_start(window, settings, ask=None) -> bool:
+    """Once, when the anomaly models can't score yet and backfilled days are stored: offer to learn from them now."""
+    from desktop.settings import save_settings
+    if settings.warm_start_answered:
+        return False
+    try:
+        from app.platform.profile import get_platform
+        from app.services.daily_service import warm_start_status
+        st = warm_start_status(get_platform())
+    except Exception:
+        return False
+    if not st["needed"]:
+        return False
+    if ask is None:
+        from PySide6.QtWidgets import QMessageBox
+        ask = lambda text: QMessageBox.question(window, "Warm start from backfill?", text) == QMessageBox.Yes
+    yes = ask("The anomaly models have not learned enough to score anything yet. Learn now from the last "
+              f"{min(st['days_available'], 250)} stored trading days? It runs in the background and writes no alerts.")
+    settings.warm_start_answered = True
+    save_settings(settings)
+    if yes:
+        window.views["briefing"].warm_start()
+    return yes
+
+
 def maybe_autostart(settings) -> bool:
-    """Start the scheduler only if the user turned on 'Auto-start scheduler' (off by default)."""
-    if not settings.auto_start_scheduler:
+    """Start the scheduler only in live mode and if the user turned on 'Auto-start scheduler' (off by default)."""
+    if not settings.auto_start_scheduler or settings.mode != "live":
         return False
     from app.scheduler import start_scheduler
     start_scheduler(interval_minutes=settings.scan_interval_minutes)
@@ -151,7 +178,8 @@ def main(argv=None) -> int:
     window = MainWindow(settings)
     window.go_to("briefing")   # the Daily Briefing is the first screen
     window.show()
-    offer_replay_adoption(window, settings)
+    if not offer_warm_start(window, settings):
+        offer_replay_adoption(window, settings)
     maybe_autostart(settings)
     code = qt_app.exec()
     from PySide6.QtCore import QThreadPool

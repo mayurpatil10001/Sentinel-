@@ -474,7 +474,7 @@ def detect_sustained_volume(
                 "pattern_type": "sustained_volume",
                 "severity": _sev(score),
                 "score": round(score, 3),
-                "event_date": event_date,
+                "event_date": _bar_date(run_bars[-1]) or event_date,
                 "explanation": (
                     f"[SUSTAINED_VOLUME | UNVALIDATED_HEURISTIC] {sym}: "
                     f"{min_sessions}+ consecutive sessions of abnormal volume "
@@ -488,7 +488,7 @@ def detect_sustained_volume(
                     "avg_ratio": round(avg_ratio, 2),
                     "baseline_avg_volume": int(avg_vol),
                     "threshold_basis": "UNVALIDATED_HEURISTIC",
-                    "event_date": str(event_date),
+                    "event_date": str(_bar_date(run_bars[-1]) or event_date),
                 },
             }
     if latest:
@@ -570,6 +570,14 @@ def _evaluate_session(
 # Main per-symbol runner
 # ---------------------------------------------------------------------------
 
+# skip reasons that mean "this symbol could not be checked" (not "nothing to check")
+FAILURE_REASONS = ("quote fetch", "LTP is zero", "history fetch failed", "unexpected error")
+
+
+def is_failure(skip_reason: Optional[str]) -> bool:
+    return bool(skip_reason) and skip_reason.startswith(FAILURE_REASONS)
+
+
 def run_detection_for_symbol(
     symbol: str,
     fyers_symbol: str,
@@ -632,7 +640,8 @@ def run_detection_for_symbol(
 
 
         # Drop today's partial candle if present
-        completed_bars = [b for b in bars if _bar_date(b) != today_ist]
+        from app.ingest.holidays import special_sessions      # one-hour sessions would lower the baselines
+        completed_bars = [b for b in bars if _bar_date(b) != today_ist and _bar_date(b) not in special_sessions()]
         if not completed_bars:
             return [], "all bars are today's partial candle"
 
@@ -669,7 +678,7 @@ def run_detection_for_symbol(
                 idx_sym = {
                     "NIFTY50":   "NSE:NIFTY50-INDEX",
                     "BANKNIFTY": "NSE:NIFTYBANK-INDEX",
-                    "FINNIFTY":  "NSE:NIFTYFIN-INDEX",
+                    "FINNIFTY":  "NSE:FINNIFTY-INDEX",
                 }.get(symbol, fyers_symbol)
                 chain = adapter.get_option_chain(idx_sym, strike_count=20)
                 if chain:
@@ -679,6 +688,9 @@ def run_detection_for_symbol(
                         detections.append(d)
             except Exception as e:
                 logger.debug("OI chain failed for %s: %s", symbol, e)
+
+        for det in detections:          # the exact inputs, stored with the alert for later audits
+            det["market_data"] = {"fyers_symbol": fyers_symbol, "quote": q, "candles": history}
 
         # ── ML anomaly scoring — applied across ALL detections ────────────
         # Groups detections by event_date and scores each (symbol, date) pair
@@ -730,7 +742,7 @@ def build_fyers_symbol(symbol: str, instrument_type: str) -> str:
         return {
             "NIFTY50":    "NSE:NIFTY50-INDEX",
             "BANKNIFTY":  "NSE:NIFTYBANK-INDEX",
-            "FINNIFTY":   "NSE:NIFTYFIN-INDEX",
+            "FINNIFTY":   "NSE:FINNIFTY-INDEX",
             "MIDCPNIFTY": "NSE:MIDCPNIFTY-INDEX",
         }.get(symbol, f"NSE:{symbol}-INDEX")
     elif it == "FUTURE":

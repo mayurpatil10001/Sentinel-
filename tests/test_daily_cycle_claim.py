@@ -114,7 +114,7 @@ def test_two_processes_one_cycle_per_date(tmp_path):
         time.sleep(0.2)
     b = start(hold=0)                                  # tries while A is still running
     ra, rb = result(a), result(b)
-    assert ra["decision"] in ("promoted", "rejected")
+    assert ra["decision"] in ("promoted", "rejected", "not_evaluable")
     assert rb["decision"] == "skipped"
     assert rb["reasons"] == [f"Daily cycle for 2025-03-03 already run by {ra['owner']}"]
     rc = result(start(hold=0))                         # after A finished: still skipped

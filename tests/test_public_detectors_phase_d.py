@@ -144,17 +144,9 @@ def test_service_keeps_pump_state_in_kb_across_runs(tmp_path):
 
 def test_registry_entries_are_unvalidated_heuristics():
     for name in ("vdd_volume_z", "bulk_roundtrip_days", "pump_markup_return_z_sum", "circuit_streak_min_hits",
-                 "preann_t_stat", "l1_basis_k"):
+                 "preann_t_stat", "bulk_everyday_min_share"):
         e = reg.get_entry(name)
         assert e["basis"] == "UNVALIDATED_HEURISTIC" and e["validated"] is False and e["citation"] == "none"
-
-
-def test_basis_threshold_from_l1_is_opt_in():
-    from app.detection.basis_distortion import BASIS_DEVIATION_THRESHOLD, l1_basis_threshold
-
-    assert l1_basis_threshold(float("nan")) == BASIS_DEVIATION_THRESHOLD
-    assert l1_basis_threshold(0.002) == pytest.approx(reg.get("l1_basis_k") * 0.002)
-    assert l1_basis_threshold(1e-6) == 0.001
 
 
 # ── noise: ≤ 5 % of non-manipulated instruments may raise ANY public-data alert ──

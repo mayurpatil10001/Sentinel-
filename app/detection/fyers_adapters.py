@@ -184,17 +184,34 @@ def _days_to_expiry(expiry: date) -> int:
     return (expiry - date.today()).days
 
 
-def _fyers_futures_symbol(symbol: str, expiry: date) -> str:
-    """
-    Build the Fyers futures symbol string from the nearest expiry date.
-    Format: NSE:{SYMBOL}YYMMMFUT  e.g. NSE:NIFTY26JANFUT
+FUTURES_ROOT = {"NIFTY50": "NIFTY"}      # the contract is NIFTY, not the index name NIFTY50
 
-    This is derived from the actual expiry we resolved from the chain,
-    NOT a hardcoded month string. When expiry is None, returns empty string
-    (caller must skip).
-    """
-    if expiry is None:
-        return ""
+
+def _calendar() -> dict:
+    from app.platform.profile import get_platform
+    from app.services.normality_service import calendar_config
+    return calendar_config(get_platform().data_dir)
+
+
+def futures_expiry(today: date) -> date:
+    """Expiry of the near-month future: the next MONTHLY expiry (option chains start with the weekly one)."""
+    from app.nirikshak_ai.normality.seasonality import Seasonality
+    cal, d = Seasonality(_calendar()), today
+    while not cal.is_expiry_day(d):
+        d += timedelta(days=1)
+    return d
+
+
+def in_continuous_session(now_ist: datetime) -> bool:
+    """09:15 until F&O stocks go into the closing auction: only then are spot and futures prices simultaneous."""
+    from datetime import time as dtime
+    close = dtime.fromisoformat(str(_calendar()["cash_continuous_close"]))
+    return now_ist.weekday() < 5 and dtime(9, 15) <= now_ist.time() < close
+
+
+def _fyers_futures_symbol(symbol: str, expiry: date) -> str:
+    """Fyers futures symbol for a monthly expiry: NSE:{ROOT}YYMMMFUT, e.g. NSE:NIFTY26DECFUT."""
+    symbol = FUTURES_ROOT.get(symbol, symbol)
     mon = expiry.strftime("%b").upper()   # JAN, FEB … DEC
     yy  = expiry.strftime("%y")            # 25, 26 …
     return f"NSE:{symbol}{yy}{mon}FUT"
@@ -312,6 +329,7 @@ def run_derivative_detectors(
     adapter,
     db,
     scan_run_id: Optional[str] = None,
+    stats: Optional[Dict[str, int]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Run all three broker-API-compatible derivative detectors for every configured
@@ -319,7 +337,7 @@ def run_derivative_detectors(
 
     Returns a flat list of detection dicts (same format as OHLCV detections),
     each with keys: pattern_type, severity, score, event_date, explanation, evidence,
-    underlying, source="live_fyers".
+    underlying, source="live_fyers". stats["basis_checks"] counts the futures checks that really ran.
 
     Never raises — all errors are caught, logged, and returned as skip entries.
     """
@@ -421,36 +439,32 @@ def run_derivative_detectors(
                     )
 
                 # ── 4. Basis distortion ──────────────────────────────────────
-                if nearest_exp:
-                    fut_sym = _fyers_futures_symbol(sym, nearest_exp)
-                    if fut_sym:
-                        try:
-                            fut_quotes = adapter.get_quotes_normalized([fut_sym])
-                            if fut_quotes and spot_price > 0:
-                                fut_ltp = fut_quotes[0].get("ltp", 0) or 0
-                                if fut_ltp > 0:
-                                    from app.detection.basis_distortion import detect_basis_distortion
-                                    bd_signal = detect_basis_distortion(
-                                        symbol=sym,
-                                        exchange="NSE",
-                                        spot_price=spot_price,
-                                        futures_price=fut_ltp,
-                                        expiry_date=nearest_exp,
-                                        snapshot_time=now_utc,
-                                    )
-                                    if bd_signal:
-                                        all_detections.append(_basis_distortion_to_dict(bd_signal, today))
-                                    # Shadow mode: learned (L1) threshold logged beside the fixed one, never acted on.
-                                    from app.services.shadow_service import record_basis_shadow
-                                    record_basis_shadow(sym, spot_price, fut_ltp, nearest_exp, now_utc, bd_signal)
-                                else:
-                                    logger.info("[phase3] Futures LTP=0 for %s — basis check skipped", sym)
-                            else:
-                                logger.info("[phase3] No futures quote for %s (%s)", sym, fut_sym)
-                        except Exception as e:
-                            logger.error("[phase3] Basis distortion error for %s: %s", sym, e)
-                    else:
-                        logger.warning("[phase3] Could not resolve futures symbol for %s (expiry=%s)", sym, nearest_exp)
+                if not in_continuous_session(now_ist):
+                    logger.info("[phase3] Outside continuous trading — basis check skipped for %s", sym)
+                else:
+                    try:
+                        fut_exp = futures_expiry(today)
+                        fut_sym = _fyers_futures_symbol(sym, fut_exp)
+                        quotes = {q.get("symbol"): q for q in adapter.get_quotes_normalized([fyers_sym, fut_sym])}
+                        spot_q, fut_q = quotes.get(fyers_sym) or {}, quotes.get(fut_sym) or {}
+                        if not spot_q.get("ltp") or not fut_q.get("ltp"):
+                            logger.warning("[phase3] No price for %s or %s — basis check skipped", fyers_sym, fut_sym)
+                        else:
+                            bd_signal = detect_basis_distortion(
+                                symbol=sym, exchange="NSE", spot_price=spot_q["ltp"], futures_price=fut_q["ltp"],
+                                expiry_date=fut_exp, snapshot_time=now_utc)
+                            if stats is not None:
+                                stats["basis_checks"] = stats.get("basis_checks", 0) + 1
+                            if bd_signal:
+                                all_detections.append({**_basis_distortion_to_dict(bd_signal, today),
+                                                       "market_data": {"quotes": [spot_q, fut_q]}})
+                    except Exception as e:
+                        logger.error("[phase3] Basis distortion error for %s: %s", sym, e)
+                for det in all_detections:      # OI / pinning alerts: the stored option-chain snapshot they used
+                    if det.get("underlying") == sym and "market_data" not in det:
+                        det["market_data"] = {"spot_price": spot_price, "option_chain_snapshot_at": now_utc,
+                                              "option_chain": df[["strike", "expiry", "option_type", "oi", "iv", "ltp"]]
+                                              .to_dict("records")}
 
             except Exception as e:
                 logger.error("[phase3] Unhandled error for %s: %s", sym, e, exc_info=True)

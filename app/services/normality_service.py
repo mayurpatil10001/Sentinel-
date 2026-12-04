@@ -22,6 +22,7 @@ import yaml
 
 from app.ingest.quality import learnable_days
 from app.ingest.state import IngestState
+from app.nirikshak_ai.normality.features import LABELS
 from app.nirikshak_ai.normality import FEATURES, DayData, NormalityEngine
 
 logger = logging.getLogger(__name__)
@@ -151,7 +152,7 @@ def explorer_data(platform, symbol: str, lookback_days: int = 120) -> dict:
         "series": {f: series(f) for f in ("log_return", "log_volume", "delivery_pct")},
         "peer_group": group, "peers": peers[:30], "peer_count": len(peers),
         "latest": {"day": last["date"].isoformat(), "regime": last["regime"], "calendar_key": last["calendar_key"],
-                   "residuals": [{"feature": f, "value": clean(last[f]), "baseline": clean(last[f + "_mu"]),
+                   "residuals": [{"feature": LABELS.get(f, f), "value": clean(last[f]), "baseline": clean(last[f + "_mu"]),
                                   "scale": clean(last[f + "_scale"]), "z": clean(last[f + "_z"]),
                                   "peer_z": clean(last[f + "_pz"])} for f in FEATURES]},
     }

@@ -69,6 +69,7 @@ def alert_to_out(a: Alert) -> AlertOut:
         source=source,
         event_date=event_date_str,
         occurrences=getattr(a, "occurrences", 1) or 1,
+        clients_count=getattr(a, "clients_count", None),
         last_seen_at=getattr(a, "last_seen_at", None),
         is_sample_data=(source == "synthetic_demo"),
         ai_probability=getattr(a, "ai_probability", None),

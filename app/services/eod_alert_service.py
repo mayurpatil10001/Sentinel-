@@ -23,14 +23,11 @@ import pandas as pd
 
 from app.alerts.manager import create_or_update_alert
 from app.db.models import Instrument, InstrumentType
+from app.detection.public_common import severity
 
 logger = logging.getLogger(__name__)
 SOURCE = "eod_daily"
 L3_PATTERN = "l3_anomaly"
-
-
-def _severity(score: float) -> str:
-    return "critical" if score >= 0.8 else "high" if score >= 0.6 else "medium" if score >= 0.4 else "low"
 
 
 def _median_volumes(platform, day: date, symbols: list) -> dict:
@@ -70,8 +67,6 @@ def promote_cases(db, platform, day: date, cases: list) -> dict:
     """cases: the briefing's case list (already the top K, in rank order)."""
     k = len(cases)
     vols = _median_volumes(platform, day, [c["symbol"] for c in cases])
-    start = datetime(day.year, day.month, day.day, 3, 45)          # 09:15 IST in UTC
-    end = start + timedelta(hours=6, minutes=15)
     out = {"created": 0, "updated": 0, "deduplicated": 0, "suppressed": 0, "cases": k}
     from app.services import live_guard
     for rank, case in enumerate(cases, start=1):
@@ -80,18 +75,28 @@ def promote_cases(db, platform, day: date, cases: list) -> dict:
             continue
         inst = _instrument(db, case["symbol"], vols.get(case["symbol"]))
         ctx = _context(case, rank, k)
-        dets = list(zip(case.get("detectors") or [], case.get("detector_scores") or [], case.get("explanations") or []))
+        names = case.get("detectors") or []
+        days = case.get("detector_days") or [None] * len(names)
+        clients = case.get("clients_counts") or [None] * len(names)
+        dets = list(zip(names, case.get("detector_scores") or [], case.get("explanations") or [], days, clients))
         if dets:
-            items = [(d, sc, f"[EOD DAILY | {d} | UNVALIDATED_HEURISTIC] {ex} {ctx}") for d, sc, ex in dets]
+            items = [(d, sc, f"[EOD DAILY | {d} | UNVALIDATED_HEURISTIC] {ex} {ctx}", ev, n)
+                     for d, sc, ex, ev, n in dets]
         else:
             a = case.get("anomaly_score")
             items = [(L3_PATTERN, float(a or 0.0),
                       f"[EOD DAILY | L3 ANOMALY] {case['symbol']} on {day}: unusual versus its own history and "
                       f"peers (most unusual: {', '.join(case.get('top_features') or []) or '—'}); no rule detector "
-                      f"fired. {ctx} A statistical outlier, NOT a finding of manipulation.")]
-        for pattern, score, expl in items:
-            _a, action = create_or_update_alert(db, inst, pattern, float(score), _severity(float(score)), [],
-                                                start, end, expl, event_date=day, source=SOURCE)
+                      f"fired. {ctx} A statistical outlier, NOT a finding of manipulation.", None, None)]
+        for pattern, score, expl, ev, n_clients in items:
+            ev = date.fromisoformat(ev) if ev else day
+            start = datetime(ev.year, ev.month, ev.day, 3, 45)          # 09:15 IST in UTC
+            a, action = create_or_update_alert(db, inst, pattern, float(score), severity(float(score)), [],
+                                               start, start + timedelta(hours=6, minutes=15), expl, event_date=ev,
+                                               source=SOURCE)
+            if a is not None and n_clients is not None and a.clients_count != n_clients:
+                a.clients_count = n_clients
+                db.commit()
             key = {"created": "created", "updated_score": "updated", "deduplicated": "deduplicated"}.get(action, "suppressed")
             out[key] += 1
     return out

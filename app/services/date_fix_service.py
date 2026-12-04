@@ -171,7 +171,7 @@ def _shift(v, days: int):
 
 def _rekey(db, loser: str, keeper: str) -> None:
     """Child rows of a merged-away alert move to the keeper (verdict content unchanged; audit-logged by the caller)."""
-    for t in ("alert_status_events", "verdicts", "evidence_access_log"):
+    for t in ("alert_status_events", "verdicts", "evidence_access_log", "alert_market_data"):
         if db.execute(text("SELECT 1 FROM sqlite_master WHERE type='table' AND name=:t"), {"t": t}).fetchone():
             db.execute(text(f"UPDATE {t} SET alert_id = :k WHERE alert_id = :l"), {"k": keeper, "l": loser})
     has = db.execute(text("SELECT 1 FROM alert_features WHERE alert_id = :k"), {"k": keeper}).fetchone()

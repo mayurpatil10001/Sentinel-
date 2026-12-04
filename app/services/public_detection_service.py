@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import math
-from datetime import date, timedelta
+from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -18,7 +18,7 @@ import pandas as pd
 from app.detection import pump_lifecycle
 from app.detection.near_miss import FRACTION as NEAR_MISS_FRACTION
 from app.detection import threshold_registry as reg
-from app.detection.bulk_deal_roundtrip import detect_bulk_deal_roundtrips
+from app.detection.bulk_deal_roundtrip import detect_bulk_deal_roundtrips, everyday_traders
 from app.detection.circuit_streaks import detect_circuit_streak, upper_circuit_days
 from app.detection.pre_announcement import detect_pre_announcement, is_price_sensitive
 from app.detection.volume_delivery_divergence import detect_volume_delivery_divergence
@@ -87,6 +87,29 @@ def _segments(hist: pd.DataFrame) -> dict:
     return {sym: segment(liquidity_bucket(math.exp(v)) if pd.notna(v) else None, "equity") for sym, v in med.items()}
 
 
+def _deals(ms, day: date, seg: dict) -> list:
+    """Bulk and block deals of the last `bulk_everyday_days` stored trading days up to `day`."""
+    days = [d for d in ms.dates("cm_bhavcopy") if d <= day][-int(reg.get("bulk_everyday_days")):]
+    out = []
+    for ds in ("bulk_deals", "block_deals"):
+        df = ms.read(ds, days[0], day)
+        out += [{**r, "day": r["date"], "segment": seg.get(r["symbol"])} for r in df.to_dict("records")]
+    return out
+
+
+def _deal_context(ms, day: date, today: pd.DataFrame, turnover_cr) -> dict:
+    """Per stock: the day's volume and price move, median turnover, and the ASM/GSM list it is on (if any)."""
+    listed = {}
+    for name in ("gsm", "asm"):
+        df = ms.read(name, day, day)
+        listed.update({s: name.upper() for s in df["symbol"]} if not df.empty else {})
+    vol = ms.read("cm_bhavcopy", day, day, columns=["symbol", "volume"]).groupby("symbol")["volume"].sum()
+    ok = lambda v: None if v is None or pd.isna(v) else float(v)
+    ret = today.drop_duplicates("symbol").set_index("symbol")["ret_pct"]
+    return {s: {"volume": ok(vol.get(s)), "ret_pct": ok(ret.get(s)), "median_turnover_cr": ok(turnover_cr.get(s)),
+                "surveillance": listed.get(s)} for s in vol.index}
+
+
 def _run(platform, day: date) -> dict:
     ms, kb = platform.market_store, platform.model_store
     # Memory: read only what each check needs (the full long history only on announcement days);
@@ -109,12 +132,8 @@ def _run(platform, day: date) -> dict:
         signals += detect_volume_delivery_divergence(rows)
 
     # 2. bulk / block round trips completing today
-    deals = []
-    lo = day - timedelta(days=reg.get("bulk_roundtrip_days"))
-    for ds in ("bulk_deals", "block_deals"):
-        df = ms.read(ds, lo, day)
-        deals += [{**r, "day": r["date"], "segment": seg.get(r["symbol"])} for r in df.to_dict("records")]
-    signals += detect_bulk_deal_roundtrips(deals, day)
+    deals, context = _deals(ms, day, seg), _deal_context(ms, day, today, turnover_cr)
+    signals += detect_bulk_deal_roundtrips(deals, day, everyday_traders(deals), context)
 
     # 3. pump lifecycle — state in the KB, stepped once per day
     kb_state = kb.load(PUMP_KB) or {"last_day": None, "instruments": {}}

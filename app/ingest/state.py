@@ -75,6 +75,13 @@ class IngestState:
                 "AND COALESCE(downloaded, rows) > 0 ORDER BY day DESC LIMIT ?",
                 (source, before.isoformat(), (since or date.min).isoformat(), n))]
 
+    def stale_sources(self, day: date) -> list[str]:
+        """Sources whose file for `day` carried another trade date (fetched again later)."""
+        with self._conn() as c:
+            rows = c.execute("SELECT source, checks_json FROM gate_results WHERE day = ? AND passed = 0 ORDER BY source",
+                             (day.isoformat(),)).fetchall()
+        return [s for s, ch in rows if any(c["check"] == "trade_date" for c in json.loads(ch))]
+
     def previous_results(self, source: str, before: date, n: int) -> list[dict]:
         with self._conn() as c:
             rows = c.execute("SELECT day, passed, rows, checks_json FROM gate_results WHERE source = ? AND day < ? "

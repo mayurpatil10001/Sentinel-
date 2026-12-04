@@ -24,6 +24,8 @@ class Settings:
     fyers_redirect_uri: str = ""
     # Off by default: opening the app must never start real scans on its own.
     auto_start_scheduler: bool = False
+    # Off by default: open the app when the user signs in to Windows.
+    start_with_windows: bool = False
     # Off by default: a sound when a scan creates a new high/critical alert.
     alert_sound: bool = False
     # Set once the first-launch "import ./sentinel_dev.db?" question was asked.
@@ -34,6 +36,8 @@ class Settings:
     market_data_dir: str = ""
     # The "adopt the replay's champion model?" question was answered (yes or no).
     replay_adoption_answered: bool = False
+    # The "warm start from backfill?" question was answered (yes or no).
+    warm_start_answered: bool = False
     # Turns off page fades, hover and progress animations.
     reduce_motion: bool = False
     # Reviews per day the Home "Reviewed today" tile and the Review Queue progress bar aim for.

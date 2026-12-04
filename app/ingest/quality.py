@@ -19,6 +19,7 @@ from typing import Iterable
 
 import pandas as pd
 
+from app.ingest.holidays import special_sessions
 from app.ingest.sources import LEARNING_SOURCES, SOURCES, Source
 from app.ingest.state import IngestState
 from data.ingest.nse_bhavcopy import _sources
@@ -89,12 +90,12 @@ def drop_zero_price_rows(source: Source, df: pd.DataFrame) -> tuple[pd.DataFrame
 
 
 def learnable_days(state: IngestState, start: date, end: date, required=LEARNING_SOURCES) -> list[date]:
-    """Days in [start, end] on which every required source passed the gate."""
+    """Days in [start, end] on which every required source passed the gate (special short sessions left out)."""
     days = None
     for s in required:
         passed = {d for d in state.passed_days(s) if start <= d <= end}
         days = passed if days is None else days & passed
-    return sorted(days or ())
+    return sorted((days or set()) - special_sessions())
 
 
 def day_quality(state: IngestState, day: date, required=LEARNING_SOURCES) -> str:

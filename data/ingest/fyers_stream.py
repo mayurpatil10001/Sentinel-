@@ -110,6 +110,14 @@ def normalize_quotes(raw: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return normalized
 
 
+def _rate_limit_waits(response: Dict[str, Any]) -> tuple:
+    """Seconds to wait before each retry of a rate-limited call; () when the response isn't a rate-limit error."""
+    msg = str(response.get("message", "")).lower()
+    if response.get("s") != "error" or not (response.get("code") == 429 or ("limit" in msg and "request" in msg)):
+        return ()
+    return (15, 30, 30) if "minute" in msg else (1, 2, 4)
+
+
 class FyersMarketDataAdapter:
     """
     Live market data adapter using the Fyers API v3.
@@ -175,6 +183,12 @@ class FyersMarketDataAdapter:
             client = self._get_client()
             method = getattr(client, method_name)
             response = method(kwargs)
+            for wait in _rate_limit_waits(response):
+                logger.warning("Fyers rate limit (%s); retrying in %d s", method_name, wait)
+                time.sleep(wait)
+                response = method(kwargs)
+                if not _rate_limit_waits(response):
+                    break
             if response.get("s") == "error":
                 # API returned an error — count as failure for circuit breaker
                 self._circuit_breaker.on_failure()

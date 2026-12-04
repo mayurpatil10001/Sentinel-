@@ -21,6 +21,7 @@ from typing import Optional
 import pandas as pd
 
 from app.db.models import Instrument
+from app.ingest.holidays import special_sessions
 
 logger = logging.getLogger(__name__)
 WINDOW = 30
@@ -45,7 +46,8 @@ def _trades(raw_path) -> Optional[pd.Series]:
 
 def compute(platform, as_of: Optional[date] = None) -> pd.DataFrame:
     ms = platform.market_store
-    days = [d for d in ms.dates("cm_bhavcopy") if as_of is None or d <= as_of][-WINDOW:]
+    special = special_sessions()
+    days = [d for d in ms.dates("cm_bhavcopy") if (as_of is None or d <= as_of) and d not in special][-WINDOW:]
     if not days:
         return pd.DataFrame(columns=["volume", "turnover", "order_size"])
     vol, turn, trades = [], [], []

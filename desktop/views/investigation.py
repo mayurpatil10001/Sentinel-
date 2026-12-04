@@ -335,6 +335,8 @@ class InvestigationPanel(QWidget):
             when = (e.get("created_at") or "")[:19].replace("T", " ")
             if e["kind"] == "legacy_note":
                 head, body = "note (moved from an older version)", e["reason"]
+            elif e["kind"] == "correction":
+                head, body = f"corrected by {e['actor']}", e["reason"]
             else:
                 outcome = f" · outcome: {e['outcome']}" if e.get("outcome") else ""
                 head = f"{e['from_status']} → {e['to_status']} by {e['actor']}{outcome}"

@@ -17,6 +17,7 @@ Rate-limit strategy (Fyers Standard plan = 5 req/sec):
   • Circuit-breaker in FyersMarketDataAdapter absorbs bursts
 """
 
+import json
 import logging
 import threading
 import time
@@ -27,8 +28,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import pytz
 from sqlalchemy.orm import Session
 
-from app.db.models import Alert, Instrument, InstrumentType, ScanRun
-from app.workers.detection_worker import run_detection_for_symbol, build_fyers_symbol
+from app.db.models import Alert, AlertMarketData, Instrument, InstrumentType, ScanRun
+from app.workers.detection_worker import build_fyers_symbol, is_failure, run_detection_for_symbol
 from app.alerts.manager import create_or_update_alert
 
 logger = logging.getLogger(__name__)
@@ -100,21 +101,26 @@ def _event_window(event_date: date) -> Tuple[datetime, datetime]:
            ist_end.astimezone(pytz.utc).replace(tzinfo=None)
 
 
-def _persist_or_update(
+def _persist_or_update(db: Session, instrument: Instrument, det: Dict,
+                       source: str = "live_fyers") -> Tuple[Optional[Alert], bool]:
+    """(alert, is_new): see _persist."""
+    alert, action = _persist(db, instrument, det, source)
+    return alert, action == "created"
+
+
+def _persist(
     db: Session,
     instrument: Instrument,
     det: Dict,
     source: str = "live_fyers",
-) -> Tuple[Optional[Alert], bool]:
+) -> Tuple[Optional[Alert], str]:
     """
     Insert a new Alert or update an existing one for the same event_date.
 
     Delegates to create_or_update_alert() (app/alerts/manager.py) for the
     shared insertion/dedup logic (R3-F: single insert path).
 
-    Returns (alert_object, is_new):
-        is_new=True  → new row was inserted
-        is_new=False → existing row was updated or deduplicated
+    Returns (alert_object, action): created | updated_score | deduplicated | suppressed | refused_synthetic
     """
     event_date: date = det.get("event_date") or date.today()
     w_start, w_end   = _event_window(event_date)
@@ -139,20 +145,25 @@ def _persist_or_update(
 
     if alert is None:
         # Suppressed (below TIER_1_SCORE)
-        return None, False
+        return None, action
 
     # Update live-detection-specific fields that manager doesn't set
     if action not in ("suppressed", "deduplicated"):
         try:
             alert.last_seen_at = datetime.utcnow()
+            if det.get("market_data"):
+                db.add(AlertMarketData(alert_id=alert.id, payload=_jsonable(det["market_data"])))
             db.commit()
             db.refresh(alert)
         except Exception as e:
             db.rollback()
             logger.error("Alert post-create update failed: %s", e)
 
-    is_new = action == "created"
-    return alert, is_new
+    return alert, action
+
+
+def _jsonable(payload: Dict) -> Dict:
+    return json.loads(json.dumps(payload, default=str))
 
 
 # ---------------------------------------------------------------------------
@@ -249,7 +260,10 @@ def _run_scan(
 
         try:
             dets, skip_reason = _detect(db, inst, source, sym, fsym, adapter, itype, cached_quote=quote_map.get(fsym))
-            scanned += 1
+            if is_failure(skip_reason):
+                failed += 1
+            else:
+                scanned += 1
 
             if skip_reason:
                 skipped.append(f"{sym}: {skip_reason}")
@@ -257,11 +271,10 @@ def _run_scan(
                 continue
 
             for d in dets:
-                a, is_new = _persist_or_update(db, inst, d, source=source)
-                if is_new:
-                    alerts_n += 1
-                else:
-                    alerts_upd += 1
+                a, action = _persist(db, inst, d, source=source)
+                is_new = action == "created"
+                alerts_n += is_new
+                alerts_upd += action == "updated_score"
                 if a and d.get("event_date"):
                     if data_as_of is None or d["event_date"] > (data_as_of.date() if hasattr(data_as_of, 'date') else data_as_of):
                         data_as_of = datetime.combine(d["event_date"], datetime.min.time())
@@ -287,11 +300,12 @@ def _run_scan(
     # ── Step 3: Derivative detectors (Phase 3) ─────────────────────────────
     # Run OI concentration, OI-IV decoupling, option pinning, basis distortion
     # for NIFTY50/BANKNIFTY/FINNIFTY using the full app/detection/ detector set.
+    deriv_stats: Dict = {"basis_checks": 0}
     try:
         from app.detection import near_miss
         from app.detection.fyers_adapters import run_derivative_detectors
         with near_miss.capture() as deriv_near:
-            deriv_dets = run_derivative_detectors(adapter, db, scan_run_id=scan_id)
+            deriv_dets = run_derivative_detectors(adapter, db, scan_run_id=scan_id, stats=deriv_stats)
         if deriv_near:
             try:      # derivative near-misses (never alerts), tagged with this scan's data source
                 from app.services import threshold_service
@@ -308,11 +322,10 @@ def _run_scan(
             if not inst:
                 skipped.append(f"{sym_key}: instrument not in DB (derivative detection)")
                 continue
-            a, is_new = _persist_or_update(db, inst, d, source=source)
-            if is_new:
-                alerts_n += 1
-            else:
-                alerts_upd += 1
+            a, action = _persist(db, inst, d, source=source)
+            is_new = action == "created"
+            alerts_n += is_new
+            alerts_upd += action == "updated_score"
             summaries.append({
                 "symbol": sym_key,
                 "pattern": d["pattern_type"],
@@ -328,8 +341,13 @@ def _run_scan(
         logger.error("Derivative detector step failed: %s", e, exc_info=True)
         skipped.append(f"derivative_detectors: error — {e}")
 
+    status = "ok" if not failed else "degraded" if scanned else "failed"
+    error = f"{failed} of {failed + scanned} symbols could not be checked" if failed else None
+    if error:
+        logger.error("Scan %s: %s", status, error)
     _finish_scan(
-        db, scan_run, "ok", None, started_at,
+        db, scan_run, status, error, started_at,
+        basis_checks=deriv_stats["basis_checks"],
         symbols_scanned=scanned,
         symbols_failed=failed,
         detections=len(summaries),
@@ -346,8 +364,9 @@ def _run_scan(
         "alerts_updated": alerts_upd,
         "detections": summaries,
         "skipped": skipped,
-        "error": None,
-        "status": "ok",
+        "error": error,
+        "status": status,
+        "basis_checks": deriv_stats["basis_checks"],
     }
 
 
@@ -475,6 +494,7 @@ def _run_to_dict(r: ScanRun) -> Dict:
         "status": r.status,
         "symbols_scanned": r.symbols_scanned,
         "symbols_failed": r.symbols_failed,
+        "basis_checks": r.basis_checks,
         "detections": r.detections,
         "alerts_created": r.alerts_created,
         "alerts_updated": r.alerts_updated,
@@ -533,13 +553,12 @@ def scan_symbol(db: Session, symbol: str) -> Dict:
         created = updated = 0
         result_dets = []
         for d in dets:
-            a, is_new = _persist_or_update(db, inst, d)
-            if is_new:
-                created += 1
-            else:
-                updated += 1
+            a, action = _persist(db, inst, d)
+            is_new = action == "created"
+            created += is_new
+            updated += action == "updated_score"
             result_dets.append({
-                **d,
+                **{k: v for k, v in d.items() if k != "market_data"},
                 "event_date": str(d.get("event_date", "")),
                 "new_alert": is_new,
                 "occurrences": a.occurrences if a else 1,

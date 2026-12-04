@@ -182,3 +182,41 @@ The numbers are correct and I found no innocent explanation. This is not evidenc
 - **Bulk deals:** a client counts as an everyday trader if it bought and sold at least 3 different stocks in the 4 days of data and stayed under 10% of the stock's volume. Five firms are treated as everyday traders from general knowledge (Graviton, IMC, Jump, QICAP, Share India). This is a judgement, not proof.
 - **Context:** NSE corporate actions, board meetings, announcements, index closes, price bands and ASM/GSM lists. Announcements were checked within 3 days of each alert. F&O additions and removals were not checked.
 - **30 November:** [MSCI changes effective at that day's close](https://www.angelone.in/news/market-updates/msci-november-2026-rejig-lic-adani-green-coforge-meesho-added), [NSE closing auction](https://www.nseindia.com/static/products-services/closing-auction-session), [futures trading until 15:40](https://www.tribuneindia.com/news/business/nse-revises-fo-trading-hours-from-aug-3-market-close-extended-to-340-pm/).
+
+## After fixes
+
+Added on 4 December 2026, after the 17 bugs were fixed. I replayed 30 November to 3 December through the real daily cycle in a throwaway database, with the models trained only on the days before each one. The live stock rules ran on NSE daily prices as of the 30 November scans. These alerts were not written to the live database.
+
+| Rule | Alerts before | Alerts now | Why it changed |
+|---|---|---|---|
+| End-of-day basis | 20 | 0 | Removed as a rule. It stays an input to the anomaly models. |
+| Bulk-deal round trip | 53 | 18 | Everyday traders are excluded; at most 6 places a day |
+| Circuit streak | 7 | 13 | More places free on the list; only fresh streaks |
+| Volume and delivery divergence | 0 | 24 | Needs the trained models |
+| Anomaly models, no rule fired | 0 | 16 | Needs the trained models |
+| Pump lifecycle | 0 | 14 | Needs the trained models |
+| Volume spike (live) | 3 | 2 | AXISBANK drops just below the alert limit (0.445, limit 0.45) |
+| Price anomaly (live) | 1 | 2 | New: TATASTEEL, 23 November |
+| Sustained volume (live) | 2 | 2 | Same alerts, correct dates |
+| Option pinning (live) | 1 | 1 (not re-run) | Rule unchanged |
+| **Total** | **87** | **92** | |
+
+The total is similar because the daily list still has 20 places. What changed is the mix: no pattern takes more than 6 places a day, and no end-of-day alert is "critical" (74 were).
+
+| Day | Stocks scored by the anomaly models | Cases | Decision |
+|---|---|---|---|
+| 30 Nov | 2,747 (was 0) | 15 | promoted |
+| 1 Dec | 2,757 (was 0) | 20 | promoted |
+| 2 Dec | 2,758 (was 0) | 20 | promoted |
+| 3 Dec | 2,760 (was 0) | 20 | promoted |
+
+**Worth knowing**
+
+- **Five of the 12 stocks from "review first" no longer make the list:** MARKOLINES, SMCGLOBAL, SHALPAINTS, HUBTOWN and SHRINGARMS. Most are capped at medium because they are liquid, had no large price move and are not on ASM/GSM. SHRINGARMS, and HUBTOWN on 3 December, drop out because their one client now counts as an everyday trader. In several of them one client made up 10% to 34% of the day's volume, which could be added as extra evidence.
+- **The everyday-trader list is still thin.** Only 4 days of bulk deals are stored, and it needs 20. NSE refused access to older ones, so the 30 November deals stay missing.
+- **The 22:59 scan on 3 December was manual.** "Scan now" was used three times in 36 seconds, which used up the Fyers limit. Nothing scans automatically at that hour.
+- **NIFTY futures check:** the app asked for a contract that does not exist (`NIFTY50...` instead of `NIFTY26DECFUT`). No scan has run since the fix because today's Fyers login is missing. Each scan now records how many of the 3 index checks ran (System screen).
+- **The learned-baseline shadow log is removed.** Its baselines came from the same invalid end-of-day basis.
+- **Correction to bug 15 above:** AXISBANK would not have become an alert with the right baseline.
+
+**Existing alerts in the live database** were corrected after a backup: 5 event dates, 78 severities, 53 client lists and 20 basis explanations. The date and severity changes are in each alert's history. 78 instruments were retagged and 2 duplicates merged. JSPL and VODAFONE keep the demo tag because they are in no stored NSE file.

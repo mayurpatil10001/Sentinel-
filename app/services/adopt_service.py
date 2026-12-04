@@ -17,6 +17,7 @@ from typing import Optional
 from app.platform.adapters.laptop.sqlite_stores import SQLiteModelStore
 
 KB = "kb"
+MARK = "replay_adoption"        # model-store entry that keeps the "partial replay" label visible
 DERIVED = ("residuals", "anomaly")
 
 
@@ -52,7 +53,7 @@ def _has_kb(db_path: Path) -> bool:
 
 
 def status(market_dir, ai_dir) -> dict:
-    """Is there a finished replay to adopt, and does the app still have no champion of its own?"""
+    """Is there a replay champion to adopt (partial = the replay stopped before the stored data ends), and does the app still have no champion of its own?"""
     market_dir, ai_dir = Path(market_dir), Path(ai_dir)
     same = market_dir.resolve() == ai_dir.resolve()
     last_b, last_i = _last_briefing_day(market_dir), _last_ingested_day(market_dir)
@@ -60,7 +61,7 @@ def status(market_dir, ai_dir) -> dict:
     return {"replay_last_day": last_b, "data_last_day": last_i, "replay_finished": finished,
             "replay_has_champion": _has_kb(market_dir / "ai_stores.db"),
             "app_has_champion": _has_kb(ai_dir / "ai_stores.db"), "same_folder": same,
-            "offer": finished and not same and _has_kb(market_dir / "ai_stores.db")
+            "partial": not finished, "offer": bool(last_b) and not same and _has_kb(market_dir / "ai_stores.db")
             and not _has_kb(ai_dir / "ai_stores.db")}
 
 
@@ -93,5 +94,7 @@ def adopt(market_dir, ai_dir) -> dict:
         if s.is_dir() and not d.exists():
             shutil.copytree(s, d)
             copied[ds] = sum(1 for _ in d.iterdir())
-    return {"model_versions": len(rows), "names": sorted({r[0] for r in rows}), "copied_days": copied,
+    SQLiteModelStore(str(ai_dir / "ai_stores.db")).save(MARK, {"partial": st["partial"],
+                                                               "replay_last_day": st["replay_last_day"]})
+    return {"partial": st["partial"], "model_versions": len(rows), "names": sorted({r[0] for r in rows}), "copied_days": copied,
             "replay_last_day": st["replay_last_day"]}

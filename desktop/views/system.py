@@ -22,6 +22,7 @@ RUN_COLUMNS = [
     ("detections", "Detections", "int"),
     ("alerts_created", "New alerts", "int"),
     ("alerts_updated", "Updated", "int"),
+    ("basis_checks", "Futures checks (of 3)", "int"),
     ("error_summary", "Note", "text"),
 ]
 TABLE_COLUMNS = [("table", "Table", "text"), ("rows", "Rows", "int")]

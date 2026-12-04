@@ -277,12 +277,8 @@ class TestFuturesSymbolResolution:
         from app.detection.fyers_adapters import _fyers_futures_symbol
         exp = date(2027, 1, 30)  # Jan 2027
         sym = _fyers_futures_symbol("NIFTY50", exp)
-        assert sym == "NSE:NIFTY5027JANFUT", f"Got: {sym}"
+        assert sym == "NSE:NIFTY27JANFUT", f"Got: {sym}"      # the contract is NIFTY, not NIFTY50
 
-    def test_futures_symbol_empty_on_none_expiry(self):
-        from app.detection.fyers_adapters import _fyers_futures_symbol
-        sym = _fyers_futures_symbol("NIFTY50", None)
-        assert sym == "", "None expiry must return empty string (not a hardcoded value)"
 
 
 # ---------------------------------------------------------------------------

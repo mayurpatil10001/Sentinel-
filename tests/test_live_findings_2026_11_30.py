@@ -173,12 +173,13 @@ def test_market_dir_default_and_replay_adoption(tmp_path, monkeypatch):
     IngestState(replay).record_gate(date(2026, 11, 27), "cm_bhavcopy", True, 10, [])
     (replay / "replay").mkdir()
     (replay / "replay" / "briefings.jsonl").write_text(json.dumps({"day": "2026-11-26"}) + "\n", encoding="utf-8")
-    assert not adopt_service.status(replay, app_ai)["offer"]                    # replay not finished yet
+    st = adopt_service.status(replay, app_ai)
+    assert st["offer"] and st["partial"]                                        # unfinished: offered, labelled partial
     with open(replay / "replay" / "briefings.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"day": "2026-11-27"}) + "\n")
     (replay / "market" / "residuals" / "date=2026-11-27").mkdir(parents=True)
     st = adopt_service.status(replay, app_ai)
-    assert st["offer"] and st["replay_finished"]
+    assert st["offer"] and st["replay_finished"] and not st["partial"]
     before = hashlib.sha256((replay / "ai_stores.db").read_bytes()).hexdigest()
     out = adopt_service.adopt(replay, app_ai)
     assert out["model_versions"] == 1 and out["copied_days"] == {"residuals": 1}

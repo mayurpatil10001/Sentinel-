@@ -10,7 +10,9 @@ The daily self-adaptation loop (architecture Part 3), laptop profile.
                 c) alert-volume stability: today's case count ≤ 3× its 20-day median
                 d) normal-day false-alert rate on the 10 most recent quiet days
                 plus: challenger state must be finite (a corrupted state is never promoted)
-    5 PROMOTE   not worse beyond tolerance on every check → new KB version; else keep champion
+    5 PROMOTE   not worse beyond tolerance on every check → new KB version; else keep champion.
+                not_evaluable (L3 scored nothing, or champion and challenger measure the same): the champion
+                stays, and the challenger keeps learning in kb["candidate"] until it can be judged
     6 REPORT    drift report + Daily Briefing
 
 Ports only: ModelStore (KB versions, events, briefings) and Clock. Data
@@ -31,6 +33,8 @@ import numpy as np
 from app.nirikshak_ai.anomaly import AnomalyEngine
 from app.nirikshak_ai.anomaly.engine import DEFAULT_FUSION
 from app.nirikshak_ai.anomaly.inputs import L3_FEATURES, prepare
+from app.nirikshak_ai.normality import NormalityEngine
+from app.nirikshak_ai.normality.features import LABELS
 from app.nirikshak_ai.benchmark import NOT_FOR_PROMOTION, medium_recall, run_benchmark, run_multiday
 
 
@@ -44,10 +48,18 @@ def _table(templates: dict) -> dict:
         if "note" in v:
             out[t]["note"] = v["note"]
     return out
-from app.nirikshak_ai.normality import FEATURES, NormalityEngine
+
+
+def _same(metrics: dict) -> bool:
+    """True when nothing measured can tell champion and challenger apart (medium benchmark, quiet-day alerts)."""
+    medium = lambda table: {t: v.get("medium") for t, v in table.items()}
+    return (medium(metrics["benchmark"]) == medium(metrics["benchmark_champion"])
+            and metrics.get("false_alert_champion") == metrics.get("false_alert_challenger"))
+
+
 
 KB, EVENTS, BRIEFING, LAB = "kb", "kb_events", "daily_briefing", "model_lab"
-DEFAULTS = {"analyst_budget": 20, "case_threshold": 3.0, "recall_tolerance": 0.05, "multiday_every": 5,
+DEFAULTS = {"analyst_budget": 20, "max_pattern_share": 0.3, "case_threshold": 3.0, "recall_tolerance": 0.05, "multiday_every": 5,
             "false_alert_tolerance": 0.01, "volume_factor": 3.0, "min_verdicts": 30, "quiet_days": 10}
 
 
@@ -122,15 +134,58 @@ class DailyLoop:
 
     # ── KB ───────────────────────────────────────────────────────────────────
     def champion(self) -> tuple[Brain, Optional[dict]]:
-        brain = Brain(self.calendar, fusion=self.cfg.get("l3_fusion", DEFAULT_FUSION))
         kb = self.ms.load(KB)
-        if kb is not None:
-            brain.load_state_dict(kb["brain"])
-        return brain, kb
+        return self._new_brain(kb["brain"] if kb is not None else None), kb
 
     def event(self, kind: str, day: date, **details) -> None:
         self.ms.save(EVENTS, {"type": kind, "day": day.isoformat(), "at": self.clock.now().isoformat(),
                               **details})
+
+    def _new_brain(self, state: Optional[dict] = None) -> Brain:
+        brain = Brain(self.calendar, fusion=self.cfg.get("l3_fusion", DEFAULT_FUSION))
+        if state is not None:
+            brain.load_state_dict(state)
+        return brain
+
+    def warm_start(self, days: list, on_day: Optional[Callable] = None) -> dict:
+        """
+        Learn L1 and L3 from stored days (oldest first) into a new KB version, scoring each day before learning it.
+        No alerts, no benchmark, no promotion decision. on_day(i, n, dd, step) reports progress.
+        """
+        brain, hist, last, scored_days = self._new_brain(), {"case_counts": [], "quiet_days": []}, None, 0
+        for i, day in enumerate(days, 1):
+            dd = self.steps.day_input(day)
+            if dd is None:
+                continue
+            res = brain.step(dd)
+            self.steps.write_scores(day, res.l1, res.l3)
+            hist, last = self._add_day(hist, res, day), day
+            scored_days += bool(np.isfinite(res.l3.anomaly_z).any())
+            if on_day is not None:
+                on_day(i, len(days), dd, res)
+        if last is None:
+            raise ValueError("no stored trading days to learn from")
+        hist["lineage"] = [[last.isoformat(), len(self.ms.versions(KB)) + 1]]
+        self.ms.save(KB, {"day": last.isoformat(), "brain": brain.state_dict(), "benchmark_seed": None, "history": hist},
+                     meta={"day": last.isoformat(), "decision": "warm_start"})
+        out = {"days_learned": len(days), "days_scored": scored_days, "last_day": last.isoformat(),
+               "instruments_scored": int(np.isfinite(res.l3.anomaly_score).sum())}
+        self.event("warm_start", last, **out)
+        return out
+
+    def _n_cases(self, res) -> int:
+        return int(np.sum(np.nan_to_num(res.l3.anomaly_z, nan=0.0) > self.cfg["case_threshold"]))
+
+    def _add_day(self, hist: dict, res, day: date) -> dict:
+        """Case-count history (last 20) and quiet days. Only days on which L3 scored count (warm-up zeros would
+        freeze the champion)."""
+        if not np.isfinite(res.l3.anomaly_z).any():
+            return {"case_counts": hist["case_counts"], "quiet_days": hist["quiet_days"]}
+        n = self._n_cases(res)
+        counts = (hist["case_counts"] + [n])[-20:]
+        med = float(np.median(counts[:-1])) if len(counts) > 1 else float(n)
+        return {"case_counts": counts,
+                "quiet_days": (hist["quiet_days"] + ([day.isoformat()] if n <= med else []))[-self.cfg["quiet_days"]:]}
 
     def _history(self, kb: Optional[dict]) -> dict:
         return (kb or {}).get("history", {"case_counts": [], "quiet_days": []})
@@ -161,8 +216,13 @@ class DailyLoop:
                                            "learned nothing; yesterday's knowledge stays in use"]}, timing, kb)
 
         # 2 SCORE with the champion / 3 ADAPT → challenger (one step does both: score before learn)
-        challenger = copy.deepcopy(champion)
+        candidate = (kb or {}).get("candidate")          # still learning, not yet judged
+        challenger = copy.deepcopy(champion) if candidate is None else self._new_brain(candidate)
         res = challenger.step(dd)
+        if candidate is not None:                        # a champion that can score stays the one that scores
+            own = copy.deepcopy(champion).step(dd)
+            if np.isfinite(own.l3.anomaly_z).any():
+                res = own
         self.steps.write_scores(day, res.l1, res.l3)
         lap("score")
         signals = list(self.steps.signals(day))
@@ -175,12 +235,9 @@ class DailyLoop:
                 self.steps.near_miss_sink(near)
             for s in real_day:
                 if (s["symbol"], s["detector"]) not in seen:
-                    signals.append({**s, "explanation": s.get("explanation", f"{s['detector']} rule fired")})
+                    signals.append(s)
         cases = self._cases(res, signals)
-        scored = np.isfinite(res.l3.anomaly_z)
-        # Volume check counts every instrument over the threshold (the case list is capped at the budget),
-        # and only days on which L3 actually scored count as history (warm-up zeros would freeze the champion).
-        n_cases = int(np.sum(np.nan_to_num(res.l3.anomaly_z, nan=0.0) > self.cfg["case_threshold"]))
+        n_cases = self._n_cases(res)      # every instrument over the threshold (the case list is capped at the budget)
         if self.challenger_hook:
             self.challenger_hook(challenger)
         lap("adapt")
@@ -190,26 +247,20 @@ class DailyLoop:
         lap("evaluate")
 
         # 5 PROMOTE
-        hist = self._history(kb)
-        if scored.any():
-            counts = (hist["case_counts"] + [n_cases])[-20:]
-            med = float(np.median(counts[:-1])) if len(counts) > 1 else float(n_cases)
-            quiet = (hist["quiet_days"] + ([day.isoformat()] if n_cases <= med else []))[-self.cfg["quiet_days"]:]
-        else:
-            counts, quiet = hist["case_counts"], hist["quiet_days"]
         seed = verdict["benchmark"]["seed"]
         lineage = (self._history(kb).get("lineage", []) + [[day.isoformat(), len(self.ms.versions(KB)) + 1]])[-20:]
-        new_hist = {"case_counts": counts, "quiet_days": quiet, "lineage": lineage}
+        new_hist = {**self._add_day(self._history(kb), res, day), "lineage": lineage}
         if verdict["decision"] == "promoted":
             self.ms.save(KB, {"day": day.isoformat(), "brain": challenger.state_dict(), "benchmark_seed": seed,
                               "history": new_hist}, meta={"day": day.isoformat(), "decision": "promoted"})
             self.event("challenger_promoted", day, metrics=verdict["metrics"])
         else:
-            base = champion.state_dict() if kb is not None else Brain(self.calendar, fusion=self.cfg.get("l3_fusion", DEFAULT_FUSION)).state_dict()
             # keep the champion's knowledge; only advance the day and the history
-            self.ms.save(KB, {"day": day.isoformat(), "brain": base, "benchmark_seed": seed, "history": new_hist},
-                         meta={"day": day.isoformat(), "decision": "rejected"})
-            self.event("challenger_rejected", day, reasons=verdict["reasons"], metrics=verdict["metrics"])
+            state = {"day": day.isoformat(), "brain": champion.state_dict(), "benchmark_seed": seed, "history": new_hist}
+            if verdict["decision"] == "not_evaluable":
+                state["candidate"] = challenger.state_dict()
+            self.ms.save(KB, state, meta={"day": day.isoformat(), "decision": verdict["decision"]})
+            self.event(f"challenger_{verdict['decision']}", day, reasons=verdict["reasons"], metrics=verdict["metrics"])
         lap("promote")
         self.ms.save(LAB, {"day": day.isoformat(), **verdict["metrics"], "decision": verdict["decision"],
                            "reasons": verdict["reasons"]})
@@ -252,7 +303,10 @@ class DailyLoop:
                         "detectors": [s["detector"] for s in sig],
                         "detector_scores": [float(s["score"]) for s in sig],
                         "explanations": [s["explanation"] for s in sig],
-                        "top_features": [L3_FEATURES[j] for j in top if res.l3.attribution[i][j] > 0],
+                        "detector_days": [s.get("day") for s in sig],
+                        "clients_counts": [(s.get("evidence") or {}).get("clients_count") for s in sig],
+                        "top_features": [LABELS.get(L3_FEATURES[j], L3_FEATURES[j]) for j in top
+                                         if res.l3.attribution[i][j] > 0],
                         "score_source": (res.l3.winner[i] if res.l3.winner else ""),
                         "driver": (res.l3.driver[i] if res.l3.driver else ""),
                         "regime": res.l1.regime})
@@ -260,7 +314,18 @@ class DailyLoop:
         # high L3 anomaly that no L2 detector explains: input to emerging-pattern discovery (Phase H)
         self._unexplained = sorted(c["symbol"] for c in out if not c["detectors"] and c["anomaly_z"] is not None
                                    and c["anomaly_z"] > self.cfg["case_threshold"])
-        return out[: self.cfg["analyst_budget"]]
+        return self._diverse(out)
+
+    def _diverse(self, cases: list) -> list:
+        """The analyst budget, with at most `max_pattern_share` of the places for any one pattern."""
+        budget = self.cfg["analyst_budget"]
+        limit, used, out = max(1, int(budget * self.cfg["max_pattern_share"])), {}, []
+        for c in cases:
+            patterns = set(c["detectors"]) or {"l3_anomaly"}         # a case takes a place for each of its patterns
+            if len(out) < budget and all(used.get(p, 0) < limit for p in patterns):
+                used.update({p: used.get(p, 0) + 1 for p in patterns})
+                out.append(c)
+        return out
 
     def _evaluate(self, day, dd, res, champion, challenger, kb, n_cases) -> dict:
         cfg, reasons, metrics = self.cfg, [], {}
@@ -318,8 +383,18 @@ class DailyLoop:
             metrics.update({"false_alert_champion": fc, "false_alert_challenger": fh, "quiet_days_used": len(qd)})
             if fh > fc + cfg["false_alert_tolerance"]:
                 reasons.append(f"normal-day false-alert rate rose {fc:.3f} → {fh:.3f} on {len(qd)} quiet days")
-        return {"decision": "rejected" if reasons else "promoted", "reasons": reasons, "metrics": metrics,
-                "benchmark": {"seed": seed}}
+        n_scored = int(np.isfinite(res.l3.anomaly_z).sum())
+        if n_scored == 0:
+            decision, reasons = "not_evaluable", [f"the anomaly models scored 0 of {len(res.l1.symbols)} instruments "
+                                                  "(still warming up); the champion stays"]
+        elif reasons:
+            decision = "rejected"
+        elif _same(metrics):
+            decision, reasons = "not_evaluable", ["champion and challenger measured exactly the same on every check; "
+                                                  "the champion stays"]
+        else:
+            decision = "promoted"
+        return {"decision": decision, "reasons": reasons, "metrics": metrics, "benchmark": {"seed": seed}}
 
     def _brief(self, day, gate, res, cases, verdict, timing, kb) -> dict:
         drift = {}

@@ -79,8 +79,7 @@ def _demo_services() -> None:
                    "anomaly_z": 6.2 - 0.3 * i, "detectors": ["volume_delivery_divergence"] if i % 3 == 1 else [],
                    "top_features": ["log volume", "delivery pct"], "priority_breakdown": {}} for i in range(1, 21)]}
     briefing._lab = lambda: {
-        "kb_versions": 30, "shadow": {"checks": 0, "with_l1_baseline": 0, "both_fired": 0, "only_fixed_fired": 0,
-                                      "only_l1_fired": 0, "note": "SYNTHETIC example."},
+        "kb_versions": 30,
         "days": [{"day": f"2024-11-{i:02d}", "decision": "promoted" if i % 9 == 0 else "rejected", "cases_today": 20,
                   "recall_champion": 0.70 + (i % 4) * 0.02, "recall_challenger": 0.68 + (i % 5) * 0.025,
                   "false_alert_champion": 0.05 + (i % 3) * 0.01, "false_alert_challenger": 0.06 + (i % 4) * 0.008,

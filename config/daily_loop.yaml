@@ -1,5 +1,6 @@
 # Daily self-adaptation loop (app/nirikshak_ai/daily_loop.py). Changing these is a human decision.
 analyst_budget: 20            # K: cases an analyst reviews per day (Daily Case List length, recall@K)
+max_pattern_share: 0.3        # at most this share of the case list for any one pattern
 case_threshold: 3.0           # anomaly z above which an instrument becomes a case
 recall_tolerance: 0.05        # reject if medium-strength (5σ) recall@100 falls more than this below the champion's
                               # (pinning excluded: EOD approximation; weak/strong and multi-day only reported)

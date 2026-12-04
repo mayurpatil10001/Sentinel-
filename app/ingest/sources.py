@@ -37,6 +37,16 @@ def _nse_day(s: str) -> date:
     return datetime.strptime(s.strip()[:11].title(), "%d-%b-%Y").date()
 
 
+class StaleFile(ValueError):
+    """The file holds another trading day than the one it was fetched for."""
+
+
+def _expect_day(values, day: date, what: str, parse=_nse_day) -> None:
+    found = {parse(str(v)) for v in set(values)}
+    if found and found != {day}:
+        raise StaleFile(f"{what}: file is for {', '.join(d.isoformat() for d in sorted(found))}, expected {day}")
+
+
 def _only_day(days: set, what: str) -> date:
     if len(days) != 1:
         raise ValueError(f"{what}: expected one trading day in the file, found {sorted(days)}")
@@ -46,6 +56,11 @@ def _only_day(days: set, what: str) -> date:
 # ── parsers ───────────────────────────────────────────────────────────────────
 
 def parse_cm(raw: bytes, day: date):
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        head = pd.read_csv(zf.open(zf.namelist()[0]), dtype=str, usecols=lambda c: c.strip().upper() in ("TRADDT", "TIMESTAMP"))
+    for c in head.columns:                        # UDiFF: 2026-12-03; legacy: 05-JUL-2024
+        _expect_day(head[c].dropna(), day, "CM bhavcopy",
+                    (lambda v: date.fromisoformat(v.strip()[:10])) if c.strip().upper() == "TRADDT" else _nse_day)
     df = _parse_bhavcopy_csv(raw, day).drop(columns=["date", "exchange"])
     return df, day
 
@@ -53,6 +68,8 @@ def parse_cm(raw: bytes, day: date):
 def parse_fo(raw: bytes, day: date):
     with zipfile.ZipFile(io.BytesIO(raw)) as zf:
         df = _csv(zf.read(zf.namelist()[0]))
+    if "TradDt" in df:
+        _expect_day(df["TradDt"], day, "F&O bhavcopy", lambda v: date.fromisoformat(v.strip()[:10]))
     out = pd.DataFrame({
         "instrument": df["FinInstrmTp"].str.strip(),     # IDF/STF futures, IDO/STO options
         "symbol": df["TckrSymb"].str.strip(),
@@ -71,6 +88,8 @@ def parse_fo(raw: bytes, day: date):
 
 def parse_delivery(raw: bytes, day: date):
     df = _csv(raw)
+    if "DATE1" in df:
+        _expect_day(df["DATE1"], day, "delivery file")
     out = pd.DataFrame({
         "symbol": df["SYMBOL"].str.strip(), "series": df["SERIES"].str.strip(),
         "close": _num(df["CLOSE_PRICE"]), "avg_price": _num(df["AVG_PRICE"]),

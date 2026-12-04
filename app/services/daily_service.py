@@ -19,7 +19,7 @@ from app.ingest.state import IngestState
 from app.nirikshak_ai.daily_loop import BRIEFING, EVENTS, KB, LAB, DailyLoop, Steps
 from app.nirikshak_ai.normality import FEATURES
 from app.services import anomaly_service, normality_service
-from app.services.case_signals import make_case_signals
+from app.services.case_signals import case_signals
 
 logger = logging.getLogger(__name__)
 _CONFIG = Path(__file__).resolve().parents[2] / "config" / "daily_loop.yaml"
@@ -70,7 +70,8 @@ def build_steps(platform, ingest: Optional[Callable[[date], None]] = None, verdi
         else:
             ingest(day)
         st = IngestState(platform.data_dir)
-        return {"passed": day in learnable_days(st, day, day), "quality": day_quality(st, day)}
+        return {"passed": day in learnable_days(st, day, day), "quality": day_quality(st, day),
+                "stale_sources": st.stale_sources(day)}
 
     def write_scores(day, r1, r3):
         ms.write(normality_service.DATASET, day, normality_service.residual_frame(r1, _closes(day, r1.symbols)))
@@ -103,8 +104,47 @@ def build_steps(platform, ingest: Optional[Callable[[date], None]] = None, verdi
     return Steps(ingest=do_ingest, day_input=lambda d: normality_service.build_day_data(ms, d),
                  write_scores=write_scores, signals=signals, quiet_inputs=quiet_inputs, verdict_count=verdicts,
                  recent_inputs=recent_inputs,
-                 case_signals=make_case_signals(normality_service.calendar_config(platform.data_dir)),
+                 case_signals=case_signals,
                  fusion_weights=_fusion_weights, near_miss_sink=_store_near_misses)
+
+
+def _loop(platform, steps, **kw) -> DailyLoop:
+    return DailyLoop(platform.model_store, platform.clock, steps,
+                     config={k: v for k, v in config().items() if k != "schedule"},
+                     calendar=normality_service.calendar_config(platform.data_dir), **kw)
+
+
+WARM_START_DAYS = 250
+MIN_WARM_DAYS = 40
+
+
+def warm_start_status(platform) -> dict:
+    """needed = the anomaly models can't score yet and enough backfilled days are stored to teach them."""
+    days = learnable_days(IngestState(platform.data_dir), date(1900, 1, 1), platform.clock.today_ist())
+    kb = platform.model_store.load(KB)
+    return {"days_available": len(days), "has_champion": kb is not None,
+            "needed": not (kb or {}).get("history", {}).get("case_counts") and len(days) >= MIN_WARM_DAYS}
+
+
+def warm_start(platform, days: int = WARM_START_DAYS, on_day=None) -> dict:
+    """Teach L1 and L3 from the last `days` backfilled trading days, into the app's own model store. No alerts."""
+    from app import scheduler as sched
+    from app.db.session import SessionLocal
+    use = learnable_days(IngestState(platform.data_dir), date(1900, 1, 1), platform.clock.today_ist())[-days:]
+    db = SessionLocal()
+    try:
+        info = sched.lease_info(db)
+        held_before = info["ours"] and info["fresh"]
+        if not sched.acquire_lease(db):
+            raise RuntimeError(f"Warm start not started: scheduler running in {sched.lease_info(db)['owner']}")
+        try:
+            with _run_lock:
+                return _loop(platform, build_steps(platform)).warm_start(use, on_day)
+        finally:
+            if not held_before:
+                sched.release_lease(db)
+    finally:
+        db.close()
 
 
 CLAIM_TTL = timedelta(minutes=5)       # a running claim without a heartbeat this long = crashed
@@ -216,12 +256,8 @@ def run_daily_cycle(platform, day: Optional[date] = None, ingest=None, challenge
     beat = threading.Thread(target=_heartbeat, args=(day, owner, stop), daemon=True)
     beat.start()
     try:
-        cfg = config()
-        loop = DailyLoop(platform.model_store, platform.clock,
-                         build_steps(platform, ingest, verdicts or _verdict_count),
-                         config={k: v for k, v in cfg.items() if k != "schedule"},
-                         calendar=normality_service.calendar_config(platform.data_dir),
-                         challenger_hook=challenger_hook)
+        loop = _loop(platform, build_steps(platform, ingest, verdicts or _verdict_count),
+                     challenger_hook=challenger_hook)
         with _run_lock:
             out = loop.run(day)
         _finish(day, owner, "done", out["decision"])
@@ -276,9 +312,12 @@ def scheduled_daily_cycle(platform=None, now_ist: Optional[datetime] = None) -> 
     start, give_up = (dtime.fromisoformat(sch.get(k, v)) for k, v in (("start", "18:30"), ("give_up", "23:00")))
     if day.weekday() >= 5 or now_ist.time() < start:
         return None
-    if any(b.get("day") == day.isoformat() for b in _recent(platform, BRIEFING, 3)):
-        return None                                        # already done today
     from app.ingest.backfill import run_backfill
+    if any(b.get("day") == day.isoformat() for b in _recent(platform, BRIEFING, 3)):     # already done today:
+        stale = IngestState(platform.data_dir).stale_sources(day)                        # fetch late files again
+        if stale and now_ist.time() < give_up:
+            run_backfill(platform, day, day, sources=stale)
+        return None
     run_backfill(platform, day, day, sources=["cm_bhavcopy"])
     if day not in platform.market_store.dates("cm_bhavcopy") and now_ist.time() < give_up:
         return None                                        # NSE hasn't published yet: try again later
@@ -300,6 +339,6 @@ def latest_briefing(platform=None) -> Optional[dict]:
 def model_lab(platform=None, n: int = 120) -> dict:
     from app.platform.profile import get_platform
     platform = platform or get_platform()
-    from app.services import shadow_service
+    from app.services import adopt_service
     return {"days": _recent(platform, LAB, n), "events": _recent(platform, EVENTS, 30),
-            "kb_versions": len(platform.model_store.versions(KB)), "shadow": shadow_service.summary(platform)}
+            "kb_versions": len(platform.model_store.versions(KB)), "adopted": platform.model_store.load(adopt_service.MARK)}

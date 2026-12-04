@@ -208,6 +208,48 @@ THRESHOLDS: Dict[str, Dict[str, Any]] = {
         "validated": False,
         "notes": 'Round trip: the smaller leg must be at least this share of the larger leg.',
     },
+    "bulk_everyday_days": {
+        "value": 20,
+        "basis": "UNVALIDATED_HEURISTIC",
+        "citation": "none",
+        "validated": False,
+        "notes": "Everyday traders are learned from the deals of this many stored trading days.",
+    },
+    "bulk_everyday_min_symbols": {
+        "value": 5,
+        "basis": "UNVALIDATED_HEURISTIC",
+        "citation": "none",
+        "validated": False,
+        "notes": "Everyday trader: at least this many different stocks traded in the window.",
+    },
+    "bulk_everyday_min_share": {
+        "value": 0.8,
+        "basis": "UNVALIDATED_HEURISTIC",
+        "citation": "none",
+        "validated": False,
+        "notes": "Everyday trader: same-day round trips in at least this share of its deals.",
+    },
+    "bulk_large_move_pct": {
+        "value": 10.0,
+        "basis": "UNVALIDATED_HEURISTIC",
+        "citation": "none",
+        "validated": False,
+        "notes": "Bulk round trip: a price move of at least this % is extra evidence.",
+    },
+    "bulk_score_without_evidence": {
+        "value": 0.6,
+        "basis": "UNVALIDATED_HEURISTIC",
+        "citation": "none",
+        "validated": False,
+        "notes": "Bulk round trip: highest score without extra evidence (medium severity).",
+    },
+    "circuit_max_age_days": {
+        "value": 1,
+        "basis": "UNVALIDATED_HEURISTIC",
+        "citation": "none",
+        "validated": False,
+        "notes": "Circuit streak: the last circuit is at most this many trading days before the run.",
+    },
     "pump_illiquid_turnover_cr": {
         "value": 10.0,
         "basis": "UNVALIDATED_HEURISTIC",
@@ -348,13 +390,6 @@ THRESHOLDS: Dict[str, Dict[str, Any]] = {
         "citation": "none",
         "validated": False,
         "notes": "Option pinning: spot within this share of the max-OI strike (AT MOST — a stricter value is smaller). = PIN_DISTANCE_THRESHOLD.",
-    },
-    "l1_basis_k": {
-        "value": 3.0,
-        "basis": "UNVALIDATED_HEURISTIC",
-        "citation": "none",
-        "validated": False,
-        "notes": 'Opt-in: basis-distortion threshold = |L1 basis baseline| + k × L1 scale (live scans still use the fixed threshold).',
     },
 }
 

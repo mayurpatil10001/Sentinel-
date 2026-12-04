@@ -14,6 +14,9 @@ FEATURES = ("log_return", "log_volume", "delivery_pct", "log_turnover", "range",
 SCALE_FLOOR = {"log_return": 0.005, "log_volume": 0.05, "delivery_pct": 1.0, "log_turnover": 0.05,
                "range": 0.002, "oi_change": 0.01, "basis": 0.001}
 
+# Shown next to the feature: the end-of-day cash close is set in an auction while futures trade until 15:40.
+LABELS = {"basis": "basis (different timestamps)"}
+
 
 @dataclass
 class DayData:

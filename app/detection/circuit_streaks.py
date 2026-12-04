@@ -32,13 +32,15 @@ def detect_circuit_streak(symbol: str, history: list[dict], median_turnover_cr: 
             near_miss.record(NAME, "circuit_streak_min_hits", len(hits), min_hits, recent[-1]["day"],
                              {"upper_circuit_days": [d.isoformat() for d in hits]}, symbol=symbol, segment=segment)
         return None
-    today = recent[-1]["day"]
+    days, last = [r["day"] for r in recent], hits[-1]
+    if len(days) - 1 - days.index(last) > reg.get("circuit_max_age_days"):
+        return None                                  # the streak is over
     score = clamp01(0.4 + 0.1 * (len(hits) - min_hits) + 0.3 * (1 - peer_upper_circuit_rate /
                                                                max(reg.get("circuit_peer_max_rate"), 1e-9)))
     expl = (f"{symbol}: {len(hits)} upper circuits in the last {len(recent)} trading days "
             f"({', '.join(d.isoformat() for d in hits)}) in an illiquid scrip (median turnover "
             f"₹{median_turnover_cr:.2f} cr/day), while its peers hit upper circuits on "
             f"{peer_upper_circuit_rate:.0%} of days. {PUBLIC_DATA_NOTE}")
-    return PublicSignal(NAME, symbol, today, score, severity(score), expl,
+    return PublicSignal(NAME, symbol, last, score, severity(score), expl,
                         {"upper_circuit_days": [d.isoformat() for d in hits], "window": len(recent),
                          "median_turnover_cr": median_turnover_cr, "peer_rate": peer_upper_circuit_rate})

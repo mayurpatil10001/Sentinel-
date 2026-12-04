@@ -380,7 +380,10 @@ class MainWindow(QMainWindow):
         from desktop.settings_dialog import SettingsDialog
         dlg = SettingsDialog(self.settings, self)
         if dlg.exec():
-            self.settings = dlg.result_settings()
+            before, self.settings = self.settings, dlg.result_settings()
+            if before.start_with_windows != self.settings.start_with_windows:
+                from desktop import autostart
+                autostart.set_enabled(self.settings.start_with_windows)
             save_settings(self.settings, self._settings_path)
             theme.reduce_motion = bool(getattr(self.settings, "reduce_motion", False))
 

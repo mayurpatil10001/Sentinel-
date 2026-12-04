@@ -37,7 +37,7 @@ def platform(tmp_path):
 
 @pytest.fixture
 def files(tmp_path):
-    """The recorded day, copied under each weekday (dated sources don't read the date from the file)."""
+    """The recorded day, copied under each weekday with that day's trade date inside the dated files."""
     root = tmp_path / "files"
     for d in WEEK:
         dst = root / d.strftime("%Y%m%d")
@@ -45,7 +45,20 @@ def files(tmp_path):
         for f in list(dst.iterdir()):           # rename date-stamped files to that day
             new = f.name.replace("20261127", d.strftime("%Y%m%d")).replace("27112026", d.strftime("%d%m%Y"))
             f.rename(dst / new)
+            _redate(dst / new, d)
     return root
+
+
+def _redate(path: Path, d: date) -> None:
+    swap = lambda b: b.replace(b"2026-11-27", d.isoformat().encode()).replace(b"27-Nov-2026", d.strftime("%d-%b-%Y").encode())
+    if path.suffix == ".zip":
+        with zipfile.ZipFile(path) as z:
+            inner = {n: swap(z.read(n)) for n in z.namelist()}
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            for n, b in inner.items():
+                z.writestr(n, b)
+    elif path.name.startswith("sec_bhavdata"):
+        path.write_bytes(swap(path.read_bytes()))
 
 
 def _parquet_hashes(p) -> dict:

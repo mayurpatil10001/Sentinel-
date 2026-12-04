@@ -53,6 +53,16 @@ def _run_cycle():
     return run_daily_cycle(_platform())
 
 
+def _warm_start():
+    from app.services.daily_service import warm_start
+    return warm_start(_platform())
+
+
+def _warm_start_needed() -> bool:
+    from app.services.daily_service import warm_start_status
+    return warm_start_status(_platform())["needed"]
+
+
 def _lab():
     from app.services.daily_service import model_lab
     return model_lab(_platform())
@@ -111,12 +121,17 @@ class BriefingView(BaseView):
         self.run_btn.setToolTip("Ingest today's public files, score with the champion, build and test the "
                                 "challenger, promote or keep the champion. Nothing is sent anywhere.")
         self.run_btn.clicked.connect(self.run_cycle)
+        self.warm_btn = QPushButton("Warm start from backfill")
+        self.warm_btn.setToolTip("Teach the anomaly models from the last 250 stored trading days. Writes no alerts.")
+        self.warm_btn.clicked.connect(self.warm_start)
+        self.warm_btn.hide()
         # today's story
         self.story = QLabel("…")
         self.story.setObjectName("viewSubtitle")
         self.story.setWordWrap(True)
         head = QHBoxLayout()
         head.addWidget(self.story, 1)
+        head.addWidget(self.warm_btn)
         head.addWidget(self.run_btn)
         self.t_day, self.t_quality = KpiTile("Day"), KpiTile("Data quality")
         self.t_regime = KpiTile("Market regime")
@@ -163,6 +178,18 @@ class BriefingView(BaseView):
 
     def refresh(self) -> None:
         self.run(_brief, self._loaded)
+        self.run(_warm_start_needed, self.warm_btn.setVisible)
+
+    def warm_start(self) -> None:
+        self.warm_btn.setEnabled(False)
+        self.reasons.setText("Learning from the stored trading days… this takes several minutes.")
+        self.run(_warm_start, self._warmed)
+
+    def _warmed(self, r: dict) -> None:
+        self.warm_btn.setEnabled(True)
+        self.refresh()
+        self.reasons.setText(f"Warm start done: {r['days_learned']} days learned up to {r['last_day']}; "
+                             f"{r['instruments_scored']:,} instruments can be scored.")
 
     def run_cycle(self) -> None:
         self.run_btn.setEnabled(False)
@@ -198,9 +225,10 @@ class BriefingView(BaseView):
         q = b["data_quality"]
         regime = b.get("drift", {}).get("regime", "—")
         d = b["decision"]
-        decision = {"promoted": "challenger promoted", "rejected": "champion kept"}.get(d, d.replace("_", " "))
+        decision = {"promoted": "challenger promoted", "rejected": "champion kept", "not_evaluable": "not evaluable"}.get(d, d.replace("_", " "))
         self.t_day.set(b["day"], "", f"generated {b['generated_at'][:16].replace('T', ' ')} UTC")
-        self.t_quality.set(q, "", "L0 quality gate")
+        stale = ", ".join((b.get("gate") or {}).get("stale_sources") or [])
+        self.t_quality.set(q, "", f"old file received, fetched again later: {stale}" if stale else "L0 quality gate")
         self.t_regime.set(regime, "", b.get("drift", {}).get("calendar_key", ""))
         self.t_model.set(decision, "", "champion / challenger")
         why = ("; ".join(b["reasons"]) if b["reasons"] else "the challenger was not worse than the champion on "
@@ -252,9 +280,6 @@ class ModelLabView(BaseView):
             charts.addWidget(frame, 1)
             self.plots[key] = plot
         self.plot = self.plots["recall"]
-        self.shadow = QLabel("")
-        self.shadow.setObjectName("muted")
-        self.shadow.setWordWrap(True)
         self.table, self.model, _ = make_table(LAB_COLUMNS, empty_text="No daily cycles yet.")
         table_card, tl = card("Champion vs challenger, by day")
         tl.addWidget(self.table, 1)
@@ -263,7 +288,6 @@ class ModelLabView(BaseView):
         layout.addLayout(head)
         layout.addLayout(charts, 2)
         layout.addWidget(table_card, 2)
-        layout.addWidget(self.shadow)
         layout.addWidget(InfoBanner(SYNTHETIC_NOTE))
         self.tables = [("Champion vs challenger", self.table)]
 
@@ -276,7 +300,9 @@ class ModelLabView(BaseView):
         days = d["days"]
         promoted = sum(x["decision"] == "promoted" for x in days)
         self.summary.setText(f"{len(days)} daily cycle(s) shown: {promoted} promoted, {len(days) - promoted} kept "
-                             f"the champion. KB versions: {d['kb_versions']}.")
+                             f"the champion. KB versions: {d['kb_versions']}."
+                             + (f" Started from a PARTIAL replay (up to {d['adopted']['replay_last_day']})."
+                                if (d.get("adopted") or {}).get("partial") else ""))
         self.model.set_rows([{**x, "reasons": "; ".join(x.get("reasons") or []) or "—"} for x in reversed(days)])
         nan = float("nan")
         x = list(range(len(days)))
@@ -286,8 +312,3 @@ class ModelLabView(BaseView):
                 key = f"{name}_{who}"
                 y = [nan if v.get(key) is None else v[key] for v in days]
                 plot.plot(x, y, pen=pg.mkPen(theme.color(colour), width=2), connect="finite")
-        s = d["shadow"]
-        self.shadow.setText(
-            f"Learned baselines in live scans (shadow, not acted on): {s['checks']} basis checks logged, "
-            f"{s['with_l1_baseline']} with an L1 baseline; both fired {s['both_fired']}, only fixed "
-            f"{s['only_fixed_fired']}, only learned {s['only_l1_fired']}. {s['note']}")

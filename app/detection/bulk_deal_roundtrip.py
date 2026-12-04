@@ -1,16 +1,20 @@
 """
-Bulk/block-deal round trip (architecture L2 #2): the same client buys and
-sells the same scrip within N days in disclosed bulk or block deals.
+Bulk/block-deal round trip (architecture L2 #2): the same client buys and sells the same scrip within N days
+in disclosed bulk or block deals.
 
-Input: deal rows (dicts: day, symbol, client_name, side BUY/SELL, quantity,
-price), e.g. MarketStore bulk_deals + block_deals. Client names are
-compared after normalising case, punctuation and spacing only.
+Input: deal rows (dicts: day, symbol, client_name, side BUY/SELL, quantity, price), e.g. MarketStore bulk_deals +
+block_deals. Client names are compared after normalising case, punctuation and spacing only.
+
+Everyday traders (high-frequency and proprietary firms that trade in and out of many stocks) are learned from the
+deals themselves, never from a list of names, and don't count. One signal per stock lists every remaining client.
+A high score needs extra evidence: an illiquid stock, a large price move, or ASM/GSM membership.
 """
 from __future__ import annotations
 
 import re
 from collections import defaultdict
 from datetime import date
+from typing import Optional
 
 from app.detection import near_miss
 from app.detection import threshold_registry as reg
@@ -25,15 +29,34 @@ def normalise_client(name: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", s)).strip()
 
 
-def detect_bulk_deal_roundtrips(deals: list[dict], as_of: date) -> list[PublicSignal]:
-    """Round trips whose later leg is on or before `as_of` and within the window. One signal per client+scrip."""
+def everyday_traders(deals: list[dict]) -> set[str]:
+    """
+    Clients that traded at least `bulk_everyday_min_symbols` different stocks and round-tripped on the same day in
+    at least `bulk_everyday_min_share` of their deals (a deal = one client in one stock on one day).
+    """
+    legs = defaultdict(lambda: {"BUY": 0.0, "SELL": 0.0})
+    for d in deals:
+        side = str(d["side"]).upper()
+        if side in ("BUY", "SELL") and d.get("quantity"):
+            legs[(normalise_client(d["client_name"]), d["symbol"], d["day"])][side] += float(d["quantity"])
+    symbols, trips, total = defaultdict(set), defaultdict(int), defaultdict(int)
+    for (client, symbol, _day), q in legs.items():
+        symbols[client].add(symbol)
+        total[client] += 1
+        trips[client] += min(q.values()) / max(q.values()) >= reg.get("bulk_roundtrip_min_match")
+    return {c for c in total if len(symbols[c]) >= reg.get("bulk_everyday_min_symbols")
+            and trips[c] / total[c] >= reg.get("bulk_everyday_min_share")}
+
+
+def _best_trips(deals: list[dict], as_of: date, everyday) -> dict:
+    """{symbol: [(match, gap, client, buy, sell), ...]} for round trips completing on `as_of`, best match first."""
     window = reg.get("bulk_roundtrip_days")
     legs = defaultdict(lambda: {"BUY": [], "SELL": []})
     for d in deals:
-        side = str(d["side"]).upper()
-        if side in ("BUY", "SELL") and d["day"] <= as_of and d.get("quantity"):
-            legs[(normalise_client(d["client_name"]), d["symbol"])][side].append(d)
-    out = []
+        side, client = str(d["side"]).upper(), normalise_client(d["client_name"])
+        if side in ("BUY", "SELL") and d["day"] <= as_of and d.get("quantity") and client not in everyday:
+            legs[(client, d["symbol"])][side].append(d)
+    out = defaultdict(list)
     for (client, symbol), sides in sorted(legs.items()):
         best, near = None, None
         seg = next((d.get("segment") for d in sides["BUY"] + sides["SELL"] if d.get("segment")), None)
@@ -47,25 +70,56 @@ def detect_bulk_deal_roundtrips(deals: list[dict], as_of: date) -> list[PublicSi
                 match = small / large
                 if match < min_match:
                     near = match if near is None else max(near, match)
-                    continue
-                cand = (match, -gap, b, s)
-                best = cand if best is None or cand[:2] > best[:2] else best
-        if best is None:
-            if near is not None:
-                near_miss.record(NAME, "bulk_roundtrip_min_match", near, min_match, as_of,
-                                 {"client": client, "match": round(near, 4)}, symbol=symbol, segment=seg)
-            continue
-        match, neg_gap, b, s = best
-        gap = -neg_gap
+                elif best is None or (match, -gap) > (best[0], -best[1]):
+                    best = (match, gap, client, b, s)
+        if best is not None:
+            out[symbol].append(best)
+        elif near is not None:
+            near_miss.record(NAME, "bulk_roundtrip_min_match", near, min_match, as_of,
+                             {"client": client, "match": round(near, 4)}, symbol=symbol, segment=seg)
+    return {s: sorted(t, key=lambda x: (-x[0], x[1], x[2])) for s, t in out.items()}
+
+
+def _extra_evidence(ctx: dict) -> list[str]:
+    out = []
+    t, r = ctx.get("median_turnover_cr"), ctx.get("ret_pct")
+    if t is not None and t < reg.get("pump_illiquid_turnover_cr"):
+        out.append(f"illiquid stock (median turnover ₹{t:.2f} cr/day)")
+    if r is not None and abs(r) >= reg.get("bulk_large_move_pct"):
+        out.append(f"price moved {r:+.1f}% that day")
+    if ctx.get("surveillance"):
+        out.append(f"on the {ctx['surveillance']} surveillance list")
+    return out
+
+
+def detect_bulk_deal_roundtrips(deals: list[dict], as_of: date, everyday=frozenset(),
+                                context: Optional[dict] = None) -> list[PublicSignal]:
+    """
+    One signal per stock whose round trips complete on `as_of`. everyday: normalised client names to ignore.
+    context: {symbol: {"volume", "ret_pct", "median_turnover_cr", "surveillance"}} (missing values = unknown).
+    """
+    window, out = reg.get("bulk_roundtrip_days"), []
+    for symbol, trips in sorted(_best_trips(deals, as_of, everyday).items()):
+        ctx = (context or {}).get(symbol, {})
+        match, gap, _c, b0, s0 = trips[0]
+        extra = _extra_evidence(ctx)
         score = clamp01(0.35 + 0.4 * match + 0.05 * (window - gap))
-        first, second = (b, s) if b["day"] <= s["day"] else (s, b)
-        expl = (f"{symbol}: {b['client_name']} bought {int(b['quantity']):,} at ₹{float(b['price']):,.2f} and sold "
-                f"{int(s['quantity']):,} at ₹{float(s['price']):,.2f} within {gap} day(s) "
-                f"({first['day']} {first['side'].lower()}, {second['day']} {second['side'].lower()}); "
-                f"the smaller leg is {match:.0%} of the larger. A disclosed round trip can create volume without a "
-                f"change of ownership. {PUBLIC_DATA_NOTE}")
+        if not extra:
+            score = min(score, reg.get("bulk_score_without_evidence"))
+        clients, parts = [], []
+        for m, g, _client, b, s in trips:
+            share = min(float(b["quantity"]), float(s["quantity"])) / ctx["volume"] if ctx.get("volume") else None
+            clients.append({"client": b["client_name"], "match": round(m, 4), "gap_days": g,
+                            "share_of_volume": None if share is None else round(share, 4)})
+            parts.append(f"{b['client_name']} "
+                         + ("" if share is None else f"({share:.1%} of the day's volume) ")
+                         + f"bought {int(b['quantity']):,} at ₹{float(b['price']):,.2f} on {b['day']} and sold "
+                         f"{int(s['quantity']):,} at ₹{float(s['price']):,.2f} on {s['day']} ({m:.0%} matched)")
+        expl = (f"{symbol}: {len(trips)} client(s) both bought and sold in disclosed bulk/block deals: "
+                f"{'; '.join(parts)}. A disclosed round trip can create volume without a change of ownership. "
+                f"Extra evidence: {', '.join(extra) or 'none, so the score is capped'}. {PUBLIC_DATA_NOTE}")
         out.append(PublicSignal(NAME, symbol, as_of, score, severity(score), expl,
-                                {"client": b["client_name"], "buy_day": b["day"].isoformat(),
-                                 "sell_day": s["day"].isoformat(), "buy_qty": b["quantity"],
-                                 "sell_qty": s["quantity"], "match": match, "gap_days": gap}))
+                                {"clients": clients, "clients_count": len(trips), "extra_evidence": extra,
+                                 "client": b0["client_name"], "buy_day": b0["day"].isoformat(),
+                                 "sell_day": s0["day"].isoformat(), "match": match, "gap_days": gap}))
     return out

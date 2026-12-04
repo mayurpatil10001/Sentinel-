@@ -223,7 +223,7 @@ def create_or_update_alert(
             if improved:
                 existing.score = round(score, 4)
                 existing.severity = severity
-                existing.explanation = explanation
+                existing.explanation = f"[TIER {tier}] {explanation}"
             if ml_anomaly_score is not None:
                 existing.ml_anomaly_score = ml_anomaly_score
                 existing.score_method = score_method
@@ -236,7 +236,7 @@ def create_or_update_alert(
             old_score = existing.score
             existing.score = round(score, 4)
             existing.severity = severity
-            existing.explanation = explanation
+            existing.explanation = f"[TIER {tier}] {explanation}"
             existing.window_end = window_end
             # Merge account lists (union, dedup)
             merged = list(set(

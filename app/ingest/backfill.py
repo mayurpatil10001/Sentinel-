@@ -23,25 +23,30 @@ from typing import Iterable, Optional
 from app.ingest.fetch import NSEFetcher, RawCache, SourceRefused
 from app.ingest import holidays as hol
 from app.ingest.quality import POSSIBLE_HOLIDAY, STRUCTURAL_DAYS, drop_zero_price_rows, is_trading_day, run_gate
-from app.ingest.sources import SOURCES, Source
+from app.ingest.sources import SOURCES, Source, StaleFile
 from app.ingest.state import IngestState
 
 logger = logging.getLogger(__name__)
 
 
 def _store(platform, state, source: Source, raw: bytes, request_day: date, start: date, end: date,
-           force: bool, holidays=()) -> str:
+           force: bool, holidays=(), expected: Optional[date] = None) -> str:
+    """expected: the trading day a "current" file should be for (None = any day is fine)."""
     try:
         df, day = source.parse(raw, request_day)
+    except StaleFile as e:
+        return _stale(platform, state, source, request_day, request_day, str(e))
     except Exception as e:  # unreadable / changed schema → the day fails the gate, nothing is stored
         state.record_gate(request_day, source.name, False, 0,
                           [{"check": "schema", "passed": False, "detail": f"{type(e).__name__}: {e}"}])
         return "gate_failed"
     if day is None:
         return "empty_list"
+    if expected is not None and day < expected:
+        return _stale(platform, state, source, expected, request_day, f"file is for {day}, expected {expected}")
     if not (start <= day <= end):
         return "outside_range"
-    if not force and state.gate(day, source.name) is not None:
+    if not force and state.gate(day, source.name) is not None and source.name not in state.stale_sources(day):
         return "done"
     downloaded = len(df)
     df, drop_checks = drop_zero_price_rows(source, df)
@@ -56,6 +61,15 @@ def _store(platform, state, source: Source, raw: bytes, request_day: date, start
         platform.market_store.write(source.name, day, df)
     state.record_gate(day, source.name, passed, len(df), checks, downloaded=downloaded)
     return "stored" if passed else "gate_failed"
+
+
+def _stale(platform, state, source: Source, day: date, request_day: date, detail: str) -> str:
+    """The source fails its gate for `day`; the cached copy goes, so the next run downloads the file again."""
+    raw_cache_of(platform).drop(source, request_day)
+    state.record_gate(day, source.name, False, 0, [{"check": "trade_date", "passed": False, "detail": detail}])
+    state.set_status(source.name, "stale", detail)
+    logger.warning("%s: stale file (%s); it will be fetched again", source.name, detail)
+    return "stale"
 
 
 def raw_cache_of(platform) -> RawCache:
@@ -131,7 +145,7 @@ def run_backfill(platform, start: date, end: date, sources: Optional[Iterable[st
     holiday_days = set(hol.holidays(platform.data_dir))
     listed_years = hol.covered_years(platform.data_dir)
 
-    def attempt(src: Source, request_day: date) -> None:
+    def attempt(src: Source, request_day: date, expected: Optional[date] = None) -> None:
         try:
             raw = _raw(cache, fetcher, src, request_day)
         except SourceRefused as e:
@@ -147,7 +161,7 @@ def run_backfill(platform, start: date, end: date, sources: Optional[Iterable[st
                 state.flag_day(request_day, POSSIBLE_HOLIDAY, "no CM bhavcopy published; no NSE holiday list for "
                                f"{request_day.year}")
             return
-        result = _store(platform, state, src, raw, request_day, start, end, force, holiday_days)
+        result = _store(platform, state, src, raw, request_day, start, end, force, holiday_days, expected)
         summary[src.name][result] += 1
         if result in ("stored", "done"):
             state.set_status(src.name, "ok", "")
@@ -159,14 +173,17 @@ def run_backfill(platform, start: date, end: date, sources: Optional[Iterable[st
             for src in dated:
                 if src.name in refused or not src.available_on(day):
                     continue
-                if not force and state.gate(day, src.name) is not None:
+                if not force and state.gate(day, src.name) is not None and src.name not in state.stale_sources(day):
                     summary[src.name]["done"] += 1
                     continue
                 attempt(src, day)
         day += timedelta(days=1)
 
+    latest = today                       # "current" files should be for the latest trading day
+    while not is_trading_day(latest, holiday_days):
+        latest -= timedelta(days=1)
     for src in (SOURCES[n] for n in names if SOURCES[n].history == "current"):
-        attempt(src, min(end, today))   # the cache key; the file says which day it's for
+        attempt(src, min(end, today), latest if end >= latest else None)   # min(...) is the cache key
 
     out = {name: dict(c) for name, c in summary.items()}
     logger.info("Backfill %s..%s done in %.1fs: %s", start, end, time.monotonic() - t0, out)

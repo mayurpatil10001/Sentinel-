@@ -52,7 +52,14 @@ class Files:
 
     def fetch(self, source, day):
         self.calls.append((source.name, day))
-        return self.by_day.get(day) if source.name == "fo_bhavcopy" else None
+        raw = self.by_day.get(day) if source.name == "fo_bhavcopy" else None
+        if raw is None:
+            return None
+        buf = io.BytesIO()                                 # the recorded day's rows, dated `day` like a real file
+        with zipfile.ZipFile(io.BytesIO(raw)) as z, zipfile.ZipFile(buf, "w") as out:
+            for n in z.namelist():
+                out.writestr(n, z.read(n).replace(b"2026-11-27", day.isoformat().encode()))
+        return buf.getvalue()
 
 
 def days(n, start=date(2026, 9, 1)):

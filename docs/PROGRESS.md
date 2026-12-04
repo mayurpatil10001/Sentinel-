@@ -232,6 +232,14 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Screen-switch limit is 150 ms for first and later shows (measured: ≤ 32 ms); it times the switch plus first paint, not data that workers deliver later.
 - Fast suite: 924 passed, 1 skipped. Per-commit and nightly suites not run. Screenshots of every screen: `docs/screens/part2/` (`python -m tools.render_screens --part 2`; SYNTHETIC demo rows).
 
+### Fixes from the alert audit (2026-12-04)
+- **AI:** "Warm start from backfill" (250 stored days into the app's own store; offered once, button in the Briefing; run on 2026-12-04: 2,760 instruments scored). Partial replays can be adopted, labelled partial. New decision `not_evaluable`: the champion stays and the challenger keeps learning in `kb["candidate"]`.
+- **Rules:** no end-of-day basis rule; everyday traders learned from bulk deals; high bulk-deal scores need extra evidence; at most 30 % of the case list per pattern; end-of-day severity capped at high; sustained-volume and circuit alerts dated on the last day of the run. New values are in `threshold_registry.py` and `config/daily_loop.yaml`.
+- **Data:** files are checked for their trade date (stale = gate fails, fetched again); special sessions in `config/calendar.yaml` stay out of baselines; scans report failed / degraded; Fyers rate limits are retried; the futures check uses the real monthly contract, one quote call, and only continuous trading.
+- **Records:** `clients_count`, `alert_market_data` (exact candles / quotes / option chain), `scan_runs.basis_checks`; shadow log removed; live rows corrected by `app/services/audit_fix_service.py` (backup first).
+- **Settings:** "Start with Windows" and scheduler auto-start (live mode only), both off by default.
+- Tests: `tests/test_audit_fixes_2026_12_04.py` (25; 24 fail on the old code). Replay of the audited days: "After fixes" in `docs/ALERT_AUDIT_2026-12-04.md`.
+
 ### Daily Case List → eod_daily alerts (2026-11-29, owner decision)
 - `app/services/eod_alert_service.py`, run after every daily cycle (and so in the real-data replay, writing to `real_run_alerts.db`): the briefing's cases — only the top K shown to analysts (analyst budget, 20) — become alerts with source `eod_daily` via the normal `create_or_update_alert()` (dedup per instrument, pattern and date; tier-1 suppression applies). One alert per rule detector on the case (pattern = detector, score = its rule score); a case with no detector becomes an `l3_anomaly` alert scored by its anomaly score. Lower-ranked signals stay signals only.
 - Explanations carry the case's rank, case priority with its layer breakdown, and the L3 winning channel / driver / anomaly z.

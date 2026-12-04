@@ -21,7 +21,7 @@ VIEWS = [
     # AI
     ("aihealth", "AI Health", "Verdicts per pattern, active models, ensemble weights, metrics, drift."),
     ("aiknowledge", "AI Knowledge", "Knowledge-base timeline, diff, rollback, freeze and export."),
-    ("modellab", "Model Lab", "Champion vs challenger metrics over time; shadow learned baselines."),
+    ("modellab", "Model Lab", "Champion vs challenger metrics over time."),
     ("thresholds", "Threshold Proposals", "Pending threshold changes with evidence; approve or reject."),
     # DATA & SYSTEM
     ("sources", "Sources", "Data-source health."),

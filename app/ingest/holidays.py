@@ -17,12 +17,16 @@ from __future__ import annotations
 
 import json
 from datetime import date, datetime
+from functools import lru_cache
 from pathlib import Path
+
+import yaml
 
 from app.ingest.fetch import SourceRefused
 from app.ingest.sources import Source
 
 REFRESH_DAYS = 30
+_CALENDAR = Path(__file__).resolve().parents[2] / "config" / "calendar.yaml"
 HOLIDAY_SOURCE = Source("holidays", "current", "json", lambda raw, day: (None, None), (), json_api=True,
                         description="NSE trading-holiday list (CM segment)")
 
@@ -38,6 +42,12 @@ def load(data_dir) -> dict:
 
 def holidays(data_dir) -> dict[date, str]:
     return {date.fromisoformat(d): desc for d, desc in load(data_dir)["days"].items()}
+
+
+@lru_cache(maxsize=1)
+def special_sessions() -> frozenset:
+    """Short special sessions (Muhurat trading): never part of a baseline."""
+    return frozenset(yaml.safe_load(_CALENDAR.read_text(encoding="utf-8")).get("special_sessions") or ())
 
 
 def covered_years(data_dir) -> set[int]:

@@ -22,6 +22,8 @@ from app.platform.profile import build_platform
 from app.services import daily_service
 from tests.test_normality_phase_c import Market, trading_days
 
+pytestmark = pytest.mark.timeout(400)       # the shared fixture runs 35 full daily cycles (about 105 s)
+
 DAYS = trading_days(date(2025, 3, 3), 60)
 
 
@@ -100,14 +102,14 @@ def test_60_day_replay_completes_and_logs_each_step(tmp_path):
     briefs = [cycle(p, ingest, d) for d in DAYS]
     assert len(p.model_store.versions(KB)) == 60 and len(p.model_store.versions(BRIEFING)) == 60
     assert all(set(b["timing_s"]) == STEPS for b in briefs)
-    assert {b["decision"] for b in briefs} <= {"promoted", "rejected"}
+    assert {b["decision"] for b in briefs} <= {"promoted", "rejected", "not_evaluable"}
     promoted = sum(b["decision"] == "promoted" for b in briefs)
     # Regression: warm-up days (no L3 scores) must not count as case history and freeze the champion.
     assert not any("case count" in r for b in briefs for r in b["reasons"])
     assert promoted >= 50, [b["reasons"] for b in briefs if b["decision"] != "promoted"][:5]
     events = [p.model_store.load(EVENTS, v)["type"] for v in p.model_store.versions(EVENTS)]
     assert events.count("daily_cycle_started") == 60
-    assert events.count("challenger_promoted") + events.count("challenger_rejected") == 60
+    assert sum(e.startswith("challenger_") for e in events) == 60
     last = briefs[-1]
     assert last["metrics"]["recall_challenger"] is not None and "quiet_days_used" in last["metrics"]
     assert last["benchmark_note"].startswith("Synthetic") and len(last["cases"]) <= 20
@@ -205,7 +207,7 @@ def test_gate_failure_learns_nothing(warmed):
     assert b["decision"] == "no_learning" and b["data_quality"] == "degraded"
     assert kb_dump(p) == before
     assert p.model_store.load(EVENTS)["type"] == "data_gate_failed"
-    assert cycle(p, ingest, DAYS[36])["decision"] in ("promoted", "rejected")   # next day carries on
+    assert cycle(p, ingest, DAYS[36])["decision"] in ("promoted", "rejected", "not_evaluable")   # next day carries on
 
 
 def test_same_day_twice_is_skipped(warmed):
@@ -278,24 +280,6 @@ def test_scheduler_registers_the_daily_job(monkeypatch):
     monkeypatch.setattr(sched, "_scheduler", None)
 
 
-# ── shadow learned baselines ──────────────────────────────────────────────────
-
-def test_shadow_logs_learned_vs_fixed_without_acting(tmp_path):
-    from app.services import shadow_service
-
-    p = build_platform("laptop", data_dir=str(tmp_path / "s"))
-    p.market_store.write("residuals", date(2026, 11, 27), pd.DataFrame({"symbol": ["NIFTY"], "basis_scale": [0.0005]}))
-    when = datetime(2026, 11, 28, 5, 0)
-    shadow_service.record_basis_shadow("NIFTY", 26000.0, 26150.0, date(2026, 12, 29), when, None, platform=p)
-    shadow_service.record_basis_shadow("UNKNOWN", 100.0, 100.2, date(2026, 12, 29), when, None, platform=p)
-    shadow_service.record_basis_shadow("BAD", float("nan"), 1.0, date(2026, 12, 29), when, None, platform=p)  # swallowed
-    s = shadow_service.summary(p)
-    assert s["checks"] == 2 and s["with_l1_baseline"] == 1 and "never acted on" in s["note"]
-    rows = [json.loads(l) for l in (p.data_dir / "shadow" / "basis_l1.jsonl").read_text().splitlines()]
-    assert rows[0]["l1_threshold"] == pytest.approx(0.0015) and rows[0]["fixed_fired"] is False
-    p.job_runner.shutdown()
-
-
 # ── desktop ───────────────────────────────────────────────────────────────────
 
 qt = pytest.mark.skipif(importlib.util.find_spec("PySide6") is None or importlib.util.find_spec("pytestqt") is None,
@@ -322,4 +306,3 @@ def test_briefing_and_model_lab_views(qtbot, warmed, monkeypatch):
     qtbot.addWidget(lab)
     lab.refresh()
     assert lab.model.rowCount() == 35 and "35 daily cycle(s)" in lab.summary.text()
-    assert "shadow, not acted on" in lab.shadow.text()

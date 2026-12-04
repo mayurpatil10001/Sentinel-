@@ -246,6 +246,8 @@ class Alert(Base):
     ai_kb_version = Column(Integer, nullable=True)
     ai_explanation = Column(String(4096), nullable=True)
     ai_scored_at = Column(DateTime, nullable=True)
+    # bulk-deal alerts: how many clients the explanation lists (occurrences counts re-detections)
+    clients_count = Column(Integer, nullable=True)
     ai_trained_n = Column(Integer, nullable=True)        # verdicts the pattern's model had learned from
     status = Column(String(16), default="open")  # open/investigating/escalated/closed
     escalated_to_sebi = Column(Boolean, default=False)
@@ -270,6 +272,17 @@ class Alert(Base):
 # ---------------------------------------------------------------------------
 # AlertStatusEvent — one row per alert lifecycle change (the status audit trail)
 # ---------------------------------------------------------------------------
+
+class AlertMarketData(Base):
+    """The exact broker data (candles, quotes) a live alert was computed from; one row per created / re-scored alert."""
+
+    __tablename__ = "alert_market_data"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    alert_id = Column(String(36), ForeignKey("alerts.id"), nullable=False, index=True)
+    recorded_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    payload = Column(JSON, nullable=False)
+
 
 class AlertStatusEvent(Base):
     """
@@ -367,6 +380,7 @@ class ScanRun(Base):
     # "skipped" = not authenticated, outside hours, or holiday
     # "error"   = unexpected exception
     status = Column(String(16), nullable=False)
+    basis_checks = Column(Integer, nullable=True)   # index futures checks that ran (of 3)
     error_summary = Column(String(1024), nullable=True)
     # Last bar timestamp used for detection (None if skipped before data fetch)
     data_as_of = Column(DateTime, nullable=True)

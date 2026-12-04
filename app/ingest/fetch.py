@@ -51,6 +51,10 @@ class RawCache:
         tmp.replace(p)
 
 
+    def drop(self, source: Source, day: date) -> None:
+        self.path(source, day).unlink(missing_ok=True)
+
+
 class NSEFetcher:
     """Network fetcher. For "current" sources `day` is only the cache key (the fetch date)."""
 

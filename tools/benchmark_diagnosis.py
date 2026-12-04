@@ -42,8 +42,7 @@ def main():
     snap_at = {i - HISTORY: i for i in sample_idx}               # model state before the 13-day trajectory
     cal = normality_service.calendar_config(p.data_dir)
     brains = {f: Brain(cal, fusion=f) for f in FUSIONS}
-    from app.services.case_signals import make_case_signals
-    signals = make_case_signals(cal)
+    from app.services.case_signals import case_signals as signals
     thr = 3.0
     snaps: dict = {}
     recent: deque = deque(maxlen=HISTORY - 1)

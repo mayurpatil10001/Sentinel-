@@ -35,8 +35,10 @@ class SettingsDialog(QDialog):
 
         self.app_id = QLineEdit(settings.fyers_app_id)
         self.redirect = QLineEdit(settings.fyers_redirect_uri)
-        self.autostart = QCheckBox("Start the scheduler when the app opens")
+        self.autostart = QCheckBox("Start the scheduler when the app opens (live mode)")
         self.autostart.setChecked(settings.auto_start_scheduler)
+        self.windows = QCheckBox("Open the app when I sign in to Windows")
+        self.windows.setChecked(settings.start_with_windows)
         self.sound = QCheckBox("Play a sound when a scan creates a new high or critical alert")
         self.sound.setChecked(settings.alert_sound)
         from desktop.settings import default_market_dir
@@ -65,6 +67,7 @@ class SettingsDialog(QDialog):
         form.addRow("Fyers app ID", self.app_id)
         form.addRow("Fyers redirect URI", self.redirect)
         form.addRow("Auto-start scheduler", self.autostart)
+        form.addRow("Start with Windows", self.windows)
         form.addRow("Alert sound", self.sound)
         form.addRow("Reviewer name", self.reviewer)
         form.addRow("Daily review target", self.target)
@@ -105,5 +108,6 @@ class SettingsDialog(QDialog):
             review_target=self.target.value(),
             market_data_dir=self.market.text().strip(),
             auto_start_scheduler=self.autostart.isChecked(),
+            start_with_windows=self.windows.isChecked(),
             alert_sound=self.sound.isChecked(),
         )

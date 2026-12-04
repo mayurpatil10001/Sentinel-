@@ -101,6 +101,11 @@ def _safe_migrate_columns(bind=None):
                 conn.execute(text("ALTER TABLE instruments ADD COLUMN source VARCHAR(32) DEFAULT 'synthetic_demo'"))
                 conn.commit()
 
+        if "scan_runs" in existing_tables and "basis_checks" not in {
+                c["name"] for c in inspector.get_columns("scan_runs")}:
+            conn.execute(text("ALTER TABLE scan_runs ADD COLUMN basis_checks INTEGER"))
+            conn.commit()
+
         if "alerts" in existing_tables:
             alert_cols = {col["name"] for col in inspector.get_columns("alerts")}
             if "event_date" not in alert_cols:
@@ -119,7 +124,7 @@ def _safe_migrate_columns(bind=None):
                 conn.execute(text("ALTER TABLE alerts ADD COLUMN score_method VARCHAR(32)"))
             for col, typ in (("ai_probability", "FLOAT"), ("ai_status", "VARCHAR(32)"), ("ai_kb_version", "INTEGER"),
                              ("ai_explanation", "VARCHAR(4096)"), ("ai_scored_at", "DATETIME"),
-                             ("ai_trained_n", "INTEGER")):
+                             ("ai_trained_n", "INTEGER"), ("clients_count", "INTEGER")):
                 if col not in alert_cols:
                     conn.execute(text(f"ALTER TABLE alerts ADD COLUMN {col} {typ}"))
             conn.commit()

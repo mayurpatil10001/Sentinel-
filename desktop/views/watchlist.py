@@ -221,6 +221,10 @@ def scan_summary(result: dict) -> str:
         return result.get("message") or "Scan already running"
     if result.get("status") == "error":
         return f"Scan failed: {result.get('error')}"
+    if result.get("scan_status") == "failed":
+        return f"Scan failed: {result.get('error')}"
+    if result.get("scan_status") == "degraded":
+        return f"Scan degraded: {result.get('error')} · {result.get('alerts_created', 0)} new alerts"
     if result.get("scan_status") == "skipped" or result.get("error"):
         return f"Scan skipped: {result.get('error')}"
     found = len(result.get("detections") or [])
