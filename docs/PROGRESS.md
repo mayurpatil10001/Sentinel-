@@ -36,7 +36,8 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 - Presentation mode (status bar, Ctrl+Shift+P): every worker result has names replaced by tokens (`ENT-` + 8 hex digits; 4 would collide with thousands of names). Exports, SAR copy/save, the AI knowledge export, watch reports and screenshots always use tokens; real names are a separate choice recorded in Audit. Limit: a person named only in free text, without a title, isn't recognised.
 - Time and peak memory of each intelligence step are in the cycle's timing log.
 - Real data, one month (scratch copy): 497 names → 458 entities, 22 days rebuilt in 5.6 s at 130 MB.
-- Tests (real `.venv` runs): RESULTLINE
+- Fixed on the way: a background error arriving while the window closes no longer opens a dialog on it (this crashed Qt).
+- Tests (real `.venv` run, 2026-12-04, per-commit suite, which includes the fast one): 1047 passed, 1 skipped, 12 warnings.
 
 ### Phase 0
 - API key env var is `SENTINEL_API_KEY`, not the spec's `NIRIKSHAK_API_KEY` (owner's instruction).
