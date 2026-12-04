@@ -25,7 +25,7 @@ from app.ingest.sources import SOURCES, _nse_day, _records
 from app.ingest.state import IngestState
 
 logger = logging.getLogger(__name__)
-PAN = re.compile(r"[A-Z]{5}[0-9]{4}[A-Z](?![A-Z])")
+PAN = re.compile(r"[A-Z]{5}(?=[A-Z]*[0-9])[0-9IOSB]{4}[A-Z](?![A-Z])")      # also misprinted ones (a letter for a digit)
 MIN_PUBLIC_PCT = 1.0
 HOLDER_COLUMNS = ["symbol", "quarter_end", "record_id", "holder_name", "category", "promoter", "pct", "source_url"]
 BACKLOG_DAYS = 120
