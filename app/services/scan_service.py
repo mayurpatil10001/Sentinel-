@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pytz
 from sqlalchemy.orm import Session
 
-from app.db.models import Alert, AlertMarketData, Instrument, InstrumentType, ScanRun
+from app.db.models import Alert, AlertMarketData, ForecastWatch, Instrument, InstrumentType, ScanRun
 from app.workers.detection_worker import build_fyers_symbol, is_failure, run_detection_for_symbol
 from app.alerts.manager import create_or_update_alert
 
@@ -59,6 +59,51 @@ SCAN_WATCHLIST = [
     ("ZOMATO",     "EQUITY"), ("TATAMOTORS", "EQUITY"),
 ]
 
+
+
+MAX_FORECAST_STOCKS = 10
+
+
+def forecast_stocks(db: Session) -> List[Dict]:
+    """Stocks a person added from the risk forecast, oldest first."""
+    return [{"symbol": w.symbol, "source": "forecast", "added_by": w.added_by, "added_at": w.added_at.isoformat(timespec="minutes")}
+            for w in db.query(ForecastWatch).order_by(ForecastWatch.added_at, ForecastWatch.symbol)]
+
+
+def scan_list(db: Session, limit: Optional[int] = None) -> List[tuple]:
+    """The fixed scan watchlist (its first `limit` symbols) plus the stocks added from the risk forecast."""
+    return SCAN_WATCHLIST[:limit] + [(w["symbol"], "EQUITY") for w in forecast_stocks(db)]
+
+
+def add_forecast_stock(db: Session, symbol: str, who: str) -> str:
+    """Only ever called after a person confirmed this one stock."""
+    from app.platform.profile import get_platform
+    from app.services.eod_alert_service import _instrument
+    ms = get_platform().market_store
+    days = ms.dates("forecast")[-1:]
+    if not days or symbol not in set(ms.read("forecast", days[0], days[0], columns=["symbol"])["symbol"]):
+        raise ValueError(f"{symbol} is not in the latest risk forecast.")
+    if symbol in {s for s, _ in scan_list(db)}:
+        raise ValueError(f"{symbol} is already in the scan watchlist.")
+    if db.query(ForecastWatch).count() >= MAX_FORECAST_STOCKS:
+        raise ValueError(f"At most {MAX_FORECAST_STOCKS} stocks can be added from the forecast. Remove one in Watchlist first.")
+    _instrument(db, symbol, None)                     # the scan skips stocks without an instrument
+    db.add(ForecastWatch(symbol=symbol, added_by=who))
+    _log_forecast_stock(db, "add", symbol, who)
+    return f"{symbol} added to the scan watchlist."
+
+
+def remove_forecast_stock(db: Session, symbol: str, who: str) -> str:
+    row = db.get(ForecastWatch, symbol)
+    if row is not None:
+        db.delete(row)
+        _log_forecast_stock(db, "remove", symbol, who)
+    return f"{symbol} removed from the scan watchlist."
+
+
+def _log_forecast_stock(db: Session, what: str, symbol: str, who: str) -> None:
+    from app.security.access_log import log_evidence_access
+    log_evidence_access(db, f"scan {what}:{symbol}"[:36], who, False, 0)      # commits the change together with its log row
 
 
 def _detect(db, inst, source, *args, **kwargs):
@@ -446,7 +491,7 @@ def run_watchlist_scan(
             _state["running"] = True
             _state["error"] = None
         try:
-            result = _run_scan(db, symbols if symbols is not None else SCAN_WATCHLIST, mode=mode, source=source)
+            result = _run_scan(db, symbols if symbols is not None else scan_list(db), mode=mode, source=source)
         except Exception as e:
             with _lock:
                 _state["error"] = str(e)

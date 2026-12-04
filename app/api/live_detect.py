@@ -36,7 +36,7 @@ def run_scan(
     db: Session = Depends(get_db),
 ):
     """Run a manipulation scan on live/last-session market data (one at a time)."""
-    return scan_service.run_watchlist_scan(db, scan_service.SCAN_WATCHLIST[:max_symbols], mode="manual")
+    return scan_service.run_watchlist_scan(db, scan_service.scan_list(db, max_symbols), mode="manual")
 
 
 @router.post("/scan/{symbol}", dependencies=[Depends(require_api_key)])

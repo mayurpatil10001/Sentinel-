@@ -277,7 +277,7 @@ def _do_scan_blocking(db: Session, mode: str) -> None:
     # Run detection through scan_service so it shares the in-process scan lock
     try:
         source = "eod_history" if mode == "eod" else "live_fyers"
-        result = scan_service.run_watchlist_scan(db, scan_service.SCAN_WATCHLIST, mode=mode, source=source)
+        result = scan_service.run_watchlist_scan(db, scan_service.scan_list(db), mode=mode, source=source)
         if result.get("status") == "already_running":
             logger.info("[scheduler] A scan is already running in this process — skipped.")
             return

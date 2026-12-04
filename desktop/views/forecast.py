@@ -6,11 +6,12 @@ from collections import defaultdict
 import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QGraphicsRectItem, QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QLabel, QPushButton, QSizePolicy
+from PySide6.QtWidgets import QGraphicsRectItem, QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QHBoxLayout, QLabel, QMessageBox, QPushButton, QWidget
 
 from app.nirikshak_ai.forecast import DISCLAIMER
 from desktop import theme
 from desktop.views.base import BaseView
+from desktop.views.fingerprints import told
 from desktop.widgets.common import Banner, make_table, pen
 from desktop.widgets.components import titled_card
 
@@ -57,9 +58,21 @@ class ForecastView(BaseView):
         self.heat.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.heat.setAccessibleName("Average 30-day risk by industry and size; the table below has the same data")
         self.everything = QPushButton("Show all stocks")
-        self.everything.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         self.everything.clicked.connect(lambda: self.pick(None))
         self.table, self.model, self.proxy = make_table(COLUMNS, empty_text="No forecast yet. The daily cycle makes one after each trading day.")
+        self.add = QPushButton("Add to scan watchlist…")
+        self.add.setEnabled(False)
+        self.add.clicked.connect(self.add_stock)
+        self.message = QLabel("")
+        self.message.setWordWrap(True)
+        self.table.selectionModel().selectionChanged.connect(lambda *_: self.add.setEnabled(self._selected() is not None))
+        bar = QWidget()
+        bar.setObjectName("clear")
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.everything)
+        row.addWidget(self.add)
+        row.addWidget(self.message, 1)
         self.table.sortByColumn(1, Qt.DescendingOrder)
         self.tables = [("Risk forecast", self.table)]
         self.plot = pg.PlotWidget()
@@ -71,7 +84,7 @@ class ForecastView(BaseView):
         lay.addWidget(Banner(DISCLAIMER, "warn"))
         lay.addWidget(self.status)
         lay.addWidget(titled_card("Average risk by industry and size", self.heat, hint="hover for the reasons, click to list the stocks", height=420))
-        lay.addWidget(titled_card("Stocks", self.everything, self.table, height=320), 1)
+        lay.addWidget(titled_card("Stocks", bar, self.table, height=320), 1)
         lay.addWidget(titled_card("How finished forecasts turned out", self.record, self.plot))
 
     def refresh(self) -> None:
@@ -97,8 +110,24 @@ class ForecastView(BaseView):
                 self.plot.plot([b["mean_p"] for b in t["curve"]], [b["frac_pos"] for b in t["curve"]], pen=pg.mkPen(c, width=2), symbol="o", symbolBrush=c, symbolPen=None)
         self.pick(None)
 
+    def _selected(self):
+        rows = self.table.selectionModel().selectedRows()
+        return self.proxy.source_row(rows[0].row())["symbol"] if rows else None
+
+    def confirm(self, title: str, text: str) -> bool:
+        return QMessageBox.question(self, title, text) == QMessageBox.Yes
+
+    def add_stock(self) -> None:
+        from app.services import scan_service
+        symbol = self._selected()
+        who = (self.ctx.settings.reviewer_name or "").strip() or "desktop analyst"
+        if symbol and self.confirm("Add to scan watchlist", f"Every live scan will also read {symbol} until you remove it in Watchlist. "
+                                   f"At most {scan_service.MAX_FORECAST_STOCKS} forecast stocks can be added. Add {symbol}?"):
+            self.run(told(lambda db: scan_service.add_forecast_stock(db, symbol, who)), self.message.setText)
+
     def pick(self, key) -> None:
         self.picked = key
+        self.add.setEnabled(False)
         self.model.set_rows([r for r in self.rows if key in (None, (r["sector"], r["size"]))])
         self.everything.setEnabled(key is not None)
         cells = defaultdict(list)

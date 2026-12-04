@@ -3,7 +3,7 @@ Watchlist: live Fyers quotes, the scan watchlist with Scan now and the
 per-symbol results of the last scan, and the instruments table (filters).
 """
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
 from app.services import instruments_service, live_service, scan_service
 from desktop.views.base import BaseView
@@ -30,6 +30,7 @@ RESULT_COLUMNS = [
     ("outcome", "Queue", "text"),
     ("explanation_short", "Why", "text"),
 ]
+ADDED_COLUMNS = [("symbol", "Stock", "text"), ("source_text", "Source", "text"), ("added_by", "Added by", "text"), ("added_at", "Added (UTC)", "text")]
 INSTRUMENT_COLUMNS = [
     ("symbol", "Symbol", "text"),
     ("exchange", "Exchange", "text"),
@@ -41,7 +42,6 @@ INSTRUMENT_COLUMNS = [
     ("open_alert_count", "Active signals", "int"),
     ("scanned", "In scan watchlist", "text"),
 ]
-SCANNED = {sym for sym, _ in scan_service.SCAN_WATCHLIST}
 QUOTE_REFRESH_MS = 15_000
 
 
@@ -105,6 +105,26 @@ class WatchlistView(BaseView):
         self.results.setMinimumHeight(140)
         sl.addWidget(self.results, 1)
 
+        # Stocks added from Risk Forecast (hidden while there are none)
+        self.added_box = QWidget()
+        self.added_box.setObjectName("clear")
+        al = QVBoxLayout(self.added_box)
+        al.setContentsMargins(0, 0, 0, 0)
+        abar = QHBoxLayout()
+        abar.addWidget(QLabel("Added from Risk Forecast, scanned every time"), 1)
+        self.remove_added = QPushButton("Remove")
+        self.remove_added.setEnabled(False)
+        self.remove_added.clicked.connect(self.remove_stock)
+        abar.addWidget(self.remove_added)
+        al.addLayout(abar)
+        self.added, self.added_model, self.added_proxy = make_table(ADDED_COLUMNS, empty_text="None.")
+        self.added.setMinimumHeight(110)
+        self.added.selectionModel().selectionChanged.connect(
+            lambda *_: self.remove_added.setEnabled(bool(self.added.selectionModel().selectedRows())))
+        al.addWidget(self.added)
+        self.added_box.hide()
+        sl.addWidget(self.added_box)
+
         # Instruments
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search symbol, exchange or asset class")
@@ -148,8 +168,20 @@ class WatchlistView(BaseView):
         layout.addWidget(inst_card, 3)
 
     def refresh(self) -> None:
-        self.load(instruments_service.list_instruments, on_result=self._instruments)
+        self.load(scan_service.forecast_stocks, on_result=self._added)
+        self.load(lambda db: (instruments_service.list_instruments(db), {s for s, _ in scan_service.scan_list(db)}), on_result=self._instruments)
         self.refresh_quotes()
+
+    def _added(self, rows: list) -> None:
+        self.added_model.set_rows([{**r, "source_text": f"source: {r['source']}"} for r in rows])
+        self.added_box.setVisible(bool(rows))
+        self.remove_added.setEnabled(False)
+
+    def remove_stock(self) -> None:
+        rows = self.added.selectionModel().selectedRows()
+        if rows:
+            who = (self.ctx.settings.reviewer_name or "").strip() or "desktop analyst"
+            self.load(scan_service.remove_forecast_stock, self.added_proxy.source_row(rows[0].row())["symbol"], who, on_result=lambda _: self.refresh())
 
     def refresh_quotes(self) -> None:
         self.run(live_service.watchlist, self._quotes)
@@ -186,12 +218,13 @@ class WatchlistView(BaseView):
             r.pop("_flash_ltp", None)
         self.quotes.viewport().update()
 
-    def _instruments(self, items: list) -> None:
+    def _instruments(self, found: tuple) -> None:
+        items, scanned = found
         rows = []
         for i in items:
             r = i.model_dump()
             r["state"] = r["last_alert_severity"] or "Clean"
-            r["scanned"] = "yes" if r["symbol"] in SCANNED else "no"
+            r["scanned"] = "yes" if r["symbol"] in scanned else "no"
             rows.append(r)
         self.inst_model.set_rows(rows)
         self.apply_filters()

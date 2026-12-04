@@ -79,6 +79,19 @@ class _AiView(BaseView):
     def reviewer(self) -> str:
         return (self.ctx.settings.reviewer_name or "").strip()
 
+    def ask_open_settings(self) -> bool:
+        box = QMessageBox(QMessageBox.Information, "Reviewer name", "Set your reviewer name to record verdicts", parent=self)
+        settings = box.addButton("Open Settings", QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        return box.clickedButton() is settings
+
+    def has_reviewer(self) -> bool:
+        """Verdicts need a name: without one, offer the Settings field. True when there is a name in the end."""
+        if not self.reviewer and self.ask_open_settings():
+            self.ctx.open_settings(reviewer=True)
+        return bool(self.reviewer)
+
     def _verdict_buttons(self, slot) -> tuple:
         row = QHBoxLayout()
         self.notes = QLineEdit()
@@ -323,7 +336,7 @@ class ReviewQueueView(_AiView):
             self.load(_context, alert_id, on_result=lambda c: self.selected == alert_id and self.detail.set_context(c))
 
     def write_verdict(self, label: str) -> None:
-        if not self.selected:
+        if not self.selected or not self.has_reviewer():
             return
         alert_id, notes = self.selected, self.notes.text().strip()
         pattern = next((self.model.row(i)["pattern_type"] for i in range(self.model.rowCount())
@@ -397,7 +410,7 @@ class NearMissView(_AiView):
 
     def review(self, label: str) -> None:
         rows = self.table.selectionModel().selectedRows()
-        if not rows:
+        if not rows or not self.has_reviewer():
             return
         cid = self.proxy.source_row(rows[0].row())["id"]
         notes = self.notes.text().strip()

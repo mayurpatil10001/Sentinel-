@@ -637,6 +637,16 @@ class Fingerprint(Base):
     data = Column(JSON, nullable=False, default=dict)            # seq, profile, rotation, mentions
 
 
+class ForecastWatch(Base):
+    """Stocks a person added to the live scan from the risk forecast. Adds and removes are in the audit log."""
+
+    __tablename__ = "forecast_watch"
+
+    symbol = Column(String(32), primary_key=True)
+    added_by = Column(String(128), nullable=False)
+    added_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 @_sa_event.listens_for(SebiOrderReview, "before_update")
 @_sa_event.listens_for(SebiOrderReview, "before_delete")
 @_sa_event.listens_for(EntityResolutionEvent, "before_update")

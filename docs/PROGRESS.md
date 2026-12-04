@@ -27,13 +27,20 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 
 ## Assumptions and decisions taken (by phase)
 
+### After J–L — scan watchlist button, reviewer prompt (2026-12-05, `main`)
+- `jkl` merged into `main` (fast-forward). Nightly suite on `main`: 2 passed.
+- Risk Forecast → "Add to scan watchlist…": one confirmation per stock, at most 10 at a time, listed in Watchlist as "source: forecast" with a Remove button. Adds and removes are in Audit ("scan add:…", "scan remove:…"). Nothing is added automatically; with none added, every scan reads exactly the same list as before. Added stocks are read by scheduled scans and by Scan now (after its first 15).
+- Recording a verdict without a reviewer name now asks "Set your reviewer name to record verdicts" and opens Settings on that field; the notes typed so far are kept.
+- The packaging test looked for a file name that the spec now covers with `*.yaml`; corrected.
+- Tests (real `.venv` runs): fast suite on the final code 1022 passed, 1 skipped. The per-commit suite ran just before the last small screen fixes: 1086 passed, 1 skipped (4 of those are in a test file that is not committed).
+
 ### Phase L — risk forecast (2026-12-04, branch `jkl`)
 - The dataset `forecast` is the ledger: one row per stock and day, written once. One forecast day in five is scored and learned from (neighbouring days are near-copies), and only after its 30 or 90 days have passed. Labels: confirmed analyst verdicts (weight 1) and SEBI orders confirmed in the app, by the start of their period (weight 3); each only counts from the day a person decided it.
 - Until 30 distinct confirmed cases fall inside finished forecasts, only the rule-based index exists, labelled with the count. The weak head (ASM/GSM entry, band cut, pump markup) is trained separately and only after that.
 - Orders about 2020–2022 never count towards the 30: there were no forecasts then.
 - Not stored, so not used: market cap, free float, pledges. Turnover stands in for size; returns against L1 peers stand in for sector performance. ETFs and funds are left out.
 - The prior in `case_priority` is the stock's rank in the market (same scale before and after the model takes over), capped at 10 %; a test proves it can't create a case.
-- **Not built: the "Add to scan watchlist" button.** The scan list is fixed in code, so it would change what the live scan reads; that needs the owner's yes.
+- The "Add to scan watchlist" button was left out at first (added later, see above). The scan list is fixed in code, so it would change what the live scan reads; that needs the owner's yes.
 - Also added: the replayed-case benchmark from the spec's K section (reported in the briefing data only).
 - Real data (scratch copy, 2,425 stocks): under 1 s a day after the first, 155 MB peak.
 - Tests (real `.venv` run, 2026-12-04, per-commit suite, which includes the fast one): 1080 passed, 1 skipped, 12 warnings.

@@ -137,6 +137,8 @@ class OrderReview(QWidget):
         self.view.run(told(lambda db: _so().preview(db, oid, fields)), ask)
 
     def decide(self, confirmed: bool, oid=None, fields=None) -> None:
+        if not self.view.has_reviewer():
+            return
         oid, who = oid or self.order["id"], self.view.reviewer
 
         def job(db) -> str:

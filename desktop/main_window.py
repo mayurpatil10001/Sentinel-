@@ -361,7 +361,7 @@ class MainWindow(QMainWindow):
         return [v for v in (self.views.get("home"), self.views.get("watchlist")) if hasattr(v, "set_scan_result")]
 
     def scan_now(self) -> None:
-        """Manual scan of the first SCAN_LIMIT watchlist symbols, in a worker."""
+        """Manual scan of the first SCAN_LIMIT watchlist symbols and the forecast-added stocks, in a worker."""
         from app.services import scan_service
         from desktop.workers import with_session
 
@@ -378,8 +378,7 @@ class MainWindow(QMainWindow):
             self.show_error(message, tb)
 
         run_async(
-            with_session(scan_service.run_watchlist_scan,
-                         scan_service.SCAN_WATCHLIST[: self.SCAN_LIMIT], mode="manual"),
+            with_session(lambda db: scan_service.run_watchlist_scan(db, scan_service.scan_list(db, self.SCAN_LIMIT), mode="manual")),
             on_result=self._scan_done, on_error=failed, owner=self,
         )
 
@@ -430,9 +429,11 @@ class MainWindow(QMainWindow):
         self.run_task(fn, done)
 
     # ── settings ─────────────────────────────────────────────────────────────
-    def open_settings(self):
+    def open_settings(self, reviewer: bool = False):
         from desktop.settings_dialog import SettingsDialog
         dlg = SettingsDialog(self.settings, self)
+        if reviewer:
+            dlg.reviewer.setFocus()
         if dlg.exec():
             before, self.settings = self.settings, dlg.result_settings()
             if before.start_with_windows != self.settings.start_with_windows:

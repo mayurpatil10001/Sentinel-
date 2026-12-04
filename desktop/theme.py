@@ -183,7 +183,7 @@ QLabel#breadcrumb {{ color: {t['text.muted']}; font-size: 12px; }}
 QLineEdit#masterSearch {{ background: {t['bg.raised']}; border: 1px solid {t['border.default']}; border-radius: 8px;
                           padding: 6px 10px; color: {t['text.primary']}; min-width: 240px; }}
 QLineEdit#masterSearch:focus {{ border: 2px solid {teal}; }}
-QWidget#paletteOverlay, QGraphicsView, QGraphicsView > QWidget {{ background: transparent; border: none; }}
+QWidget#paletteOverlay, QWidget#clear, QGraphicsView, QGraphicsView > QWidget {{ background: transparent; border: none; }}
 QFrame#palettePanel QLabel {{ background: transparent; }}
 QFrame#chartFrame, QFrame#chartFrame QLabel {{ background: transparent; }}
 QLabel#richText {{ background: {t['bg.raised']}; border: 1px solid {t['border.default']}; border-radius: 8px;
