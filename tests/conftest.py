@@ -118,6 +118,17 @@ def _isolated_ai_data(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_context_downloads(monkeypatch):
+    """The Review Queue's context checks never reach NSE from a test."""
+    from app.services import context_service
+
+    def refuse(url, json_api):
+        raise ConnectionError("no network in tests")
+    monkeypatch.setattr(context_service, "_request", refuse)
+    monkeypatch.setattr(context_service, "_paused_until", 0.0)
+
+
+@pytest.fixture(autouse=True)
 def _drain_qt_workers():
     """After each test, let background Qt workers finish so none outlives its test."""
     yield

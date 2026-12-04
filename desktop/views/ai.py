@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
@@ -106,6 +106,9 @@ QUEUE_COLUMNS = [
     ("score", "Rule Score", "float3"), ("event_date", "Event date", "text"), ("source", "Source", "text"),
     ("breakdown", "Priority from", "text"),
 ]
+
+
+CONTEXT_DELAY_MS = 400
 
 
 def _reviewed_today(db) -> int:
@@ -206,6 +209,7 @@ class ReviewQueueView(_AiView):
         bl.addLayout(row)
         bl.addLayout(nrow)
         self.detail = InvestigationPanel(self, bar)
+        self.detail.context_card.show()
         self.empty = EmptyState("", action="Open AI Health", on_action=lambda: self.ctx.go_to("aihealth"),
                                 icon="circle-check", ai=True)
         self.empty.hide()
@@ -308,7 +312,14 @@ class ReviewQueueView(_AiView):
         self.load(_ai_alerts().list_status_events, alert["id"],
                   on_result=lambda ev: self.detail.alert and self.detail.alert["id"] == alert["id"]
                   and self.detail.set_history(ev))
+        # wait a moment: stepping quickly through cases with J / K must not queue a download for each one
+        self.detail.set_context(None)
+        QTimer.singleShot(CONTEXT_DELAY_MS, self, lambda: self._load_context(alert["id"]))
         fade_in(self.detail)
+
+    def _load_context(self, alert_id: str) -> None:
+        if self.selected == alert_id:
+            self.load(_context, alert_id, on_result=lambda c: self.selected == alert_id and self.detail.set_context(c))
 
     def write_verdict(self, label: str) -> None:
         if not self.selected:
@@ -334,6 +345,11 @@ class ReviewQueueView(_AiView):
             msg = "Verdict saved."
         toast(self, msg, ai=True)
         self.refresh()
+
+
+def _context(db, alert_id: str) -> dict:
+    from app.services import context_service
+    return context_service.context(db, alert_id)
 
 
 def _ai_alerts():
@@ -515,7 +531,7 @@ class AiKnowledgeView(_AiView):
     def _state(self, st: dict) -> None:
         fz = st["frozen"]
         frozen = ", ".join(k for k, v in fz.items() if v) or "no"
-        self.state.setText(f"KB v{st['kb_version']} · learned from {st['learned']} verdicts · frozen: {frozen}")
+        self.state.setText(f"Verdict-learning versions: {st['kb_version']} · learned from {st['learned']} verdicts · frozen: {frozen}")
         self.v2.setValue(st["kb_version"])
 
     def _selected_version(self):
@@ -666,7 +682,7 @@ class AiHealthView(_AiView):
         self.alarm = Banner("", "warn")
         self.alarm.hide()
         self.t_verdicts, self.t_learned = KpiTile("Verdicts recorded", ai=True), KpiTile("Learned", ai=True)
-        self.t_kb, self.t_frozen = KpiTile("KB version", ai=True), KpiTile("Frozen", ai=True)
+        self.t_kb, self.t_frozen = KpiTile("Verdict-learning versions", ai=True), KpiTile("Frozen", ai=True)
         tiles = QHBoxLayout()
         for t in (self.t_verdicts, self.t_learned, self.t_kb, self.t_frozen):
             tiles.addWidget(t)

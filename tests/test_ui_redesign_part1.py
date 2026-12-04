@@ -131,3 +131,16 @@ def test_review_queue_keys_write_verdicts(make, qtbot, memory_db):
     assert v.alert_id == first and v.label == "false_positive" and v.reviewer == "test analyst"
     db.close()
     _settle(qtbot)
+
+
+def test_review_queue_shows_the_context_checks(make, qtbot, monkeypatch):
+    from app.services import context_service
+    checks = [{"key": "news", "label": "Company news", "status": "warn", "text": "A <b>late</b> deal", "source": "NSE"}]
+    monkeypatch.setattr(context_service, "context", lambda db, aid: {"checks": checks, "suggestion": "Suggested: x <i>"})
+    w = make(seed=1)
+    w.go_to("review")
+    d = w.views["review"].detail
+    qtbot.waitUntil(lambda: d.suggestion.text() == "Suggested: x <i>", timeout=15000)
+    assert d.context_card.isVisible() and "A &lt;b&gt;late" in d.context.text() and "⚠️" in d.context.text()
+    assert w.views["alerts"].findChild(type(d)).context_card.isHidden()          # the Review Queue only
+    _settle(qtbot)

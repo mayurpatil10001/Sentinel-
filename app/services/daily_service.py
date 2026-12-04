@@ -24,6 +24,7 @@ from app.services.case_signals import case_signals
 logger = logging.getLogger(__name__)
 _CONFIG = Path(__file__).resolve().parents[2] / "config" / "daily_loop.yaml"
 _run_lock = threading.Lock()
+PRE_FIX = "promoted (pre-fix, not evaluable)"
 
 
 def config() -> dict:
@@ -329,16 +330,27 @@ def _recent(platform, name: str, n: int) -> list:
     return [ms.load(name, v) for v in ms.versions(name)[-n:]]
 
 
+def _relabel(record: dict, brief: dict) -> dict:
+    """Before the not_evaluable decision existed (2026-12-04), a cycle that scored nothing was recorded as promoted."""
+    scored = (brief.get("drift") or {}).get("instruments_scored")
+    return {**record, "decision": PRE_FIX} if record["decision"] == "promoted" and scored == 0 else record
+
+
 def latest_briefing(platform=None) -> Optional[dict]:
     from app.platform.profile import get_platform
     platform = platform or get_platform()
     r = _recent(platform, BRIEFING, 1)
-    return r[0] if r else None
+    return _relabel(r[0], r[0]) if r else None
 
 
 def model_lab(platform=None, n: int = 120) -> dict:
     from app.platform.profile import get_platform
     platform = platform or get_platform()
     from app.services import adopt_service
-    return {"days": _recent(platform, LAB, n), "events": _recent(platform, EVENTS, 30),
-            "kb_versions": len(platform.model_store.versions(KB)), "adopted": platform.model_store.load(adopt_service.MARK)}
+    briefs = {b["day"]: b for b in _recent(platform, BRIEFING, n) if b["decision"] != "skipped"}
+    days = []
+    for x in _recent(platform, LAB, n):
+        b = briefs.get(x["day"], {})
+        days.append({**_relabel(x, b), "cases": len(b["cases"]) if b else None})
+    return {"days": days, "events": _recent(platform, EVENTS, 30),
+            "model_versions": len(platform.model_store.versions(KB)), "adopted": platform.model_store.load(adopt_service.MARK)}

@@ -126,6 +126,19 @@ class InvestigationPanel(QWidget):
         wl.addWidget(self.scores)
         wl.addWidget(Banner(HONESTY, kind="info"))
         b.addWidget(why_card)
+        # context checks: shown by the Review Queue only
+        self.context_card, xl = card("Context checks", hint="✅ ordinary · ⚠️ look closer · — no data or nothing found")
+        self.context = RichText()
+        self.suggestion = QLabel("")
+        self.suggestion.setWordWrap(True)
+        self.suggestion.setTextFormat(Qt.PlainText)
+        sug_note = QLabel("A suggestion only, not a verdict. Open the sources before you decide.")
+        sug_note.setObjectName("muted")
+        sug_note.setWordWrap(True)
+        for w in (self.context, self.suggestion, sug_note):
+            xl.addWidget(w)
+        self.context_card.hide()
+        b.addWidget(self.context_card)
         # 4 compared with peers + 5 AI card, side by side
         row = QBoxLayout(QBoxLayout.LeftToRight)     # stacked on narrow panels (see resizeEvent)
         row.setSpacing(12)
@@ -324,6 +337,18 @@ class InvestigationPanel(QWidget):
             none = QLabel(a.get("similar_reason") or "No reviewed cases yet.")
             none.setObjectName("muted")
             self.ai_body.addWidget(none)
+
+    def set_context(self, c) -> None:
+        """c: context_service.context(); None = still loading."""
+        self.suggestion.setText(c["suggestion"] if c else "")
+        if c is None:
+            self.context.setText("Checking…")
+            return
+        icon, muted = {"ok": "✅", "warn": "⚠️", "none": "—"}, theme.css("text.muted")
+        self.context.setHtml("<table cellspacing='0' cellpadding='4'>" + "".join(
+            f"<tr><td>{icon[x['status']]}</td><td><b>{html.escape(x['label'])}</b></td><td>{html.escape(x['text'])} "
+            f"<span style='color:{muted}'>Source: {html.escape(x['source'])}</span></td></tr>" for x in c["checks"])
+            + "</table>")
 
     def set_history(self, events: list) -> None:
         if not events:

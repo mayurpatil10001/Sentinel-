@@ -329,7 +329,7 @@ A native Windows app (`desktop/`, PySide6 + pyqtgraph, no web views). Run `pytho
 | **Instruments / Detectors / Backtest / Sources / Audit / System** | Instrument baselines; all 11 detectors with live / end-of-day / synthetic-only status and thresholds; SEBI case backtest; data-source health and last successful fetch; evidence-access log; database, scheduler and the last recorded test run (from `docs/STATUS.md`) |
 | **Normality** | A stock's features against its baseline bands and peer group |
 | **Daily Briefing / Model Lab** | Today's ranked case list with layer breakdown, regime, data quality, promote/reject decision; champion vs challenger over time |
-| **Review Queue** | Open alerts without a verdict — **"Most uncertain first"** (best for teaching the AI) or **"Most urgent first"** (case priority); explanation, top features, similar cases; keys 1/2/3 write a verdict |
+| **Review Queue** | Open alerts without a verdict — **"Most uncertain first"** (best for teaching the AI) or **"Most urgent first"** (case priority); explanation, context checks (news, corporate actions, market move, expiry, bulk-deal clients, delivery, ASM/GSM) with a suggestion that is never a verdict, top features, similar cases; keys 1/2/3 write a verdict |
 | **Near-misses** | Random sample of checks that almost fired (live, end-of-day, derivative) to review |
 | **SEBI Import** | CSV of SEBI order outcomes → preview matches and unmatched rows → write verdicts |
 | **AI Knowledge** | KB timeline, diff between versions, rollback, freeze, export (all confirmed) |

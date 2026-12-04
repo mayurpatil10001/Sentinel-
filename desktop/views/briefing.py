@@ -29,7 +29,7 @@ LAB_COLUMNS = [
     ("recall_challenger", "challenger", "float3"),
     ("false_alert_champion", "Quiet-day false alerts champion", "float3"),
     ("false_alert_challenger", "challenger", "float3"),
-    ("cases_today", "Cases", "int"),
+    ("cases", "Cases", "int"),
     ("reasons", "Why", "text"),
 ]
 SYNTHETIC_NOTE = ("Benchmark numbers come from synthetic injections into real data (SYNTHETIC), sized at 3σ / 5σ / "
@@ -299,8 +299,9 @@ class ModelLabView(BaseView):
 
         days = d["days"]
         promoted = sum(x["decision"] == "promoted" for x in days)
-        self.summary.setText(f"{len(days)} daily cycle(s) shown: {promoted} promoted, {len(days) - promoted} kept "
-                             f"the champion. KB versions: {d['kb_versions']}."
+        pre_fix = sum(x["decision"].startswith("promoted (") for x in days)
+        self.summary.setText(f"{len(days)} daily cycle(s) shown: {promoted} promoted, {len(days) - promoted - pre_fix} "
+                             f"kept the champion{f', {pre_fix} pre-fix (not evaluable)' if pre_fix else ''}. Model versions: {d['model_versions']}."
                              + (f" Started from a PARTIAL replay (up to {d['adopted']['replay_last_day']})."
                                 if (d.get("adopted") or {}).get("partial") else ""))
         self.model.set_rows([{**x, "reasons": "; ".join(x.get("reasons") or []) or "—"} for x in reversed(days)])
