@@ -1,4 +1,5 @@
-"""Upstox provider, routing, fallback and cross-check — sample responses only, never the network or a real token."""
+"""Upstox provider, routing, fallback and cross-check — recorded Upstox responses (tests/fixtures/upstox, recorded
+2026-12-06), never the network or the real token."""
 import ast
 import base64
 import json
@@ -29,8 +30,9 @@ def recorded(calls, status=200):
         calls.append((url, headers, params))
         if url == upstox.MASTER_URL:
             return Resp(200, content=(FIX / "NSE.json.gz").read_bytes())
-        name = ("quotes" if "market-quote/quotes" in url else "option_chain" if "option/chain" in url
-                else "expired_expiries" if "expiries" in url else "candles")
+        if "expired-instruments" in url:                     # this account has no Upstox Plus plan: refused
+            return Resp(401, json.loads((FIX / "error_plus_only.json").read_text()))
+        name = "quotes" if "market-quote/quotes" in url else "option_chain" if "option/chain" in url else "candles"
         return Resp(status, json.loads((FIX / ("error_401" if status == 401 else name)).with_suffix(".json").read_text()))
     return get
 
@@ -58,8 +60,18 @@ def test_every_upstox_http_call_is_a_get():
 def test_quotes_map_to_fyers_shape_with_closing_auction(up):
     q = {x["symbol"]: x for x in up.get_quotes_normalized(["NSE:RELIANCE-EQ", "NSE:SBIN-EQ"])}
     r = q["NSE:RELIANCE-EQ"]
-    assert r["ltp"] == 1250.5 and r["bid"] == 1250.4 and r["ask"] == 1250.6 and r["prev_close"] == 1240.0
-    assert r["closing_auction"]["indicative_equilibrium_price"] == 1251.1 and "closing_auction" not in q["NSE:SBIN-EQ"]
+    assert r["ltp"] == 1341.6 and r["prev_close"] == 1335.7 and r["open_price"] == 1335.5 and r["volume"] == 16641669
+    # recorded after the close: the book is one-sided (bid 0, ask = close), so no spread rather than 100 %
+    assert (r["bid"], r["ask"], r["spread_pct"]) == (0.0, 1341.6, 0)
+    # outside the auction Upstox sends the indicative fields as 0: nothing to store
+    assert "closing_auction" not in r and "closing_auction" not in q["NSE:SBIN-EQ"]
+    raw = json.loads((FIX / "quotes.json").read_text())["data"]["NSE_EQ:RELIANCE"]
+    during = upstox._quote({**raw, "indicative_equilibrium_price": 1342.05, "indicative_equilibrium_quantity": 81234},
+                           "NSE:RELIANCE-EQ")
+    assert during["closing_auction"] == {"indicative_equilibrium_price": 1342.05, "indicative_equilibrium_quantity": 81234,
+                                         "indicative_imbalance_quantity_total": raw["indicative_imbalance_quantity_total"],
+                                         "indicative_imbalance_quantity_market": raw["indicative_imbalance_quantity_market"],
+                                         "reference_price": 1337.0, "cas_eligible": True}
     url, headers, params = up.calls[-1]
     assert url.endswith("/v3/market-quote/quotes") and params["instrument_key"] == "NSE_EQ|INE002A01018,NSE_EQ|INE062A01020"
     assert headers["Authorization"] == f"Bearer {TOKEN}"
@@ -67,29 +79,38 @@ def test_quotes_map_to_fyers_shape_with_closing_auction(up):
 
 def test_history_is_oldest_first_epoch_seconds(up):
     h = up.get_history("NSE:RELIANCE-EQ", from_date="2026-12-01", to_date="2026-12-04")
-    assert [b["close"] for b in h] == [1240.0, 1250.5] and isinstance(h[0]["timestamp"], int)
+    assert [b["close"] for b in h] == [1396.2, 1382.6, 1383.4, 1369.1, 1349.1, 1335.7, 1341.6]   # oldest first
+    assert isinstance(h[0]["timestamp"], int) and h[-1]["volume"] == 16641669
     assert "/v3/historical-candle/NSE_EQ%7CINE002A01018/days/1/2026-12-04/2026-12-01" in up.calls[-1][0]
 
 
 def test_option_chain_parses_with_the_fyers_parser(up, monkeypatch):
     from app.detection.fyers_adapters import _parse_fyers_chain
     monkeypatch.setattr(up, "nearest_expiry", lambda key, today=None: date(2026, 12, 8))
-    df = _parse_fyers_chain(up.get_option_chain("NSE:NIFTY50-INDEX", strike_count=5)["raw"], "NIFTY")
-    assert len(df) == 4 and set(df["option_type"]) == {"CE", "PE"} and df["underlying_value"].iloc[0] == 26110.0
-    assert df.loc[(df.strike == 26100) & (df.option_type == "PE"), "oi"].item() == 81000
+    df = _parse_fyers_chain(up.get_option_chain("NSE:NIFTY50-INDEX", strike_count=2)["raw"], "NIFTY")
+    assert len(df) == 10 and set(df["option_type"]) == {"CE", "PE"} and df["underlying_value"].iloc[0] == 25698.9
+    assert sorted(df["strike"].unique()) == [25600.0, 25650.0, 25700.0, 25750.0, 25800.0]       # ±2 around spot
+    assert df.loc[(df.strike == 25700) & (df.option_type == "PE"), "oi"].item() == 8473075
 
 
 def test_instrument_keys_from_the_master(up):
     assert up.instrument_key("NSE:NIFTY50-INDEX") == "NSE_INDEX|Nifty 50"
-    assert up.instrument_key("NSE:NIFTY26DECFUT") == "NSE_FO|9"
+    assert up.instrument_key("NSE:NIFTY26DECFUT") == "NSE_FO|58875"
+    assert up.instrument_key("NSE:INFY-EQ") == "NSE_EQ|INE009A01021"
     assert up.nearest_expiry("NSE_INDEX|Nifty 50", date(2026, 12, 5)) == date(2026, 12, 8)
+
+
+def test_plus_plan_refusal_is_reported_not_counted_as_a_failure(up):
+    with pytest.raises(upstox.UpstoxPlanError, match="needs the Upstox Plus plan"):
+        up.expired_expiries("NSE_INDEX|Nifty 50")
+    assert up._circuit_breaker.consecutive_failures == 0 and up.failures_total == 0
 
 
 def test_token_is_masked_and_auth_error_raised(up, monkeypatch):
     up._http = recorded(up.calls, status=401)
     with pytest.raises(BrokerAuthError) as e:
         up.get_quotes_normalized(["NSE:SBIN-EQ"])
-    assert TOKEN not in str(e.value)
+    assert TOKEN not in str(e.value) and "UDAPI100050" in str(e.value) and "Kite" not in str(e.value)
 
     def boom(url, headers, params, timeout):
         raise OSError(f"connection reset while sending {headers['Authorization']}")
@@ -227,3 +248,9 @@ def test_closing_auction_values_are_stored_only_during_the_auction(memory_db):
     row = memory_db.query(ClosingAuctionSnapshot).one()
     assert row.symbol == "RELIANCE" and row.indicative_equilibrium_price == 100.2 and row.scan_run_id == "s1"
     memory_db.close()
+
+
+def test_the_real_token_never_reaches_a_test():
+    import os
+    from data.ingest.market_data import get_router
+    assert not os.environ.get(upstox.TOKEN_ENV) and "upstox" not in get_router().providers

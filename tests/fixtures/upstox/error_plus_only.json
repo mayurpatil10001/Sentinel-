@@ -1,0 +1,14 @@
+{
+ "status": "error",
+ "errors": [
+  {
+   "errorCode": "UDAPI1149",
+   "message": "This API is available exclusively with an Upstox Plus plan subscription. Please upgrade to the Plus plan to gain access.",
+   "propertyPath": null,
+   "invalidValue": null,
+   "error_code": "UDAPI1149",
+   "property_path": null,
+   "invalid_value": null
+  }
+ ]
+}

@@ -1,13 +1,278 @@
-{"status": "success", "data": {
-  "NSE_EQ:RELIANCE": {"instrument_token": "NSE_EQ|INE002A01018", "symbol": "RELIANCE", "last_price": 1250.5,
-    "volume": 4120000, "oi": 0, "prev_close_price": 1240.0, "timestamp": "2026-12-04T15:24:10.000+05:30",
-    "ohlc": {"open": 1241, "high": 1255, "low": 1238.2, "close": 1250.5, "volume": 4120000, "ts": 0},
-    "depth": {"buy": [{"quantity": 120, "price": 1250.4, "orders": 3}], "sell": [{"quantity": 90, "price": 1250.6, "orders": 2}]},
-    "indicative_equilibrium_price": 1251.1, "indicative_equilibrium_quantity": 81234,
-    "indicative_imbalance_quantity_total": 1500, "indicative_imbalance_quantity_market": 200,
-    "reference_price": 1249.8, "cas_eligible": true},
-  "NSE_EQ:SBIN": {"instrument_token": "NSE_EQ|INE062A01020", "symbol": "SBIN", "last_price": 812.0,
-    "volume": 900000, "oi": 0, "prev_close_price": 800.0,
-    "ohlc": {"open": 801, "high": 815, "low": 799, "close": 812.0, "volume": 900000, "ts": 0},
-    "depth": {"buy": [{"quantity": 10, "price": 811.9, "orders": 1}], "sell": [{"quantity": 10, "price": 812.1, "orders": 1}]}}
-}}
+{
+ "status": "success",
+ "data": {
+  "NSE_EQ:RELIANCE": {
+   "ohlc": {
+    "open": 1335.5,
+    "high": 1346.7,
+    "low": 1322.6,
+    "close": 1341.6,
+    "volume": 16641669,
+    "ts": 1796322600000
+   },
+   "depth": {
+    "buy": [
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     }
+    ],
+    "sell": [
+     {
+      "quantity": 28732,
+      "price": 1341.6,
+      "orders": 51
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     }
+    ]
+   },
+   "timestamp": "2026-12-06T03:19:03.419+05:30",
+   "instrument_token": "NSE_EQ|INE002A01018",
+   "symbol": "RELIANCE",
+   "last_price": 1341.6,
+   "volume": 16641669,
+   "average_price": 1335.64,
+   "oi": 0.0,
+   "net_change": 5.9,
+   "total_buy_quantity": 0.0,
+   "total_sell_quantity": 28732.0,
+   "lower_circuit_limit": 1207.5,
+   "upper_circuit_limit": 1475.7,
+   "last_trade_time": "1796380199373",
+   "oi_day_high": 0.0,
+   "oi_day_low": 0.0,
+   "prev_close_price": 1335.7,
+   "year_high": 1611.8,
+   "year_low": 1152.2,
+   "previous_oi": 0.0,
+   "indicative_equilibrium_price": 0.0,
+   "reference_price": 1337.0,
+   "indicative_equilibrium_quantity": 0,
+   "indicative_imbalance_quantity_total": 0,
+   "indicative_imbalance_quantity_market": 0,
+   "cas_eligible": true
+  },
+  "NSE_EQ:SBIN": {
+   "ohlc": {
+    "open": 1115.2,
+    "high": 1135.0,
+    "low": 1106.8,
+    "close": 1126.9,
+    "volume": 11242399,
+    "ts": 1796322600000
+   },
+   "depth": {
+    "buy": [
+     {
+      "quantity": 7351,
+      "price": 1126.9,
+      "orders": 18
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     }
+    ],
+    "sell": [
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     }
+    ]
+   },
+   "timestamp": "2026-12-06T03:19:03.419+05:30",
+   "instrument_token": "NSE_EQ|INE062A01020",
+   "symbol": "SBIN",
+   "last_price": 1126.9,
+   "volume": 11242399,
+   "average_price": 1124.16,
+   "oi": 0.0,
+   "net_change": 10.9,
+   "total_buy_quantity": 7351.0,
+   "total_sell_quantity": 0.0,
+   "lower_circuit_limit": 1014.3,
+   "upper_circuit_limit": 1239.5,
+   "last_trade_time": "1796380164004",
+   "oi_day_high": 0.0,
+   "oi_day_low": 0.0,
+   "prev_close_price": 1116.0,
+   "year_high": 1234.7,
+   "year_low": 933.9,
+   "previous_oi": 0.0,
+   "indicative_equilibrium_price": 0.0,
+   "reference_price": 1129.9,
+   "indicative_equilibrium_quantity": 0,
+   "indicative_imbalance_quantity_total": 0,
+   "indicative_imbalance_quantity_market": 0,
+   "cas_eligible": true
+  },
+  "NSE_EQ:INFY": {
+   "ohlc": {
+    "open": 1160.0,
+    "high": 1180.9,
+    "low": 1158.1,
+    "close": 1171.3,
+    "volume": 9932814,
+    "ts": 1796322600000
+   },
+   "depth": {
+    "buy": [
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     }
+    ],
+    "sell": [
+     {
+      "quantity": 5219,
+      "price": 1171.3,
+      "orders": 44
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     },
+     {
+      "quantity": 0,
+      "price": 0.0,
+      "orders": 0
+     }
+    ]
+   },
+   "timestamp": "2026-12-06T03:19:03.419+05:30",
+   "instrument_token": "NSE_EQ|INE009A01021",
+   "symbol": "INFY",
+   "last_price": 1171.3,
+   "volume": 9932814,
+   "average_price": 1168.05,
+   "oi": 0.0,
+   "net_change": 19.5,
+   "total_buy_quantity": 0.0,
+   "total_sell_quantity": 5219.0,
+   "lower_circuit_limit": 1054.2,
+   "upper_circuit_limit": 1288.4,
+   "last_trade_time": "1796380156540",
+   "oi_day_high": 0.0,
+   "oi_day_low": 0.0,
+   "prev_close_price": 1151.8,
+   "year_high": 1728.0,
+   "year_low": 980.4,
+   "previous_oi": 0.0,
+   "indicative_equilibrium_price": 0.0,
+   "reference_price": 1168.7,
+   "indicative_equilibrium_quantity": 0,
+   "indicative_imbalance_quantity_total": 0,
+   "indicative_imbalance_quantity_market": 0,
+   "cas_eligible": true
+  }
+ }
+}

@@ -27,6 +27,12 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 
 ## Assumptions and decisions taken (by phase)
 
+### Upstox token in use (2026-12-06, `main`)
+- The token is in `.env` (git-ignored). Its expiry comes from the token itself: 5 Dec 2027, and Sources shows 364 days.
+- Recorded real responses replace the doc-based test fixtures (`tests/fixtures/upstox/README.md`). A test fixture now also blocks `.env` loading, so the real token can never reach a test. Before this, a module imported during a test re-read `.env`.
+- Expired instruments: refused for this account (HTTP 401 UDAPI1149, Upstox Plus plan only; the token says `isPlusPlan: false`). No expired history is available, so the OI and pinning backtest did not run. The refusal is now its own error and doesn't trip the circuit breaker. Upstox errors no longer carry the Kite wording of the shared error classes.
+- Fixed: the spread on a one-sided book (bid 0 after the close) was 100 %; it is now 0.
+
 ### Replay alerts moved out, provider-based alert labels (2026-12-05, `main`)
 - The replay's rows were moved out of `sentinel_dev.db` (backup `var/backups/sentinel_dev_20261205T211029_before_replay_removal.db`). They now live in a full copy, `var/replay_alerts_2024_2026.db`, stamped with `replay_marker`. Removed from `sentinel_dev.db`:
   - 13,052 `eod_daily` alerts and their feature rows;

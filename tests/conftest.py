@@ -118,6 +118,20 @@ def _isolated_ai_data(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_upstox_token(monkeypatch):
+    """The real Upstox token in .env never reaches a test: no Upstox provider, no network, unless a test sets a fake."""
+    import dotenv
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: False)   # modules imported later can't re-read .env
+    import data.ingest.fyers_auth  # noqa: F401  (these load .env when first imported: do it before the delenv)
+    import data.ingest.market_data as md
+    import data.ingest.upstox  # noqa: F401
+    monkeypatch.delenv("UPSTOX_ANALYTICS_TOKEN", raising=False)
+    monkeypatch.delenv("UPSTOX_ANALYTICS_TOKEN_EXPIRES", raising=False)
+    monkeypatch.setattr(md, "_router", None)
+    monkeypatch.setattr(md, "_upstox", None)
+
+
+@pytest.fixture(autouse=True)
 def _no_context_downloads(monkeypatch):
     """The Review Queue's context checks never reach NSE from a test."""
     from app.services import context_service

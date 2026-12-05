@@ -34,11 +34,17 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
-from data.ingest.errors import BrokerAuthError, BrokerStreamError
+from data.ingest.errors import BrokerAuthError, BrokerStreamError, IngestError
 from data.ingest.market_data import MarketDataProvider
 from data.ingest.resilience import CircuitBreaker
 
 logger = logging.getLogger(__name__)
+
+try:                                        # scripts and tools: the repo's .env (the desktop also loads %APPDATA%)
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
+except ImportError:
+    pass
 
 BASE = "https://api.upstox.com"
 MASTER_URL = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
@@ -49,6 +55,25 @@ INDEX_KEYS = {"NIFTY50-INDEX": "NSE_INDEX|Nifty 50", "NIFTYBANK-INDEX": "NSE_IND
 CAS_FIELDS = ("indicative_equilibrium_price", "indicative_equilibrium_quantity", "indicative_imbalance_quantity_total",
               "indicative_imbalance_quantity_market", "reference_price", "cas_eligible")
 MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+
+
+class UpstoxAuthError(BrokerAuthError):
+    """Token missing, invalid or expired. (BrokerAuthError's own text names Kite; this one says Upstox.)"""
+
+    def __init__(self, message: str = ""):
+        IngestError.__init__(self, message)
+
+
+class UpstoxError(BrokerStreamError):
+    def __init__(self, message: str = ""):
+        IngestError.__init__(self, message)
+
+
+class UpstoxPlanError(UpstoxError):
+    """Upstox refused because the endpoint needs the Upstox Plus plan (UDAPI1149): not retried, not a failure."""
+
+
+PLUS_ONLY = "UDAPI1149"
 
 
 def token() -> str:
@@ -124,7 +149,7 @@ class UpstoxMarketDataAdapter(MarketDataProvider):
     def _get(self, path: str, params: Optional[dict] = None) -> Any:
         tok = token()
         if not tok:
-            raise BrokerAuthError(f"Upstox: {TOKEN_ENV} is not set in .env")
+            raise UpstoxAuthError(f"Upstox: {TOKEN_ENV} is not set in .env")
         self._circuit_breaker.before_request()
         self.limiter.wait()
         try:
@@ -132,9 +157,13 @@ class UpstoxMarketDataAdapter(MarketDataProvider):
             body = r.json()
         except Exception as e:
             self._fail(f"Upstox request failed ({path.split('?')[0]}): {e}", tok)
+        if PLUS_ONLY in _errors(body):                   # a refusal by plan, the token is fine: never worked around
+            self._circuit_breaker.on_success()
+            raise UpstoxPlanError(mask(f"Upstox refused ({path.split('?')[0]}): needs the Upstox Plus plan "
+                                       f"({_errors(body)})", tok))
         if r.status_code in (401, 403):
             self._circuit_breaker.on_failure()
-            raise BrokerAuthError(mask(f"Upstox refused the token (HTTP {r.status_code}): {_errors(body)}", tok))
+            raise UpstoxAuthError(mask(f"Upstox refused the token (HTTP {r.status_code}): {_errors(body)}", tok))
         if r.status_code != 200 or body.get("status") != "success":
             self._fail(f"Upstox error (HTTP {r.status_code}, {path.split('?')[0]}): {_errors(body)}", tok)
         self._circuit_breaker.on_success()
@@ -144,7 +173,7 @@ class UpstoxMarketDataAdapter(MarketDataProvider):
         self._circuit_breaker.on_failure()
         self.failures_total += 1
         self.last_error = mask(msg, tok)
-        raise BrokerStreamError(self.last_error)
+        raise UpstoxError(self.last_error)
 
     # ── instruments ───────────────────────────────────────────────────────────
     def instrument_master(self) -> list:
@@ -155,7 +184,7 @@ class UpstoxMarketDataAdapter(MarketDataProvider):
         if not f.exists():
             r = self._http(MASTER_URL, {"Accept": "application/json"}, None, 60)
             if r.status_code != 200:
-                raise BrokerStreamError(f"Upstox instrument master: HTTP {r.status_code}")
+                raise UpstoxError(f"Upstox instrument master: HTTP {r.status_code}")
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_bytes(r.content)
         self._master = json.loads(gzip.decompress(f.read_bytes()))
@@ -208,7 +237,7 @@ class UpstoxMarketDataAdapter(MarketDataProvider):
                     to_date: Optional[str] = None) -> List[Dict[str, Any]]:
         key = self.instrument_key(symbol)
         if not key:
-            raise BrokerStreamError(f"Upstox: no instrument for {symbol}")
+            raise UpstoxError(f"Upstox: no instrument for {symbol}")
         to_date = to_date or date.today().isoformat()
         from_date = from_date or (date.today() - timedelta(days=days)).isoformat()
         unit, n = ("days", 1) if resolution == "D" else ("weeks", 1) if resolution == "W" else \
@@ -219,7 +248,7 @@ class UpstoxMarketDataAdapter(MarketDataProvider):
     def get_intraday(self, symbol: str, minutes: int = 1) -> List[Dict[str, Any]]:
         key = self.instrument_key(symbol)
         if not key:
-            raise BrokerStreamError(f"Upstox: no instrument for {symbol}")
+            raise UpstoxError(f"Upstox: no instrument for {symbol}")
         return _candles(self._get(f"/v3/historical-candle/intraday/{quote(key, safe='')}/minutes/{minutes}") or {}, symbol)
 
     # ── derivatives ───────────────────────────────────────────────────────────
@@ -235,7 +264,7 @@ class UpstoxMarketDataAdapter(MarketDataProvider):
         key = self.instrument_key(underlying_symbol)
         exp = self.nearest_expiry(key) if key else None
         if not exp:
-            raise BrokerStreamError(f"Upstox: no option expiry for {underlying_symbol}")
+            raise UpstoxError(f"Upstox: no option expiry for {underlying_symbol}")
         data = self._get("/v2/option/chain", {"instrument_key": key, "expiry_date": exp.isoformat()}) or []
         data = sorted(data, key=lambda x: x.get("strike_price", 0))
         spot = next((x.get("underlying_spot_price") for x in data if x.get("underlying_spot_price")), 0) or 0
@@ -304,7 +333,8 @@ def _quote(q: dict, symbol: str) -> dict:
            "low_price": ohlc.get("low", 0), "close_price": ohlc.get("close", 0), "volume": q.get("volume", 0),
            "bid": bid, "ask": ask, "oi": q.get("oi", 0), "prev_close": prev,
            "change_pct": round((ltp - prev) / prev * 100, 4) if prev else 0,
-           "spread_pct": round((ask - bid) / ltp * 100, 4) if ltp > 0 else 0,
+           # after the close Upstox's book is one-sided (bid 0): no spread then, not 100 %
+           "spread_pct": round((ask - bid) / ltp * 100, 4) if ltp > 0 and bid > 0 and ask > 0 else 0,
            "timestamp": q.get("timestamp") or datetime.utcnow().isoformat() + "Z", "provider": "upstox"}
     cas = {k: q.get(k) for k in CAS_FIELDS if q.get(k) is not None}
     if cas.get("indicative_equilibrium_price"):

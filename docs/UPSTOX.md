@@ -37,9 +37,18 @@
   - The Upstox Python SDK is listed in `requirements-brokers.txt` as asked, but the adapter doesn't use it. Plain
     GETs keep the read-only guarantee checkable in a single function.
 - The test responses in `tests/fixtures/upstox/` are shaped after Upstox's documentation examples. They are not
-  live recordings, because no token existed. Once the token is set, run `python -m tools.upstox_record`: it
-  records real responses for RELIANCE, SBIN and INFY into `tests/fixtures/upstox/recorded/` and checks that no
-  file contains the token. The tests are then switched over to the recordings.
+  live recordings at first. Since 2026-12-06 they are real responses recorded with `python -m tools.upstox_record`:
+  - quotes for RELIANCE, SBIN and INFY;
+  - RELIANCE daily candles;
+  - the NIFTY chain;
+  - the Plus-plan refusal;
+  - an invalid-token reply.
+
+  See `tests/fixtures/upstox/README.md`. None of the files contains the token, and a test fixture keeps the real
+  token out of every test.
+- Found in the recordings: after the close the order book is one-sided (bid 0, ask = close), so the spread now
+  counts only when both sides exist (it came out as 100 %). Outside the auction the closing-auction fields are 0,
+  and nothing is stored then.
 
 ## Closing auction (CAS)
 
@@ -103,7 +112,12 @@ same-moment principle.
 For comparison, the standard historical candles go back to January 2000 for day bars and January 2022 for minute
 bars. They cover live instruments only.
 
-**Not run:** no token is configured, so the real depth is unmeasured.
+**Measured 2026-12-06 with the real token: none is available to this account.** Upstox refuses every
+expired-instrument call with HTTP 401 UDAPI1149: "This API is available exclusively with an Upstox Plus plan
+subscription". The token's own claims say `isPlusPlan: false`. The refusal is reported and never worked around: the
+tool prints it and stops, and the adapter does not count it as a failure or trip the circuit breaker. So the OI and
+pinning backtest on past expiries can't run without a Plus subscription. With Plus, the docs promise about six
+months of expiries.
 
 **Tool:** `python -m tools.upstox_expiry_backtest` does the following:
 - prints the expiries available per underlying, with the earliest and latest;

@@ -21,7 +21,7 @@ def main(argv=None) -> int:
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--symbols", nargs="*", default=["RELIANCE", "SBIN", "INFY"])
-    ap.add_argument("--out", default="tests/fixtures/upstox/recorded")
+    ap.add_argument("--out", default="tests/fixtures/upstox")
     a = ap.parse_args(argv)
     tok = upstox.token()
     if not tok:
@@ -47,16 +47,16 @@ def main(argv=None) -> int:
     chain = raw.pop("option")
     try:
         up.expired_expiries("NSE_INDEX|Nifty 50")
-        expiries = raw.pop("expired-instruments")
-    except Exception as e:                                     # Upstox Plus only
-        expiries = {"status": "error", "note": upstox.mask(str(e), tok)}
+    except upstox.UpstoxPlanError:                              # Upstox Plus only: the refusal itself is recorded
+        pass
+    expiries = raw.pop("expired-instruments")
     keys = {up.instrument_key(s) for s in fsyms} | {"NSE_INDEX|Nifty 50"}
     master = [r for r in up.instrument_master() if r.get("instrument_key") in keys
               or (r.get("underlying_key") == "NSE_INDEX|Nifty 50" and r.get("instrument_type") in ("FUT", "CE", "PE"))]
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     files = {"quotes.json": quotes, "candles.json": candles, "option_chain.json": chain,
-             "expired_expiries.json": expiries}
+             ("expired_expiries.json" if expiries.get("status") == "success" else "error_plus_only.json"): expiries}
     for name, body in files.items():
         text = json.dumps(body, indent=1)
         assert tok not in text, "token found in a response; nothing written"

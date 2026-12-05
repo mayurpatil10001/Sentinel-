@@ -61,8 +61,13 @@ def main() -> int:
     ap.add_argument("--days", type=int, default=5)
     ap.add_argument("--out", default="var/upstox_expiry_backtest.jsonl")
     a = ap.parse_args()
+    from data.ingest.upstox import UpstoxPlanError
     up = get_upstox_adapter()
-    avail = {u: up.expired_expiries(UNDERLYINGS[u]) for u in a.underlyings}
+    try:
+        avail = {u: up.expired_expiries(UNDERLYINGS[u]) for u in a.underlyings}
+    except UpstoxPlanError as e:                       # Upstox's refusal is reported, never worked around
+        print(f"No expired-instrument history available: {e}")
+        return 1
     for u, es in avail.items():
         print(f"{u}: {len(es)} expiries" + (f", {min(es)} to {max(es)}" if es else ""))
     out = Path(a.out)
