@@ -161,6 +161,11 @@ class DailyLoop:
         kb = self.ms.load(KB)
         return self._new_brain(kb["brain"] if kb is not None else None), kb
 
+    def _last_version(self) -> int:
+        """Newest KB version number (= the count before retention pruned old versions)."""
+        vs = self.ms.versions(KB)
+        return vs[-1] if vs else 0
+
     def event(self, kind: str, day: date, **details) -> None:
         self.ms.save(EVENTS, {"type": kind, "day": day.isoformat(), "at": self.clock.now().isoformat(),
                               **details})
@@ -189,7 +194,7 @@ class DailyLoop:
                 on_day(i, len(days), dd, res)
         if last is None:
             raise ValueError("no stored trading days to learn from")
-        hist["lineage"] = [[last.isoformat(), len(self.ms.versions(KB)) + 1]]
+        hist["lineage"] = [[last.isoformat(), self._last_version() + 1]]
         self.ms.save(KB, {"day": last.isoformat(), "brain": brain.state_dict(), "benchmark_seed": None, "history": hist},
                      meta={"day": last.isoformat(), "decision": "warm_start"})
         out = {"days_learned": len(days), "days_scored": scored_days, "last_day": last.isoformat(),
@@ -278,7 +283,7 @@ class DailyLoop:
 
         # 5 PROMOTE
         seed = verdict["benchmark"]["seed"]
-        lineage = (self._history(kb).get("lineage", []) + [[day.isoformat(), len(self.ms.versions(KB)) + 1]])[-20:]
+        lineage = (self._history(kb).get("lineage", []) + [[day.isoformat(), self._last_version() + 1]])[-20:]
         new_hist = {**self._add_day(self._history(kb), res, day), "lineage": lineage}
         if verdict["decision"] == "promoted":
             self.ms.save(KB, {"day": day.isoformat(), "brain": challenger.state_dict(), "benchmark_seed": seed,
@@ -363,7 +368,7 @@ class DailyLoop:
 
     def _evaluate(self, day, dd, res, champion, challenger, kb, n_cases) -> dict:
         cfg, reasons, metrics = self.cfg, [], {}
-        seed = int(day.strftime("%Y%m%d")) * 1000 + len(self.ms.versions(KB))
+        seed = int(day.strftime("%Y%m%d")) * 1000 + self._last_version()
         scores = np.nan_to_num(res.l3.anomaly_z, nan=0.0)
         quiet_rows = np.where(scores <= np.median(scores))[0]
         if not _state_ok(challenger):
@@ -385,7 +390,7 @@ class DailyLoop:
                            f"(tolerance {cfg['recall_tolerance']:.2f})")
         every = int(cfg.get("multiday_every", 5))
         lineage = self._history(kb).get("lineage", [])
-        if every and len(self.ms.versions(KB)) % every == 0 and len(lineage) >= 13:
+        if every and self._last_version() % every == 0 and len(lineage) >= 13:
             start_day, start_v = lineage[-13]
             start = Brain(self.calendar, fusion=self.cfg.get("l3_fusion", DEFAULT_FUSION))
             start.load_state_dict(self.ms.load(KB, start_v)["brain"])
@@ -428,6 +433,7 @@ class DailyLoop:
                                                   "the champion stays"]
         else:
             decision = "promoted"
+            metrics["cold_start"] = _same(metrics)       # an equal challenger replaced a champion that couldn't score
         return {"decision": decision, "reasons": reasons, "metrics": metrics, "benchmark": {"seed": seed}}
 
     def _brief(self, day, gate, res, cases, verdict, timing, kb) -> dict:

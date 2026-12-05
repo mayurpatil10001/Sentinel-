@@ -1,0 +1,12 @@
+# Market-data providers (data/ingest/market_data.py). Each data type tries these in order and falls back to the
+# next when a call fails or its circuit breaker is open. Upstox is used only when UPSTOX_ANALYTICS_TOKEN is set.
+routes:
+  quotes: [fyers, upstox]          # live quotes: Fyers first
+  option_chain: [fyers, upstox]
+  history: [upstox, fyers]         # daily candles: Upstox first (no daily login)
+  intraday: [upstox, fyers]
+  expired: [upstox]                # expired option / futures history (Upstox Plus)
+  instruments: [upstox]
+cross_check:
+  symbols: 5                       # LTPs compared across both providers in each scan
+  max_diff_pct: 0.5                # more apart than this → the scan's data quality is "degraded"

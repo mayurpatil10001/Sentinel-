@@ -1,0 +1,10 @@
+{"status": "success", "data": [
+  {"expiry": "2026-12-08", "pcr": 1.1, "strike_price": 26000, "underlying_key": "NSE_INDEX|Nifty 50", "underlying_spot_price": 26110.0,
+   "call_options": {"instrument_key": "NSE_FO|1", "market_data": {"ltp": 180.5, "volume": 1000, "oi": 52000, "close_price": 170, "bid_price": 180, "bid_qty": 75, "ask_price": 181, "ask_qty": 75, "prev_oi": 50000},
+                    "option_greeks": {"vega": 1, "theta": -5, "gamma": 0.001, "delta": 0.6, "iv": 12.4, "pop": 55}},
+   "put_options": {"instrument_key": "NSE_FO|2", "market_data": {"ltp": 60.0, "volume": 900, "oi": 61000, "close_price": 65, "bid_price": 59, "bid_qty": 75, "ask_price": 61, "ask_qty": 75, "prev_oi": 60000},
+                   "option_greeks": {"vega": 1, "theta": -5, "gamma": 0.001, "delta": -0.4, "iv": 13.1, "pop": 45}}},
+  {"expiry": "2026-12-08", "pcr": 0.9, "strike_price": 26100, "underlying_key": "NSE_INDEX|Nifty 50", "underlying_spot_price": 26110.0,
+   "call_options": {"instrument_key": "NSE_FO|3", "market_data": {"ltp": 120.0, "volume": 800, "oi": 71000, "prev_oi": 70000}, "option_greeks": {"iv": 12.0}},
+   "put_options": {"instrument_key": "NSE_FO|4", "market_data": {"ltp": 95.0, "volume": 700, "oi": 81000, "prev_oi": 80000}, "option_greeks": {"iv": 12.9}}}
+]}

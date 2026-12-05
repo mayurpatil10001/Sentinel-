@@ -101,14 +101,24 @@ def kb_dump(p) -> list:
 def test_60_day_replay_completes_and_logs_each_step(tmp_path):
     p, ingest = make(tmp_path)
     briefs = [cycle(p, ingest, d) for d in DAYS]
-    assert len(p.model_store.versions(KB)) == 60 and len(p.model_store.versions(BRIEFING)) == 60
+    kb = p.model_store.versions(KB)                          # retention keeps the last 20 + every 20th + the lineage
+    assert kb[-1] == 60 and len(kb) < 60 and len(p.model_store.versions(BRIEFING)) == 60
     assert all(set(b["timing_s"]) == STEPS for b in briefs)
     assert {b["decision"] for b in briefs} <= {"promoted", "rejected", "not_evaluable"}
-    promoted = sum(b["decision"] == "promoted" for b in briefs)
+    promoted = sum(b["decision"] == "promoted" for b in briefs)        # includes "promoted (cold start)"
     # Regression: warm-up days (no L3 scores) must not count as case history and freeze the champion.
     assert not any("case count" in r for b in briefs for r in b["reasons"])
-    # warm-up days are "not_evaluable"; once the anomaly models score, the champion must not freeze
-    assert promoted >= 30 and sum(b["decision"] == "rejected" for b in briefs) <= 10, [b["reasons"] for b in briefs if b["decision"] != "promoted"][:5]
+    # warm-up days are "not_evaluable"; once the anomaly models score, the champion must not freeze. Since 2026-12-05 a
+    # warm champion with equal metrics is kept (not_evaluable), so the count of promotions is no longer ≥ 30 (9 of 60
+    # here: 21 warm-up, 30 equal): every scoring day is decided by the rule instead.
+    from app.nirikshak_ai.daily_loop import _same
+    scoring = [b for b in briefs if "still warming up" not in "".join(b["reasons"])]
+    cold = [b for b in scoring if b["decision"] == "promoted" and b["metrics"].get("cold_start")]
+    assert promoted >= 1 and len(cold) <= 1 and all(c is scoring[0] for c in cold)   # cold start: first scoring day only
+    for b in scoring[1:]:                                    # warm champion: equal → kept, never promoted
+        assert (b["decision"] == "not_evaluable") == _same(b["metrics"]) or b["decision"] == "rejected", b["reasons"]
+        assert not (b["decision"] == "promoted" and _same(b["metrics"]))
+    assert sum(b["decision"] == "rejected" for b in briefs) <= 10
     events = [p.model_store.load(EVENTS, v)["type"] for v in p.model_store.versions(EVENTS)]
     assert events.count("daily_cycle_started") == 60
     assert sum(e.startswith("challenger_") for e in events) == 60
@@ -168,6 +178,8 @@ def warmed(tmp_path, _warm_dir):
 def test_good_challenger_is_promoted(warmed):
     p, ingest = warmed
     b = cycle(p, ingest, DAYS[35])
+    from app.nirikshak_ai.daily_loop import _same
+    assert not (b["decision"] == "promoted" and _same(b["metrics"]))      # the champion here is warm: equal never promotes
     # equal on every shown measure → not_evaluable (2026-12-05): the champion stays, the challenger keeps learning
     if b["decision"] == "not_evaluable":
         assert "measured exactly the same" in b["reasons"][0] and p.model_store.load(KB).get("candidate")

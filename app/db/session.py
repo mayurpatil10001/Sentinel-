@@ -101,9 +101,12 @@ def _safe_migrate_columns(bind=None):
                 conn.execute(text("ALTER TABLE instruments ADD COLUMN source VARCHAR(32) DEFAULT 'synthetic_demo'"))
                 conn.commit()
 
-        if "scan_runs" in existing_tables and "basis_checks" not in {
-                c["name"] for c in inspector.get_columns("scan_runs")}:
-            conn.execute(text("ALTER TABLE scan_runs ADD COLUMN basis_checks INTEGER"))
+        if "scan_runs" in existing_tables:
+            scan_cols = {c["name"] for c in inspector.get_columns("scan_runs")}
+            for col, ddl in (("basis_checks", "INTEGER"), ("providers", "TEXT"), ("data_quality", "VARCHAR(16)"),
+                             ("data_quality_detail", "VARCHAR(1024)")):
+                if col not in scan_cols:
+                    conn.execute(text(f"ALTER TABLE scan_runs ADD COLUMN {col} {ddl}"))
             conn.commit()
 
         if "alerts" in existing_tables:

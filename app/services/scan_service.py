@@ -126,12 +126,42 @@ def _detect(db, inst, source, *args, **kwargs):
     return out
 
 def _get_adapter():
+    """Fyers, plus Upstox when its token is set, routed per data type (data/ingest/market_data.py)."""
     try:
-        from data.ingest.fyers_stream import FyersMarketDataAdapter
-        return FyersMarketDataAdapter()
+        from data.ingest.market_data import get_router
+        return get_router()
     except Exception as e:
-        logger.error("Fyers adapter init failed: %s", e)
+        logger.error("Market-data adapter init failed: %s", e)
         return None
+
+
+CAS_WINDOW = ((15, 15), (15, 40))       # IST: closing auction 15:20–~15:30 for eligible stocks (from 3 Aug 2026)
+
+
+def _closing_auction(db: Session, adapter, fyers_syms: List[str], scan_id: str, now_ist: datetime) -> int:
+    """Store Upstox's closing-auction indicative values for the scanned stocks during the auction. Never fails a scan."""
+    from app.db.models import ClosingAuctionSnapshot
+    from data.ingest.market_data import MarketDataRouter
+    up = adapter.providers.get("upstox") if isinstance(adapter, MarketDataRouter) else None
+    if up is None or not (CAS_WINDOW[0] <= (now_ist.hour, now_ist.minute) <= CAS_WINDOW[1]):
+        return 0
+    try:
+        quotes = [q for q in up.get_quotes_normalized([s for s in fyers_syms if s.endswith("-EQ")])
+                  if q.get("closing_auction")]
+        for q in quotes:
+            c = q["closing_auction"]
+            db.add(ClosingAuctionSnapshot(
+                scan_run_id=scan_id, symbol=q["symbol"].split(":")[-1].rsplit("-", 1)[0],
+                captured_at=now_ist.replace(tzinfo=None), ltp=q.get("ltp"), prev_close=q.get("prev_close"),
+                **{k: c.get(k) for k in ("indicative_equilibrium_price", "indicative_equilibrium_quantity",
+                                         "indicative_imbalance_quantity_total", "indicative_imbalance_quantity_market",
+                                         "reference_price")}))
+        db.commit()
+        return len(quotes)
+    except Exception as e:
+        db.rollback()
+        logger.warning("Closing-auction snapshot skipped: %s", e)
+        return 0
 
 
 # ---------------------------------------------------------------------------
@@ -386,6 +416,14 @@ def _run_scan(
         logger.error("Derivative detector step failed: %s", e, exc_info=True)
         skipped.append(f"derivative_detectors: error — {e}")
 
+    cas_rows = _closing_auction(db, adapter, fyers_syms, scan_id, datetime.now(IST))
+    from data.ingest.market_data import MarketDataRouter
+    routed = isinstance(adapter, MarketDataRouter)          # tests pass plain fakes
+    check = adapter.cross_check(fyers_syms) if routed else None
+    served = adapter.take_served() if routed else None
+    if check and check["quality"] == "degraded":
+        logger.warning("Scan %s: providers disagree: %s", scan_id, check["detail"])
+
     status = "ok" if not failed else "degraded" if scanned else "failed"
     error = f"{failed} of {failed + scanned} symbols could not be checked" if failed else None
     if error:
@@ -399,6 +437,9 @@ def _run_scan(
         alerts_created=alerts_n,
         alerts_updated=alerts_upd,
         data_as_of=data_as_of,
+        providers=json.dumps(served) if served else None,
+        data_quality=check["quality"] if check else None,
+        data_quality_detail=(check["detail"][:1024] if check else None),
     )
 
     return {
@@ -412,6 +453,9 @@ def _run_scan(
         "error": error,
         "status": status,
         "basis_checks": deriv_stats["basis_checks"],
+        "providers": served,
+        "data_quality": check,
+        "closing_auction_rows": cas_rows,
     }
 
 
@@ -545,6 +589,9 @@ def _run_to_dict(r: ScanRun) -> Dict:
         "alerts_updated": r.alerts_updated,
         "error_summary": r.error_summary,
         "data_as_of": r.data_as_of.isoformat() + "Z" if r.data_as_of else None,
+        "providers": json.loads(r.providers) if r.providers else None,
+        "data_quality": r.data_quality,
+        "data_quality_detail": r.data_quality_detail,
     }
 
 

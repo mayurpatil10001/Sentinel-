@@ -135,6 +135,8 @@ def data_sources() -> dict:
             "note": f"Could not load Fyers adapter: {fyers_exc}",
         })
 
+    sources.append(_upstox_row())
+
     # Breeze + Kite: legacy stubs, not circuit-breaker-integrated
     sources.append({
         "source": "Breeze API (ICICI)",
@@ -169,6 +171,29 @@ def data_sources() -> dict:
                 "(data.ingest.resilience). State is correct for single-process deployments; "
                 "multi-process (gunicorn) would require shared state (Redis).",
     }
+
+
+def _upstox_row() -> dict:
+    """Upstox (second provider): token expiry with a warning 30 days ahead; the token itself is never included."""
+    from data.ingest import upstox
+    from data.ingest.market_data import config, get_upstox_adapter
+    if not upstox.token():
+        return {"source": "Upstox API", "description": "Second market-data provider (read-only Analytics Token)",
+                "circuit_state": "NOT_INTEGRATED", "consecutive_failures": None, "failure_threshold": None,
+                "cooldown_seconds": None, "last_successful_fetch": None, "degraded": True,
+                "note": f"Not configured: add {upstox.TOKEN_ENV} to .env (or %APPDATA%/Nirikshak/.env)."}
+    s = get_upstox_adapter().get_connection_status()
+    routes = config()["routes"]
+    first = ", ".join(k for k, v in routes.items() if v and v[0] == "upstox")
+    exp = s["token_expires"]
+    expiry = (f"Token expires {exp} ({s['days_left']} days)" + (" — renew it in Upstox Developer Apps" if
+              s["expiry_warning"] else "") if exp else f"Token expiry unknown: set {upstox.EXPIRY_ENV}=YYYY-MM-DD")
+    return {"source": "Upstox API", "description": f"Second market-data provider; first for: {first or 'nothing'}",
+            "circuit_state": s["circuit_state"], "consecutive_failures": s["circuit_failures"],
+            "failure_threshold": 5, "cooldown_seconds": 30, "last_successful_fetch": s["last_success_ts"],
+            "degraded": s["circuit_state"] != "CLOSED" or bool(s["expiry_warning"]),
+            "token_expires": exp, "expiry_warning": s["expiry_warning"], "failures_total": s["failures_total"],
+            "note": expiry + (f". Last error: {s['last_error']}" if s["last_error"] else "")}
 
 
 # ── /api/system/detector-status ───────────────────────────────────────────────

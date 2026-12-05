@@ -46,6 +46,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from data.ingest.errors import BrokerAuthError, BrokerStreamError
 from data.ingest.fyers_auth import FyersAuthError, FyersAuthManager
+from data.ingest.market_data import MarketDataProvider
 from data.ingest.resilience import CircuitBreaker
 
 logger = logging.getLogger(__name__)
@@ -118,7 +119,7 @@ def _rate_limit_waits(response: Dict[str, Any]) -> tuple:
     return (15, 30, 30) if "minute" in msg else (1, 2, 4)
 
 
-class FyersMarketDataAdapter:
+class FyersMarketDataAdapter(MarketDataProvider):
     """
     Live market data adapter using the Fyers API v3.
 
@@ -129,6 +130,7 @@ class FyersMarketDataAdapter:
         auth_manager: Optional custom FyersAuthManager. Defaults to global instance.
         log_path: Directory for Fyers SDK logs.
     """
+    name = "fyers"
 
     def __init__(
         self,
@@ -384,6 +386,10 @@ class FyersMarketDataAdapter:
                     }
                 )
         return result
+
+    def get_intraday(self, symbol: str, minutes: int = 1) -> List[Dict[str, Any]]:
+        today = date.today().isoformat()
+        return self.get_history(symbol, resolution=str(minutes), from_date=today, to_date=today)
 
     # ------------------------------------------------------------------
     # Account Data (single-account only)

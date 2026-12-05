@@ -58,6 +58,7 @@ from sqlalchemy import (
     Integer,
     JSON,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import declarative_base, relationship
@@ -385,6 +386,29 @@ class ScanRun(Base):
     error_summary = Column(String(1024), nullable=True)
     # Last bar timestamp used for detection (None if skipped before data fetch)
     data_as_of = Column(DateTime, nullable=True)
+    # which market-data provider served each data type ({"served": {...}, "fallbacks": [...]}, JSON)
+    providers = Column(Text, nullable=True)
+    # cross-provider LTP check: ok | degraded | unchecked; detail names the symbols that disagree
+    data_quality = Column(String(16), nullable=True)
+    data_quality_detail = Column(String(1024), nullable=True)
+
+
+class ClosingAuctionSnapshot(Base):
+    """NSE closing-auction (CAS, from 3 Aug 2026) indicative values from Upstox full quotes, stored per scan."""
+    __tablename__ = "closing_auction_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    scan_run_id = Column(String(36), nullable=True, index=True)
+    symbol = Column(String(32), nullable=False, index=True)
+    captured_at = Column(DateTime, nullable=False)          # quote timestamp (IST, naive)
+    provider = Column(String(16), nullable=False, default="upstox")
+    ltp = Column(Float, nullable=True)
+    prev_close = Column(Float, nullable=True)
+    indicative_equilibrium_price = Column(Float, nullable=True)
+    indicative_equilibrium_quantity = Column(Integer, nullable=True)
+    indicative_imbalance_quantity_total = Column(Integer, nullable=True)
+    indicative_imbalance_quantity_market = Column(Integer, nullable=True)
+    reference_price = Column(Float, nullable=True)
 
 
 # ---------------------------------------------------------------------------

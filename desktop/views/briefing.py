@@ -330,8 +330,10 @@ class ModelLabView(BaseView):
 
         days = d["days"]
         promoted = sum(x["decision"] == "promoted" for x in days)
-        pre_fix = sum(x["decision"].startswith("promoted (") for x in days)
-        self.summary.setText(f"{len(days)} daily cycle(s) shown: {promoted} promoted, {len(days) - promoted - pre_fix} "
+        cold = sum(x["decision"] == "promoted (cold start)" for x in days)
+        pre_fix = sum(x["decision"].startswith("promoted (pre-fix") for x in days)
+        self.summary.setText(f"{len(days)} daily cycle(s) shown: {promoted} promoted"
+                             f"{f', {cold} promoted at cold start' if cold else ''}, {len(days) - promoted - cold - pre_fix} "
                              f"kept the champion{f', {pre_fix} pre-fix (not evaluable)' if pre_fix else ''}. Model versions: {d['model_versions']}."
                              + (f" Started from a PARTIAL replay (up to {d['adopted']['replay_last_day']})."
                                 if (d.get("adopted") or {}).get("partial") else ""))

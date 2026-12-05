@@ -13,6 +13,13 @@ volume_factor: 3.0            # today's case count must stay within this × its 
 min_verdicts: 30              # verdict metrics only from this many verdicts
 quiet_days: 10                # recent quiet days used for the false-alert check
 
+# Model-store retention (app/services/storage_service.py): kb, pump_lifecycle, emerging_patterns are full copies
+# (~5 MB a day for the KB). Versions named in the champion's lineage are always kept.
+retention:
+  keep_last: 20                 # every version of the last N cycles
+  keep_every: 20                # older: every N-th version
+  max_versions: 250             # none older than this many versions back
+
 # Scheduler: poll from `start` until the day's files exist, give up at `give_up` (IST, Mon–Fri).
 schedule:
   start: "18:30"

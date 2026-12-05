@@ -98,3 +98,71 @@ def adopt(market_dir, ai_dir) -> dict:
                                                                "replay_last_day": st["replay_last_day"]})
     return {"partial": st["partial"], "model_versions": len(rows), "names": sorted({r[0] for r in rows}), "copied_days": copied,
             "replay_last_day": st["replay_last_day"]}
+
+
+MERGED = ("daily_briefing", "model_lab")     # history shown in the app; one entry per day
+
+
+def _backup(ai_db: Path, backups: Path, stamp: str) -> Path:
+    backups.mkdir(parents=True, exist_ok=True)
+    out = backups / f"ai_stores_{stamp}_before_replay_adoption.db"
+    src, dst = sqlite3.connect(str(ai_db)), sqlite3.connect(str(out))
+    try:
+        src.backup(dst)                      # consistent copy even with a WAL
+    finally:
+        src.close()
+        dst.close()
+    return out
+
+
+def adopt_final(market_dir, ai_dir, backups, now) -> dict:
+    """
+    Adopt only the replay's final champion state, its Model Lab history and briefings (2026-12-05), on top of an app
+    that already has a champion. The app's store is backed up first and the backup recorded as a KB event; the
+    app's own KB versions stay (rollback), and for days both have, the app's own briefing / Model Lab entry wins
+    (its alerts came from it). The replay's store is only read.
+    """
+    from app.nirikshak_ai.daily_loop import EVENTS
+    market_dir, ai_dir = Path(market_dir), Path(ai_dir)
+    st = status(market_dir, ai_dir)
+    if st["same_folder"]:
+        raise ValueError("the app already uses the replay's folder")
+    if not st["replay_has_champion"]:
+        raise ValueError("the replay folder has no champion model")
+    ai_db = ai_dir / "ai_stores.db"
+    ms = SQLiteModelStore(str(ai_db))
+    own = ms.versions(KB)
+    stamp = now.strftime("%Y%m%dT%H%M%S")
+    backup = _backup(ai_db, Path(backups), stamp)
+    ms.save(EVENTS, {"type": "champion_backup", "day": (ms.load(KB) or {}).get("day"), "at": now.isoformat(),
+                     "actor": "system", "kb_version": own[-1] if own else None, "backup": str(backup),
+                     "reason": "before adopting the real-data replay's final champion"})
+    src = sqlite3.connect(f"file:{(market_dir / 'ai_stores.db').as_posix()}?mode=ro", uri=True)
+    try:
+        state_json, replay_v = src.execute("SELECT state_json, version FROM model_versions WHERE name = ? "
+                                           "ORDER BY version DESC LIMIT 1", (KB,)).fetchone()
+        merged = {n: [json.loads(r[0]) for r in src.execute(
+            "SELECT state_json FROM model_versions WHERE name = ? ORDER BY version", (n,))] for n in MERGED}
+    finally:
+        src.close()
+    state = json.loads(state_json)
+    new_v = (own[-1] if own else 0) + 1
+    # the replay's lineage names replay version numbers, which mean nothing here: the lineage restarts at this version
+    state.setdefault("history", {})["lineage"] = [[state["day"], new_v]]
+    assert ms.save(KB, state, meta={"day": state["day"], "decision": "adopted_from_replay",
+                                     "replay_version": replay_v}) == new_v
+    counts = {}
+    for n in MERGED:
+        mine = {x["day"]: x for x in (ms.load(n, v) for v in ms.versions(n))}
+        rows = sorted({**{x["day"]: x for x in merged[n]}, **mine}.values(), key=lambda x: x["day"])
+        with ms._conn() as con:
+            con.execute("DELETE FROM model_versions WHERE name = ?", (n,))
+            con.executemany("INSERT INTO model_versions VALUES (?, ?, ?, ?, ?)",
+                            [(n, i, json.dumps(x, sort_keys=True), "{}", now.isoformat()) for i, x in enumerate(rows, 1)])
+        counts[n] = {"replay": len(merged[n]), "app": len(mine), "kept": len(rows)}
+    ms.save(MARK, {"partial": st["partial"], "replay_last_day": st["replay_last_day"], "final_only": True})
+    ms.save(EVENTS, {"type": "replay_adopted", "day": state["day"], "at": now.isoformat(), "actor": "system",
+                     "kb_version": new_v, "replay_kb_version": replay_v, "previous_kb_version": own[-1] if own else None,
+                     "merged": counts})
+    return {"backup": str(backup), "kb_version": new_v, "replay_kb_version": replay_v, "day": state["day"],
+            "merged": counts}

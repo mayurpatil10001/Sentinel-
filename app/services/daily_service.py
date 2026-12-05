@@ -27,6 +27,7 @@ _CONFIG = Path(__file__).resolve().parents[2] / "config" / "daily_loop.yaml"
 _run_lock = threading.Lock()
 HOLDER_FILINGS_PER_DAY = 40          # polite: about 11 MB a day
 PRE_FIX = "promoted (pre-fix, not evaluable)"
+COLD_START = "promoted (cold start)"
 
 
 def config() -> dict:
@@ -137,7 +138,7 @@ def build_steps(platform, ingest: Optional[Callable[[date], None]] = None, verdi
 
 def _loop(platform, steps, **kw) -> DailyLoop:
     return DailyLoop(platform.model_store, platform.clock, steps,
-                     config={k: v for k, v in config().items() if k != "schedule"},
+                     config={k: v for k, v in config().items() if k not in ("schedule", "retention")},
                      calendar=normality_service.calendar_config(platform.data_dir), **kw)
 
 
@@ -307,6 +308,11 @@ def run_daily_cycle(platform, day: Optional[date] = None, ingest=None, challenge
     out["weak_labels"] = _weak_labels(platform, day)
     from app.services import emerging_service
     out["emerging"] = emerging_service.after_cycle(platform, day, out)
+    try:
+        from app.services import storage_service
+        out["pruned"] = storage_service.prune(platform.model_store, config().get("retention"))
+    except Exception as e:                                                   # never fails the cycle
+        logger.warning("Model-store retention skipped for %s: %s", day, e)
     return out
 
 
@@ -359,7 +365,11 @@ def _recent(platform, name: str, n: int) -> list:
 def _relabel(record: dict, brief: dict) -> dict:
     """Before the not_evaluable decision existed (2026-12-04), a cycle that scored nothing was recorded as promoted."""
     scored = (brief.get("drift") or {}).get("instruments_scored")
-    return {**record, "decision": PRE_FIX} if record["decision"] == "promoted" and scored == 0 else record
+    if record["decision"] == "promoted" and scored == 0:
+        return {**record, "decision": PRE_FIX}
+    if record["decision"] == "promoted" and (record.get("cold_start") or (record.get("metrics") or {}).get("cold_start")):
+        return {**record, "decision": COLD_START}
+    return record
 
 
 def latest_briefing(platform=None) -> Optional[dict]:

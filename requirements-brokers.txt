@@ -16,3 +16,4 @@
 fyers-apiv3>=3.2.1        # Fyers broker API v3 (live quotes, depth, option chain)
 kiteconnect==5.0.1        # Zerodha Kite Connect SDK (broker order stream)
 
+upstox-python-sdk>=2.17.0 # Upstox (optional; imported lazily). The adapter itself uses read-only HTTPS GETs

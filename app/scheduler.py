@@ -257,7 +257,10 @@ def _do_scan_blocking(db: Session, mode: str) -> None:
         from data.ingest.fyers_stream import FyersMarketDataAdapter
         adapter = FyersMarketDataAdapter()
         status  = adapter.get_connection_status()
-        if not status.get("token_valid", False):
+        from data.ingest import upstox
+        if not status.get("token_valid", False) and upstox.token():
+            logger.warning("[scheduler] Fyers token missing or expired; the scan falls back to Upstox")
+        elif not status.get("token_valid", False):
             reason = "not authenticated — Fyers token missing or expired. Re-run get_token.py."
             logger.warning("[scheduler] %s", reason)
             _write_skipped_run(db, reason, mode=mode)

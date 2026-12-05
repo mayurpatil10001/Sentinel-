@@ -139,3 +139,8 @@ class SQLiteModelStore(_SQLiteFile, ModelStore):
         with self._conn() as con:
             return [r[0] for r in con.execute(
                 "SELECT version FROM model_versions WHERE name = ? ORDER BY version", (name,))]
+
+    def delete_versions(self, name: str, versions: Iterable[int]) -> None:
+        """Retention only (app/services/storage_service.py); version numbers are never reused (save takes MAX + 1)."""
+        with self._conn() as con:
+            con.executemany("DELETE FROM model_versions WHERE name = ? AND version = ?", [(name, int(v)) for v in versions])
