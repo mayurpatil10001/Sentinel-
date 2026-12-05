@@ -31,12 +31,15 @@
 - With no Upstox token, the router serves Fyers alone, as before. When the Fyers login has lapsed but an Upstox
   token is set, scheduled scans run on Upstox instead of being skipped.
 - Limits of this version:
-  - Alerts from live scans keep the source label `live_fyers` whichever provider served the data. The provider
-    used is recorded on the scan run.
+  - Live alerts are labelled by the provider that actually served the data: `live_fyers` or `live_upstox`. For
+    watchlist detectors that is the provider of the daily candles; for OI, pinning and IV that is the provider of
+    the option chain; for basis that is the provider of the quotes. EOD scans keep `eod_history`.
   - The Upstox Python SDK is listed in `requirements-brokers.txt` as asked, but the adapter doesn't use it. Plain
     GETs keep the read-only guarantee checkable in a single function.
 - The test responses in `tests/fixtures/upstox/` are shaped after Upstox's documentation examples. They are not
-  live recordings, because no token existed. Replace them with real recordings once a token is set.
+  live recordings, because no token existed. Once the token is set, run `python -m tools.upstox_record`: it
+  records real responses for RELIANCE, SBIN and INFY into `tests/fixtures/upstox/recorded/` and checks that no
+  file contains the token. The tests are then switched over to the recordings.
 
 ## Closing auction (CAS)
 

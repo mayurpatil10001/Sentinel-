@@ -25,7 +25,7 @@ DETECTOR_FEATURES = (
     "pinning_oi_dominance_norm", "num_detector_types_firing_norm", "max_single_score",
 )
 LIQUIDITY_BUCKETS = ("thin", "illiquid", "mid", "liquid")
-REAL_SOURCES = ("live_fyers", "eod_history", "eod_daily")      # anything else (synthetic_demo, batch, tests) is demo data
+REAL_SOURCES = ("live_fyers", "live_upstox", "eod_history", "eod_daily")      # anything else (synthetic_demo, batch, tests) is demo data
 
 
 def is_demo_source(source) -> bool:

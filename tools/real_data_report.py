@@ -15,6 +15,7 @@ import statistics
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Optional
 
 from app.ingest.sources import SOURCES
 from app.ingest.state import IngestState
@@ -22,6 +23,7 @@ from app.platform.profile import build_platform
 from app.services.daily_service import config
 
 DOC = Path(__file__).resolve().parent.parent / "docs" / "REAL_DATA_RUN.md"
+ALERTS_DB = Path(__file__).resolve().parent.parent / "var" / "replay_alerts_2024_2026.db"
 FEATURE_LABEL = {"log_return": "return", "log_volume": "volume", "delivery_pct": "delivery %",
                  "log_turnover": "turnover", "range": "intraday range", "oi_change": "OI change",
                  "basis": "futures basis"}
@@ -60,10 +62,31 @@ def _anomaly_text(p, day: date, symbol: str, top_features: list) -> str:
     return "; ".join(parts) or "no single feature stands out"
 
 
+def replay_alerts(path) -> Optional[dict]:
+    """Counts of the replay's eod_daily alerts, read-only; None when the database is not there."""
+    import sqlite3
+    if not Path(path).is_file():
+        return None
+    con = sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True)
+    try:
+        q = lambda s: con.execute(s).fetchall()
+        total, first, last = q("SELECT COUNT(*), MIN(event_date), MAX(event_date) FROM alerts "
+                               "WHERE source = 'eod_daily'")[0]
+        return {"total": total, "first": first, "last": last,
+                "by_year": q("SELECT substr(event_date, 1, 4), COUNT(*) FROM alerts WHERE source = 'eod_daily' "
+                             "GROUP BY 1 ORDER BY 1"),
+                "by_pattern": q("SELECT pattern_type, COUNT(*), SUM(lower(severity) IN ('high', 'critical')) "
+                                "FROM alerts WHERE source = 'eod_daily' GROUP BY 1 ORDER BY 2 DESC")}
+    finally:
+        con.close()
+
+
 def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument("--label", default="", help='e.g. "partial: 2024-01-01 to ~2024-12-15"')
+    ap.add_argument("--alerts-db", default=str(ALERTS_DB),
+                    help="the replay's alert database (the replay's DATABASE_URL)")
     a = ap.parse_args(argv)
     p = build_platform()
     st = IngestState(p.data_dir)
@@ -162,6 +185,19 @@ def main(argv=None) -> int:
     for k in sorted(set(n for n in ("volume_delivery_divergence", "bulk_deal_roundtrip", "pump_lifecycle",
                                      "circuit_streak", "pre_announcement")) - set(det_total)):
         w(f"| `{k}` | 0 | 0 |")
+    w(f"\n## Alerts the replay created (`{Path(a.alerts_db).name}`)\n")
+    ra = replay_alerts(a.alerts_db)
+    if ra is None:
+        w("Not found: the replay's alert database is missing, so this section is empty.")
+    else:
+        w(f"{ra['total']} `eod_daily` alerts, event dates {ra['first']} → {ra['last']} (the top cases of each day, "
+          "unreviewed; none was ever shown to an analyst).\n")
+        w("| Year | Alerts |\n|---|---|")
+        for y, n in ra["by_year"]:
+            w(f"| {y} | {n} |")
+        w("\n| Pattern | Alerts | High or critical |\n|---|---|---|")
+        for pat, n, hi in ra["by_pattern"]:
+            w(f"| `{pat}` | {n} | {hi} |")
     w(f"\n## Top 20 cases of the last 5 replayed days ({last5[0]['day']} → {last5[-1]['day']})\n")
     w("Ranked by the interim case priority (coverage-weighted daily percentile of the anomaly models + strongest "
       "detector score). Unreviewed.\n")

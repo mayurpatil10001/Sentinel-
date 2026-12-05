@@ -24,10 +24,10 @@ from app.services.errors import InvalidInput, NotFound, ServiceError
 logger = logging.getLogger(__name__)
 
 # Valid source values (Phase 4 provenance)
-VALID_SOURCES = {"live_fyers", "eod_history", "synthetic_demo", "backtest"}
+VALID_SOURCES = {"live_fyers", "live_upstox", "eod_history", "synthetic_demo", "backtest"}
 
 
-SCAN_SOURCES = ("live_fyers", "eod_history")  # what scan_service writes
+SCAN_SOURCES = ("live_fyers", "live_upstox", "eod_history")  # what scan_service writes
 
 
 def newest_serious_scan_alert(db: Session) -> Optional[str]:

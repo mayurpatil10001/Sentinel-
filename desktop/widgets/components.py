@@ -29,8 +29,8 @@ def severity_pill(severity: str) -> QLabel:
     return p
 
 
-SOURCE_KIND = {"live_fyers": "live", "eod_history": "eod", "eod_daily": "eod"}
-SOURCE_TEXT = {"live_fyers": "live", "eod_history": "eod scan", "eod_daily": "eod daily"}
+SOURCE_KIND = {"live_fyers": "live", "live_upstox": "live", "eod_history": "eod", "eod_daily": "eod"}
+SOURCE_TEXT = {"live_fyers": "live (Fyers)", "live_upstox": "live (Upstox)", "eod_history": "eod scan", "eod_daily": "eod daily"}
 
 
 def source_pill(source: str) -> QLabel:

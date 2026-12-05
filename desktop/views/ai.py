@@ -169,7 +169,7 @@ class ReviewQueueView(_AiView):
         self.source = QComboBox()
         self.source.addItem("All sources", None)
         self.source.setToolTip("eod_daily = the day's Daily Case List (top 20) promoted to alerts; live_fyers / "
-                               "eod_history = watchlist scans; synthetic_demo = sample data.")
+                               "live_upstox (by the provider that served the data) / eod_history = watchlist scans; synthetic_demo = sample data.")
         self.source.currentIndexChanged.connect(lambda _: self.refresh())
         self.list_toggle = QPushButton("Cases ◂")
         self.list_toggle.setCheckable(True)

@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from app.db.models import Alert, AlertMarketData, ForecastWatch, Instrument, InstrumentType, ScanRun
 from app.workers.detection_worker import build_fyers_symbol, is_failure, run_detection_for_symbol
 from app.alerts.manager import create_or_update_alert
+from data.ingest.market_data import live_source
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +118,7 @@ def _detect(db, inst, source, *args, **kwargs):
     seg = threshold_service.segment_of(inst)
     with segment_context(seg), capture_near_misses() as near:
         out = run_detection_for_symbol(*args, **kwargs)
+    source = live_source(args[2] if len(args) > 2 else None, "history", source)   # live_upstox if Upstox served the candles
     if near:
         try:
             threshold_service.log_near_misses(db, inst, near, source)
@@ -335,6 +337,7 @@ def _run_scan(
 
         try:
             dets, skip_reason = _detect(db, inst, source, sym, fsym, adapter, itype, cached_quote=quote_map.get(fsym))
+            sym_source = live_source(adapter, "history", source)
             if is_failure(skip_reason):
                 failed += 1
             else:
@@ -346,7 +349,7 @@ def _run_scan(
                 continue
 
             for d in dets:
-                a, action = _persist(db, inst, d, source=source)
+                a, action = _persist(db, inst, d, source=sym_source)
                 is_new = action == "created"
                 alerts_n += is_new
                 alerts_upd += action == "updated_score"
@@ -397,7 +400,7 @@ def _run_scan(
             if not inst:
                 skipped.append(f"{sym_key}: instrument not in DB (derivative detection)")
                 continue
-            a, action = _persist(db, inst, d, source=source)
+            a, action = _persist(db, inst, d, source=d.get("source", source) if source == "live_fyers" else source)
             is_new = action == "created"
             alerts_n += is_new
             alerts_upd += action == "updated_score"
@@ -639,13 +642,14 @@ def scan_symbol(db: Session, symbol: str) -> Dict:
 
     try:
         dets, skip_reason = _detect(db, inst, "live_fyers", symbol, fsym, adapter, itype)
+        source = live_source(adapter, "history")
         if skip_reason:
             return {"symbol": symbol, "skipped": True, "reason": skip_reason}
 
         created = updated = 0
         result_dets = []
         for d in dets:
-            a, action = _persist(db, inst, d)
+            a, action = _persist(db, inst, d, source=source)
             is_new = action == "created"
             created += is_new
             updated += action == "updated_score"

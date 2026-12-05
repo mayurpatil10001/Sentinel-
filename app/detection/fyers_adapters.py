@@ -43,6 +43,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 import pytz
 
+from data.ingest.market_data import live_source
+
 logger = logging.getLogger(__name__)
 
 IST = pytz.timezone("Asia/Kolkata")
@@ -337,7 +339,7 @@ def run_derivative_detectors(
 
     Returns a flat list of detection dicts (same format as OHLCV detections),
     each with keys: pattern_type, severity, score, event_date, explanation, evidence,
-    underlying, source="live_fyers". stats["basis_checks"] counts the futures checks that really ran.
+    underlying, source="live_fyers" or "live_upstox" (the provider that served the chain or quotes). stats["basis_checks"] counts the futures checks that really ran.
 
     Never raises — all errors are caught, logged, and returned as skip entries.
     """
@@ -358,6 +360,7 @@ def run_derivative_detectors(
                 raw_response = adapter.get_option_chain(fyers_sym, strike_count=CHAIN_STRIKE_COUNT)
                 raw          = raw_response.get("raw", {})
                 df           = _parse_fyers_chain(raw, sym)
+                chain_source = live_source(adapter, "option_chain")
 
                 if df is None or df.empty:
                     logger.warning("[phase3] Empty chain for %s — skipping", sym)
@@ -446,6 +449,7 @@ def run_derivative_detectors(
                         fut_exp = futures_expiry(today)
                         fut_sym = _fyers_futures_symbol(sym, fut_exp)
                         quotes = {q.get("symbol"): q for q in adapter.get_quotes_normalized([fyers_sym, fut_sym])}
+                        quote_source = live_source(adapter, "quotes")
                         spot_q, fut_q = quotes.get(fyers_sym) or {}, quotes.get(fut_sym) or {}
                         if not spot_q.get("ltp") or not fut_q.get("ltp"):
                             logger.warning("[phase3] No price for %s or %s — basis check skipped", fyers_sym, fut_sym)
@@ -457,11 +461,13 @@ def run_derivative_detectors(
                                 stats["basis_checks"] = stats.get("basis_checks", 0) + 1
                             if bd_signal:
                                 all_detections.append({**_basis_distortion_to_dict(bd_signal, today),
-                                                       "market_data": {"quotes": [spot_q, fut_q]}})
+                                                       "market_data": {"quotes": [spot_q, fut_q]},
+                                                       "source": quote_source})
                     except Exception as e:
                         logger.error("[phase3] Basis distortion error for %s: %s", sym, e)
                 for det in all_detections:      # OI / pinning alerts: the stored option-chain snapshot they used
                     if det.get("underlying") == sym and "market_data" not in det:
+                        det["source"] = chain_source
                         det["market_data"] = {"spot_price": spot_price, "option_chain_snapshot_at": now_utc,
                                               "option_chain": df[["strike", "expiry", "option_type", "oi", "iv", "ltp"]]
                                               .to_dict("records")}

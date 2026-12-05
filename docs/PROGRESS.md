@@ -27,6 +27,19 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 
 ## Assumptions and decisions taken (by phase)
 
+### Replay alerts moved out, provider-based alert labels (2026-12-05, `main`)
+- The replay's rows were moved out of `sentinel_dev.db` (backup `var/backups/sentinel_dev_20261205T211029_before_replay_removal.db`). They now live in a full copy, `var/replay_alerts_2024_2026.db`, stamped with `replay_marker`. Removed from `sentinel_dev.db`:
+  - 13,052 `eod_daily` alerts and their feature rows;
+  - 16,889 EOD near-misses;
+  - 721 daily-cycle claims;
+  - 1,822 instruments the replay created;
+  - the replay's entity, network and KB rows (230 + 232 + 7 + 5).
+
+  Left: the 10 `live_fyers` alerts, 116 scan runs, the chain snapshots and 82 instruments (92 MB → 4.9 MB).
+- The desktop's first-launch import refuses any database with a `replay_marker` table. `tools.real_data_replay` refuses to start unless `DATABASE_URL` is set and is neither the desktop's live database nor `sentinel_dev.db`. It prints the database it writes to and stamps that database. `tools.real_data_report` gained a section on the replay's alerts, read from `var/replay_alerts_2024_2026.db`: 13,052 alerts from 2024-01-04 to 2026-12-04 (4,569 / 4,330 / 4,153 per year). They were created before the medium cap for anomaly-only alerts and are left as they were. `docs/REAL_DATA_RUN.md` was not regenerated, because it has uncommitted edits.
+- Live alerts are labelled `live_fyers` or `live_upstox` by the provider that served their data. `live_upstox` counts as a real source everywhere `live_fyers` does.
+- No Upstox token yet: `tools.upstox_record` and `tools.upstox_expiry_backtest` are ready but have not been run.
+
 ### Replay adoption, model-store retention, Upstox (2026-12-05, `main`)
 - Replay adopted (final state only, `adopt_service.adopt_final`). The app's store was backed up first to `backups/ai_stores_20261205T111818_before_replay_adoption.db`, with a `champion_backup` KB event recording it. The replay's final champion (its KB v719, 4 Dec) is the app's KB v7; the app's own v1–6 stay for rollback, and its lineage restarts at v7. Briefings 721 and Model Lab 719 come from the replay, except 30 Nov–4 Dec, where the app's own entries win (its alerts came from them). Pump lifecycle and emerging-pattern states are the app's own. App store: 21 MB → 46 MB.
 - Why the replay store was 4.3 GB: each daily cycle saves a full JSON copy of the KB (~4.5 MB), the pump lifecycle (~1 MB) and the emerging patterns. 719 days gave 3.2 GB + 0.7 GB + 0.16 GB. Retention (`storage_service`, `config/daily_loop.yaml` `retention`) now runs after each cycle on those three: it keeps the last 20 versions, then every 20th within 250 versions, plus every version the champion's lineage names. Briefings, Model Lab and KB events are never pruned. Version numbers are never reused (the daily loop uses the newest number, not the count). Measured on a copy of the replay store: 4.00 GB → 238 MB (688 KB versions removed), and the champion and its lineage still load. The replay's own store was not changed.

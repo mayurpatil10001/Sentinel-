@@ -44,8 +44,18 @@ def is_empty(path: Path) -> bool:
     return sum(table_counts(path).values()) == 0
 
 
+def is_replay(path: Path) -> bool:
+    """A database the real-data replay wrote to (tools/real_data_replay.py stamps it with `replay_marker`)."""
+    con = sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True)
+    try:
+        return con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='replay_marker'").fetchone() is not None
+    finally:
+        con.close()
+
+
 def should_offer(legacy: Optional[Path], target: Path) -> bool:
-    return bool(legacy) and Path(legacy).resolve() != Path(target).resolve() and is_empty(target)
+    return (bool(legacy) and Path(legacy).resolve() != Path(target).resolve() and is_empty(target)
+            and not is_replay(legacy))
 
 
 def import_legacy_db(source: Path, target: Path) -> dict:
@@ -55,6 +65,8 @@ def import_legacy_db(source: Path, target: Path) -> dict:
     read-only and left untouched.
     """
     source, target = Path(source), Path(target)
+    if is_replay(source):
+        raise ValueError(f"{source} was written by the real-data replay; its alerts are not live data")
     target.parent.mkdir(parents=True, exist_ok=True)
     src = sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True)
     dst = sqlite3.connect(str(target))

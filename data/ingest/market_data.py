@@ -71,6 +71,7 @@ class MarketDataRouter:
         self.cfg = cfg or config()
         self.served: Counter = Counter()          # (data type, provider) → calls served
         self.fallbacks: List[str] = []
+        self.last: Dict[str, str] = {}            # data type → provider that served the latest call
         self._lock = threading.Lock()
 
     def _route(self, kind: str, method: str, *args, **kwargs):
@@ -88,6 +89,7 @@ class MarketDataRouter:
                 continue
             with self._lock:
                 self.served[(kind, name)] += 1
+                self.last[kind] = name
                 if errors:
                     self.fallbacks.append(f"{kind} from {name} after " + "; ".join(errors))
             return out
@@ -143,6 +145,13 @@ class MarketDataRouter:
 
     def get_connection_status(self) -> Dict[str, Any]:
         return {n: p.get_connection_status() for n, p in self.providers.items()}
+
+
+def live_source(adapter, kind: str, source: str = "live_fyers") -> str:
+    """Alert source for live data: live_<provider that served `kind` last>. Other sources (eod_history…) unchanged."""
+    if source != "live_fyers" or not isinstance(adapter, MarketDataRouter):
+        return source
+    return f"live_{adapter.last.get(kind, 'fyers')}"
 
 
 _router: Optional[MarketDataRouter] = None
