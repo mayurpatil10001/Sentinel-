@@ -140,10 +140,9 @@ def test_rule_score_labels_present(ui_text):
     assert "Rule Score" in ui_text
 
 
-def test_ml_column_dash_and_rule_only(ui_text, source):
-    assert "rule only — no ML model" in ui_text
-    assert '"ML score"' in source and "ml_anomaly_score" in source
-    assert "'—' if ml is None" in source or "\"—\" if ml is None" in source
+def test_ml_column_dash_and_the_detail_shows_nirikshak_ai_instead(ui_text, source):
+    assert '"ML score"' in source and 'row["ml_label"] = "— (removed legacy model)" if' in source
+    assert "Nirikshak AI: " in ui_text and "ML score: " not in ui_text
 
 
 def test_no_probability_wording_for_scores(ui_text):

@@ -45,7 +45,7 @@ def _ai_context(db, alert_id: str) -> dict:
     return {"status": a["status"], "probability": a.get("probability"), "trained_on_n": a.get("trained_on_n"),
             "needed": a.get("needed"), "kb_version": a.get("kb_version"), "top_features": a.get("top_features") or [],
             "similar": (a.get("similar_cases") or {}).get("cases") or [],
-            "similar_reason": (a.get("similar_cases") or {}).get("reason", ""),
+            "similar_reason": (a.get("similar_cases") or {}).get("reason", ""), "readiness": a.get("readiness"),
             "trained_on_demo": a.get("trained_on_demo")}
 
 
@@ -237,12 +237,8 @@ class InvestigationPanel(QWidget):
             f"Event date {alert.get('event_date') or '—'}   ·   status {alert.get('status', '—')}   ·   "
             f"severity {str(alert['severity']).upper()}   ·   source {alert.get('source')}"
         )
-        ml = alert.get("ml_anomaly_score")
-        ml_note = "removed legacy model" if alert.get("legacy_ml_score") else "rule only — no ML model"
-        self.scores.setText(
-            f"Rule Score: {alert['score']:.4f}  (statistical heuristic — not a manipulation probability)\n"
-            f"ML score: {'—' if ml is None else f'{ml:.4f}'}  ({ml_note})"
-        )
+        self._rule_line = f"Rule Score: {alert['score']:.4f}  (statistical heuristic — not a manipulation probability)"
+        self.scores.setText(self._rule_line + "\nNirikshak AI: …")
         self.explanation.setHtml(highlight(alert.get("explanation") or ""))
         if not same:
             self._set_ai_loading()
@@ -301,6 +297,9 @@ class InvestigationPanel(QWidget):
 
     def _ai(self, a: dict) -> None:
         self._clear_ai()
+        line = (f"{a['probability']:.0%} estimated probability an analyst/SEBI would confirm"
+                if a["status"] == "active" and a["probability"] is not None else f"not trained yet ({a.get('readiness') or '—'})")
+        self.scores.setText(f"{self._rule_line}\nNirikshak AI: {line}")
         if a["status"] == "active" and a["probability"] is not None:
             big = QLabel(f"{a['probability']:.0%}")
             big.setObjectName("kpiValue")
@@ -318,7 +317,7 @@ class InvestigationPanel(QWidget):
                 self.ai_body.addWidget(tf)
         else:
             need, n = a.get("needed") or 30, a.get("trained_on_n") or 0
-            lab = QLabel(f"AI not trained yet: {n} of {need} verdicts for this pattern")
+            lab = QLabel(f"AI not trained yet for this pattern: {a.get('readiness') or f'{n}/{need} verdicts'}")
             lab.setWordWrap(True)
             self.ai_body.addWidget(lab)
             self.ai_body.addWidget(progress_bar(n, need, ai=True))

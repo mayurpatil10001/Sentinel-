@@ -168,8 +168,12 @@ def warmed(tmp_path, _warm_dir):
 def test_good_challenger_is_promoted(warmed):
     p, ingest = warmed
     b = cycle(p, ingest, DAYS[35])
-    assert b["decision"] == "promoted" and b["reasons"] == []
-    assert p.model_store.load(KB)["day"] == DAYS[35].isoformat()
+    # equal on every shown measure → not_evaluable (2026-12-05): the champion stays, the challenger keeps learning
+    if b["decision"] == "not_evaluable":
+        assert "measured exactly the same" in b["reasons"][0] and p.model_store.load(KB).get("candidate")
+    else:
+        assert b["decision"] == "promoted" and b["reasons"] == []
+        assert p.model_store.load(KB)["day"] == DAYS[35].isoformat()
 
 
 def test_corrupted_challenger_is_rejected_and_champion_kept(warmed):

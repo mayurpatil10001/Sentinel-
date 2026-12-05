@@ -19,7 +19,9 @@ from desktop.widgets.components import InfoBanner, titled_card
 from desktop.workers import with_session
 
 LINK_TYPES = {"": "All links", "traded_in": "Bulk / block / SAST deals", "counterparty_same_day": "Opposite sides, same day",
-              "co_holder": "Holders of 1% or more", "promoter_of": "Promoters", "named_together_in_sebi_order": "SEBI orders"}
+              "co_holder": "Holders of 1% or more", "promoter_of": "Promoters", "named_together_in_sebi_order": "SEBI orders",
+              "huf_of": "HUF of the same name", "trust_of": "Trust of the same name", "llp_of": "LLP of the same name",
+              "company_of": "Company of the same name", "fund_of": "Fund of the same name", "same_name_as": "Same name, other legal form"}
 CLUSTER_COLUMNS = [("score", "Score (0–1)", "float3"), ("reason", "Stands out for", "text"),
                    ("members", "Entities", "int"), ("everyday", "of them everyday traders", "int"), ("stocks_text", "Shared stocks", "text"),
                    ("last_day", "Last activity", "text")]
@@ -147,6 +149,8 @@ class NetworkView(BaseView):
         self.c_model.set_rows([{**c, "stocks_text": ", ".join(c["stock_names"][:12])} for c in r["clusters"]])
         self.r_model.set_rows(r["reviews"])
         self.m_model.set_rows(r["merges"])
+        if not self.graph["nodes"] and r["clusters"]:
+            self.clusters.selectRow(0)                 # the map starts on the top cluster instead of empty
         s = r["stats"]
         self.summary.setText(f"{s['entities']:,} entities from {s['names']:,} disclosed names; {s['everyday']:,} everyday traders; "
                              f"{s['days']:,} days of disclosures.")

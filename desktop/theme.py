@@ -131,7 +131,20 @@ def style_plot(plot) -> None:
         a.setTextPen(color("text.muted"))
         a.setPen(color("border.default"))
         a.setStyle(tickFont=ui(11))
+    left = item.getAxis("left")
+    left.enableAutoSIPrefix(False)
+    left.tickStrings = lambda values, scale, spacing, plain=left.tickStrings: (
+        [compact(v * scale) for v in values] if values and max(abs(v * scale) for v in values) >= 10_000
+        else plain(values, scale, spacing))
     item.showGrid(x=False, y=True, alpha=0.15)
+
+
+def compact(v: float) -> str:
+    """Axis numbers people read: 250M, 1.2B, 45K (not 2.5e+08)."""
+    for size, unit in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if abs(v) >= size:
+            return f"{v / size:.3g}{unit}"
+    return f"{v:g}"
 
 
 def apply_pyqtgraph() -> None:

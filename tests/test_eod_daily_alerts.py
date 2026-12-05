@@ -47,7 +47,7 @@ def test_top_k_cases_become_eod_daily_alerts_with_breakdown_and_dedup(db):
     cases = [_case("AAA", ["volume_delivery_divergence"], [0.7], 0.8), _case("BBB", (), (), 0.7),
              _case("CCC", ["circuit_streak"], [0.3], 0.5)]           # 0.3 is below tier 1: stays a signal
     out = eod_alert_service.promote_cases(db, p, DAY, cases)
-    assert out == {"created": 2, "updated": 0, "deduplicated": 0, "suppressed": 1, "cases": 3}
+    assert out == {"created": 2, "updated": 0, "deduplicated": 0, "suppressed": 1, "out_of_scope": 0, "cases": 3}
     alerts = {a.pattern_type: a for a in db.query(Alert).all()}
     assert set(alerts) == {"volume_delivery_divergence", "l3_anomaly"}
     a = alerts["volume_delivery_divergence"]

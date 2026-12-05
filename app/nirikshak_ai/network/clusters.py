@@ -23,7 +23,8 @@ ORDER = "named_together_in_sebi_order"
 TYPE_WEIGHT = {"traded_in": 1.0, "co_holder": 0.5, "promoter_of": 1.0, ORDER: 3.0}
 EVERYDAY_WEIGHT = 0.1
 DEFAULTS = {"window_days": 365, "half_life_days": 180, "max_entities_per_stock": 60, "sync_days": 10, "min_cluster": 3,
-            "seed": 7, "top_share": 0.1}
+            "seed": 7, "top_share": 0.1, "maker_min_stocks": 4, "maker_max_spread": 0.005}
+MARKET_MAKERS = "probably market makers (trader list incomplete)"
 MIN_SHARED = 2
 
 
@@ -126,15 +127,39 @@ def find(edges: list, as_of: date, illiquid=frozenset(), everyday=frozenset(), c
     return out
 
 
+def market_makers(deals: list[dict], normalise, cfg: dict | None = None) -> set:
+    """
+    Clients who bought and sold the same stock on the same day at average prices within `maker_max_spread` of each other,
+    in at least `maker_min_stocks` stocks: how market makers look while there are too few days for the everyday-trader list.
+    """
+    cfg = {**DEFAULTS, **(cfg or {})}
+    legs = defaultdict(lambda: {"BUY": [0.0, 0.0], "SELL": [0.0, 0.0]})
+    for d in deals:
+        side = str(d["side"]).upper()
+        if side in ("BUY", "SELL") and d.get("quantity") and d.get("price"):
+            x = legs[(normalise(d["client_name"]), d["symbol"], d["day"])][side]
+            x[0], x[1] = x[0] + float(d["quantity"]), x[1] + float(d["quantity"]) * float(d["price"])
+    tight = defaultdict(set)
+    for (client, symbol, _day), q in legs.items():
+        if q["BUY"][0] and q["SELL"][0]:
+            buy, sell = q["BUY"][1] / q["BUY"][0], q["SELL"][1] / q["SELL"][0]
+            if abs(sell - buy) / buy <= cfg["maker_max_spread"]:
+                tight[client].add(symbol)
+    return {c for c, s in tight.items() if len(s) >= cfg["maker_min_stocks"]}
+
+
 def rank(clusters: list[dict]) -> list[dict]:
-    """Score = mean percentile of the features across all clusters (a feature at 0 counts 0); best first."""
+    """
+    Score = mean percentile of the features across all clusters (a feature at 0 counts 0); best first. Clusters that are
+    probably market makers keep EVERYDAY_WEIGHT of their score.
+    """
     if not clusters:
         return []
     X = np.array([[c[f] for f in FEATURES] for c in clusters], dtype=float)
     P = np.column_stack([np.where(x > 0, _percentile(np.where(x > 0, x, np.nan)), 0.0) for x in X.T])
     z = (X - X.mean(axis=0)) / np.where(X.std(axis=0) > 0, X.std(axis=0), 1.0)
     for c, p, v, x in zip(clusters, P, z, X):
-        c.update(score=round(float(p.mean()), 4), winner=FEATURES[int(np.argmax(np.where(x > 0, v, -np.inf)))])
+        c.update(score=round(float(p.mean()) * (EVERYDAY_WEIGHT if c.get("market_makers") else 1), 4), winner=FEATURES[int(np.argmax(np.where(x > 0, v, -np.inf)))])
     return sorted(clusters, key=lambda c: (-c["score"], c["members"]))
 
 

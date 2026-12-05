@@ -123,12 +123,16 @@ def build_steps(platform, ingest: Optional[Callable[[date], None]] = None, verdi
         out = [normality_service.build_day_data(ms, d) for d in prior]
         return [x for x in out if x is not None]
 
-    return Steps(ingest=do_ingest, day_input=lambda d: normality_service.build_day_data(ms, d),
+    from app.services.context_service import saved_industries
+    from app.services.public_detection_service import out_of_scope
+    sectors = saved_industries(platform)                  # peer groups stay within a sector
+    return Steps(ingest=do_ingest, day_input=lambda d: normality_service.build_day_data(ms, d, sectors),
                  write_scores=write_scores, signals=signals, quiet_inputs=quiet_inputs, verdict_count=verdicts,
                  recent_inputs=recent_inputs,
                  case_signals=case_signals,
                  fusion_weights=_fusion_weights, near_miss_sink=_store_near_misses,
-                 intelligence=lambda day: intelligence_service.run_day(platform, day))
+                 intelligence=lambda day: intelligence_service.run_day(platform, day),
+                 out_of_scope=lambda day: out_of_scope(ms, day))
 
 
 def _loop(platform, steps, **kw) -> DailyLoop:

@@ -15,6 +15,11 @@ from app.nirikshak_ai.metrics import Prequential
 GLOBAL = "__global__"
 
 
+
+def readiness_text(verdicts: int, confirmed: int, false_positive: int, need: int, per_class: int) -> str:
+    """A pattern's AI needs `need` verdicts and `per_class` of each outcome; this shows all three counts."""
+    return f"{verdicts}/{need} verdicts · {confirmed}/{per_class} confirmed · {false_positive}/{per_class} false positive"
+
 class Bundle:
     def __init__(self, n_features: int):
         self.ens = HedgeEnsemble({"logistic": OnlineLogistic(n_features), "naive_bayes": OnlineGaussianNB(n_features)})
@@ -62,6 +67,11 @@ class PatternModels:
         c = self.bundles[pattern].counts if pattern in self.bundles else [0, 0]
         return sum(c) >= self.min_verdicts and min(c) >= self.min_per_class
 
+    def readiness(self, pattern: str) -> str:
+        """Both cold-start rules: "34/30 verdicts · 0/8 confirmed · 34/8 false positive"."""
+        fp, conf = self.bundles[pattern].counts if pattern in self.bundles else [0, 0]
+        return readiness_text(fp + conf, conf, fp, self.min_verdicts, self.min_per_class)
+
     def n_verdicts(self, pattern: str) -> int:
         return sum(self.bundles[pattern].counts) if pattern in self.bundles else 0
 
@@ -69,7 +79,7 @@ class PatternModels:
         n = self.n_verdicts(pattern)
         if not self.is_active(pattern):
             return {"status": "insufficient_evidence", "probability": None, "trained_on_n": n,
-                    "needed": self.min_verdicts}
+                    "needed": self.min_verdicts, "readiness": self.readiness(pattern)}
         lam = n / (n + self.min_verdicts)
         p = lam * self.bundles[pattern].predict(x) + (1 - lam) * self.bundles[GLOBAL].predict(x)
         return {"status": "active", "probability": float(p), "trained_on_n": n, "blend_pattern_weight": lam}

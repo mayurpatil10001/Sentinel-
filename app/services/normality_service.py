@@ -39,7 +39,7 @@ def calendar_config(data_dir=None) -> dict:
     return {**cal, "holidays": days}
 
 
-def build_day_data(market_store, day: date) -> Optional[DayData]:
+def build_day_data(market_store, day: date, sectors: Optional[dict] = None) -> Optional[DayData]:
     cm = market_store.read("cm_bhavcopy", day, day)
     if cm.empty:
         return None
@@ -59,7 +59,8 @@ def build_day_data(market_store, day: date) -> Optional[DayData]:
     col = lambda df, c: df[c].reindex(symbols).to_numpy(float) if c in getattr(df, "columns", []) else None
     return DayData(day, symbols, close=col(cm, "close"), high=col(cm, "high"), low=col(cm, "low"),
                    volume=col(cm, "volume"), turnover=col(cm, "turnover"),
-                   delivery_pct=col(dl, "delivery_pct"), oi_change=oi_change, basis=basis)
+                   delivery_pct=col(dl, "delivery_pct"), oi_change=oi_change, basis=basis,
+                   sector=[sectors.get(s) for s in symbols] if sectors else None)
 
 
 def residual_frame(res, close) -> pd.DataFrame:
@@ -108,9 +109,10 @@ def run_normality(platform, start: date, end: date) -> dict:
     eng = load_engine(platform.model_store, data_dir=platform.data_dir)
     days = [d for d in learnable_days(IngestState(platform.data_dir), start, end)
             if eng.last_day is None or d > eng.last_day]
-    done = 0
+    from app.services.context_service import saved_industries
+    done, sectors = 0, saved_industries(platform)
     for d in days:
-        dd = build_day_data(platform.market_store, d)
+        dd = build_day_data(platform.market_store, d, sectors)
         if dd is None:
             continue
         platform.market_store.write(DATASET, d, residual_frame(eng.step(dd), dd.close))

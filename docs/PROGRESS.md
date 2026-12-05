@@ -27,6 +27,22 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 
 ## Assumptions and decisions taken (by phase)
 
+### Screen-review fixes (2026-12-05, `main`)
+- Entity resolution: a legal form in brackets ("ANIL RAMANAND AGARWAL (HUF)") was dropped, so the person and the HUF merged automatically. Forms in brackets count now; names that differ only in legal form are never merged and get a "related" link instead (`huf_of`, `trust_of`, `llp_of`, `company_of`), shown on the Network Map. Old merges like that are undone (`network_service.separate_legal_forms`, logged as unmerge + related events by "system"; also run by Rebuild network). The map opens on the top cluster.
+- Clusters: while the everyday-trader list has fewer than 20 days of deals, a cluster at least half made of clients who bought and sold the same stock on the same day within 0.5% in 4+ stocks is "probably market makers (trader list incomplete)" and keeps a tenth of its score. On the stored deals (27 Nov–4 Dec): 17 such clients. Shown after the next Rebuild network.
+- Near-misses: none from basis distortion on end-of-day data; a value on the wrong side of its threshold (e.g. volume z −2.3 against +3) is never a near-miss, so no negative share is logged.
+- Peer groups: plain k-medoids on return correlation put most weakly correlated small stocks into one group (1,336 of 2,787 stocks on 4 Dec, 1,775 on 4 Jun). Groups are now built within each NSE industry (small industries pooled) with capacitated assignment and stay between 20 and 80 members. Re-run on the last 130 stored days: 46 groups, 23–80 members, median 60; 444 stocks without enough history compare with the whole market. The app's stored state picks this up at its next recluster (every 5 days).
+- Severity: alerts from the anomaly layer alone are at most medium.
+- Model Lab: champion and challenger equal at the shown 3 decimals on case-list recall, L3 recall and quiet-day false alerts → not_evaluable, the champion stays, unless the champion cannot score yet (an untrained champion has nothing to keep) (4 Dec had been promoted on 0.45 = 0.45, 0.35 = 0.35, 0.032 = 0.032).
+- AI readiness text shows both cold-start rules everywhere: "34/30 verdicts · 0/8 confirmed · 34/8 false positive". The alert detail shows a Nirikshak AI line instead of "ML score".
+- Delivery context: any fall versus usual delivery is ⚠️; BE/BZ stocks say "trade-for-trade settlement: 100% delivery is mandatory, so lower delivery is unusual".
+- Charts: large axis numbers read 250M / 1.2B.
+- Universe: ETFs and other mutual-fund units (ISIN INF…), and non-equity series, are out of scope for the end-of-day detectors, the case list and the alerts; they stay in the data, labelled `non_equity`.
+- Case list: case_priority is the share of the day's cases ranked below the case (fused score, then patterns, detector score, anomaly z); the fused score is kept beside it. The 30% per-pattern cap already counts every pattern of a case (since `b8947bf`, 4 Dec). Stored lists: 1 Dec bulk-deal round trips 20 of 20, 2 Dec 14 + circuit streak 6, 3 Dec 19 + 1 (made before that fix); 4 Dec 6 each of four patterns. The lists from the next daily cycle are the first with the new rank.
+- Forecast: "Generate forecast for latest stored day" on Risk Forecast.
+- Live database (backup `nirikshak_20261205T091700_before_review_fixes.db`, deleted near-misses also in `backups/near-misses-deleted-20261205.json`; `python -m app.services.review_fix_service`): ANIL RAMANAND AGARWAL (HUF) separated (`huf_of`); 6 anomaly-only alerts set to medium; 162 near-misses deleted (161 EOD basis distortion, 1 negative share; none reviewed); 3 alerts closed as "out of scope: ETF/non-equity" by system (NIFTY1, PVTBANIETF, PVTBANKADD), not verdicts; verdicts unchanged at 90.
+- Tests (real `.venv` run, fast suite): 1,033 passed, 1 skipped (one test hit a MemoryError on this 7.4 GB laptop in the full run and passed when rerun alone). Nightly suite not run.
+
 ### After J–L — scan watchlist button, reviewer prompt (2026-12-05, `main`)
 - `jkl` merged into `main` (fast-forward). Nightly suite on `main`: 2 passed.
 - Risk Forecast → "Add to scan watchlist…": one confirmation per stock, at most 10 at a time, listed in Watchlist as "source: forecast" with a Remove button. Adds and removes are in Audit ("scan add:…", "scan remove:…"). Nothing is added automatically; with none added, every scan reads exactly the same list as before. Added stocks are read by scheduled scans and by Scan now (after its first 15).

@@ -70,12 +70,13 @@ def test_a_person_and_their_huf_wait_for_review_and_strangers_stay_apart():
 
 
 def test_merges_are_logged_reversible_and_replayable(db):
-    ids = net.add_names(db, [(n, "bulk_deals", FRI) for n in ("RAVI KUMAR", "RAVI KUMAR HUF", "Mohd Rafiq", "MOHAMMED RAFIQ")])
+    names = ("RAMESHCHANDRA GOVINDRAM AGARWAL", "RAMESHCHANDRA GOVINDRAM AGARWAL M", "Mohd Rafiq", "MOHAMMED RAFIQ")
+    ids = net.add_names(db, [(n, "bulk_deals", FRI) for n in names])
     entity = lambda n: db.get(EntityMention, ids[n]).entity_id
-    assert entity("Mohd Rafiq") == entity("MOHAMMED RAFIQ") and entity("RAVI KUMAR") != entity("RAVI KUMAR HUF")
+    assert entity("Mohd Rafiq") == entity("MOHAMMED RAFIQ") and entity(names[0]) != entity(names[1])
     pair = net.reviews(db)[0]
     net.decide(db, pair["a"], pair["b"], True, "analyst")
-    assert entity("RAVI KUMAR") == entity("RAVI KUMAR HUF") and net.reviews(db) == []
+    assert entity(names[0]) == entity(names[1]) and net.reviews(db) == []
     for m in net.merges(db):
         net.undo_merge(db, m["event"], "analyst")
     db.expire_all()
@@ -94,7 +95,7 @@ def test_merges_are_logged_reversible_and_replayable(db):
 
 
 def test_kept_separate_is_not_asked_again(db):
-    net.add_names(db, [("RAVI KUMAR", "sast", FRI), ("RAVI KUMAR HUF", "sast", FRI)])
+    net.add_names(db, [("RAMESHCHANDRA GOVINDRAM AGARWAL", "sast", FRI), ("RAMESHCHANDRA GOVINDRAM AGARWAL M", "sast", FRI)])
     pair = net.reviews(db)[0]
     net.decide(db, pair["a"], pair["b"], False, "analyst")
     assert net.reviews(db) == []

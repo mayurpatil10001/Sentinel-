@@ -75,6 +75,7 @@ class InstrumentType(str, enum.Enum):
     INDEX = "index"
     FUTURE = "future"
     OPTION = "option"
+    NON_EQUITY = "non_equity"    # ETFs, index / liquid / gold / silver funds, InvITs, REITs, bonds: kept, never alerted
 
 
 class OrderStatus(str, enum.Enum):

@@ -63,6 +63,9 @@ class ForecastView(BaseView):
         self.add = QPushButton("Add to scan watchlist…")
         self.add.setEnabled(False)
         self.add.clicked.connect(self.add_stock)
+        self.generate = QPushButton("Generate forecast for latest stored day")
+        self.generate.setToolTip("Builds the forecast from the newest stored end-of-day data, without the rest of the daily cycle.")
+        self.generate.clicked.connect(self.make_forecast)
         self.message = QLabel("")
         self.message.setWordWrap(True)
         self.table.selectionModel().selectionChanged.connect(lambda *_: self.add.setEnabled(self._selected() is not None))
@@ -72,6 +75,7 @@ class ForecastView(BaseView):
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(self.everything)
         row.addWidget(self.add)
+        row.addWidget(self.generate)
         row.addWidget(self.message, 1)
         self.table.sortByColumn(1, Qt.DescendingOrder)
         self.tables = [("Risk forecast", self.table)]
@@ -91,6 +95,7 @@ class ForecastView(BaseView):
         self.load(_overview, on_result=self._loaded)
 
     def _loaded(self, r: dict) -> None:
+        self.generate.setEnabled(True)
         self.rows = r["rows"]
         self.status.setText(r["label"] + (f". Forecast of {r['day']}." if r["day"] else "."))
         for column in (2, 3):                                                         # the rule index has no horizon
@@ -124,6 +129,17 @@ class ForecastView(BaseView):
         if symbol and self.confirm("Add to scan watchlist", f"Every live scan will also read {symbol} until you remove it in Watchlist. "
                                    f"At most {scan_service.MAX_FORECAST_STOCKS} forecast stocks can be added. Add {symbol}?"):
             self.run(told(lambda db: scan_service.add_forecast_stock(db, symbol, who)), self.message.setText)
+
+    def make_forecast(self) -> None:
+        from app.services import forecast_service
+        self.generate.setEnabled(False)
+        self.message.setText("Generating the forecast…")
+
+        def done(text: str) -> None:
+            self.generate.setEnabled(True)
+            self.message.setText(text)
+            self.refresh()
+        self.run(told(forecast_service.generate_latest), done)
 
     def pick(self, key) -> None:
         self.picked = key

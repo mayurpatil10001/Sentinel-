@@ -17,7 +17,8 @@ from desktop.widgets.components import (
 
 CASE_COLUMNS = [
     ("symbol", "Instrument", "text"),
-    ("case_priority", "Case priority", "float3"),
+    ("case_priority", "Case priority (rank in day)", "float3"),
+    ("fused_score", "Fused score", "float3"),
     ("priority_from", "Priority from", "text"),
     ("anomaly_score", "Anomaly rank score (0–1)", "float3"),
     ("anomaly_z", "Anomaly z (L3)", "z"),

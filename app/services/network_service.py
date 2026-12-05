@@ -21,7 +21,7 @@ from app.db.models import EntityMention, EntityResolutionEvent, Instrument, Netw
 from app.detection import threshold_registry as reg
 from app.detection.bulk_deal_roundtrip import everyday_traders, normalise_client
 from app.nirikshak_ai.network import DISCLAIMER, clusters as cl
-from app.nirikshak_ai.network.names import AUTO_MERGE, REVIEW, blocks, normalise, replay, similarity
+from app.nirikshak_ai.network.names import AUTO_MERGE, REVIEW, blocks, name_score, normalise, relation, replay, similarity
 
 logger = logging.getLogger(__name__)
 NAME_COLUMNS = {"bulk_deals": "client_name", "block_deals": "client_name", "sast": "acquirer_name", "shareholders": "holder_name"}
@@ -54,11 +54,13 @@ def add_names(db: Session, names: list[tuple[str, str, date]]) -> dict[str, int]
         if raw in ids or not base:
             continue
         keys = blocks(base)
-        best, match = 0.0, None
+        best, match, related = 0.0, None, None
         for m in db.query(EntityMention).filter(EntityMention.block.in_(keys)).order_by(EntityMention.id):
             s = similarity((base, form), (m.base_name, m.legal_form))
             if s > best:
                 best, match = s, m.entity_id
+            if related is None and m.legal_form != form and name_score(base, m.base_name) >= AUTO_MERGE:
+                related = (m.entity_id, relation(form, m.legal_form))
         row = EntityMention(raw_name=raw, base_name=base, legal_form=form, block=keys[1], entity_id=0, source=source, first_seen=day)
         db.add(row)
         db.flush()
@@ -69,7 +71,9 @@ def add_names(db: Session, names: list[tuple[str, str, date]]) -> dict[str, int]
         else:
             row.entity_id = row.id
             _log(db, "new_entity", {"mention": row.id})
-            if best >= REVIEW:
+            if related:
+                _log(db, "related", {"a": related[0], "b": row.id, "type": related[1]})
+            if best >= REVIEW and not (related and related[0] == match):
                 _log(db, "review", {"a": match, "b": row.id, "score": round(best, 4)})
     db.commit()
     return ids
@@ -129,6 +133,42 @@ def undo_merge(db: Session, event_id: int, actor: str) -> None:
         raise ValueError("That merge was already undone.")
     _log(db, "unmerge", {"event": event_id}, actor)
     replay_entities(db)
+
+
+def separate_legal_forms(db: Session, actor: str) -> list[dict]:
+    """
+    Undo automatic merges of names with different legal forms (a person and their HUF, say), logged as unmerge and
+    related events by `actor`. Brackets used to hide the form, so mentions are normalised again first. Safe to repeat.
+    """
+    by_id = {m.id: m for m in db.query(EntityMention)}
+    for m in by_id.values():
+        m.base_name, m.legal_form = normalise(m.raw_name)
+    done = {p["event"] for _i, k, p in _events(db) if k == "unmerge"}
+    out = []
+    for e in db.query(EntityResolutionEvent).filter(EntityResolutionEvent.kind == "auto_merge").order_by(EntityResolutionEvent.id).all():
+        a, b = by_id[e.payload["into"]], by_id[e.payload["mention"]]
+        if e.id not in done and a.legal_form != b.legal_form:
+            _log(db, "unmerge", {"event": e.id}, actor)
+            _log(db, "related", {"a": a.id, "b": b.id, "type": relation(a.legal_form, b.legal_form)}, actor)
+            out.append({"kept": a.raw_name, "separated": b.raw_name, "type": relation(a.legal_form, b.legal_form)})
+    db.commit()
+    replay_entities(db)
+    return out
+
+
+def related_links(db: Session, entities) -> list[dict]:
+    """Links between same-named entities of different legal forms ("huf_of", ...), for the map."""
+    evs = _events(db)
+    of, wanted = replay(evs), set(entities)
+    when = dict(db.query(EntityResolutionEvent.id, EntityResolutionEvent.created_at).filter(EntityResolutionEvent.kind == "related"))
+    out = []
+    for i, k, p in evs:
+        a, b = (of.get(p["a"]), of.get(p["b"])) if k == "related" else (None, None)
+        if a is not None and a != b and (a in wanted or b in wanted):
+            names = entity_names(db, [a, b])
+            out.append({"a": f"E:{b}", "b": f"E:{a}", "type": p["type"], "day": when[i].date().isoformat(), "side": "",
+                        "doc": f"Same name, different legal form: {names[b]['name']} / {names[a]['name']}"})
+    return out
 
 
 # ── disclosures → links ──────────────────────────────────────────────────────
@@ -213,12 +253,25 @@ def _update_clusters(platform, db: Session, day: date, links: list[dict], cfg: d
     hit = [c for c in old if near & set(c.data["members"]) or c.last_day < g.start]
     region = near | {e for c in hit for e in c.data["members"]}
     found = cl.find(g.edges(entities=region), day, _illiquid(platform.market_store, day), g.everyday, cfg) if region else []
+    _mark_market_makers(platform, db, day, found, cfg)
     keep = [c.data for c in old if c not in hit]
     for c in old:
         db.delete(c)
     for c in cl.rank(keep + [{**c, "last_day": c["last_day"].isoformat()} for c in found]):
         db.add(NetworkCluster(data=c, score=c["score"], last_day=date.fromisoformat(c["last_day"])))
     db.commit()
+
+
+def _mark_market_makers(platform, db: Session, day: date, found: list[dict], cfg: dict) -> None:
+    """While the everyday-trader list has fewer days than it needs, flag clusters at least half made of market makers."""
+    from app.services.public_detection_service import _deals
+    ms = platform.market_store
+    if not found or not any(d <= day for d in ms.dates("cm_bhavcopy"))             or len([d for d in ms.dates("bulk_deals") if d <= day]) >= reg.get("bulk_everyday_days"):
+        return
+    makers = cl.market_makers(_deals(ms, day, {}), normalise_client, cfg)
+    names = entity_names(db, [e for c in found for e in c["members"]])
+    for c in found:
+        c["market_makers"] = sum(normalise_client(names[e]["name"]) in makers for e in c["members"]) * 2 >= len(c["members"])
 
 
 def _proximity(platform, db: Session, day: date, cfg: dict) -> dict:
@@ -295,7 +348,7 @@ def rebuild(platform, db: Session, now: Optional[datetime] = None) -> dict:
     db.query(NetworkCluster).delete()
     db.query(NetworkDay).delete()
     db.commit()
-    replay_entities(db)
+    separate_legal_forms(db, "system")
     return run_day(platform, db, now.date(), catch_up=0)
 
 
@@ -303,7 +356,7 @@ def rebuild(platform, db: Session, now: Optional[datetime] = None) -> dict:
 def top_clusters(db: Session, n: int = 200) -> list[dict]:
     rows = db.query(NetworkCluster).order_by(NetworkCluster.score.desc(), NetworkCluster.id).limit(n).all()
     names = entity_names(db, [e for c in rows for e in c.data["members"]])
-    return [{"rank": i, "score": c.score, "reason": cl.LABELS[c.data["winner"]], "members": len(c.data["members"]),
+    return [{"rank": i, "score": c.score, "reason": cl.MARKET_MAKERS if c.data.get("market_makers") else cl.LABELS[c.data["winner"]], "members": len(c.data["members"]),
              "stocks": len(c.data["stock_names"]), "stock_names": c.data["stock_names"], "entities": c.data["members"],
              "everyday": sum(names[e]["everyday"] for e in c.data["members"]),
              "names": [names[e]["name"] for e in c.data["members"]], "last_day": c.data["last_day"]} for i, c in enumerate(rows, 1)]
@@ -348,14 +401,14 @@ def _map(db: Session, links: list[dict], keep: set, types, hidden: int = 0) -> d
 def neighbourhood(platform, db: Session, node: str, types=None, start: Optional[date] = None, end: Optional[date] = None) -> dict:
     """One step from a stock ("S:X"), an order ("O:ref") or an entity ("E:id"): nodes and links with their documents."""
     nodes = [f"M:{m}" for (m,) in db.query(EntityMention.id).filter(EntityMention.entity_id == int(node[2:]))] if node.startswith("E:") else [node]
-    links = _links(platform, db, nodes, start, end)
+    links = _links(platform, db, nodes, start, end) + (related_links(db, [int(node[2:])]) if node.startswith("E:") else [])
     others = list(dict.fromkeys(n for x in links if not types or x["type"] in types for n in (x["a"], x["b"]) if n != node))
     return _map(db, links, {node, *others[:MAX_NEIGHBOURS]}, types, max(0, len(others) - MAX_NEIGHBOURS))
 
 
 def cluster_map(platform, db: Session, entities: list, stocks: list, types=None, start: Optional[date] = None, end: Optional[date] = None) -> dict:
     """The links between one cluster's entities and the stocks they share."""
-    links = _links(platform, db, [f"S:{s}" for s in stocks], start, end)
+    links = _links(platform, db, [f"S:{s}" for s in stocks], start, end) + related_links(db, entities)
     return _map(db, links, {f"E:{e}" for e in entities} | {f"S:{s}" for s in stocks}, types)
 
 

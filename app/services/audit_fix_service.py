@@ -16,7 +16,7 @@ from sqlalchemy import text
 
 from app.alerts.manager import _escalation_tier
 from app.db.models import Alert, AlertStatusEvent, Instrument, InstrumentType
-from app.detection.public_common import severity
+from app.services.eod_alert_service import l3_severity
 
 ACTOR = "audit fix 2026-12-04"
 EOD = "eod_daily"
@@ -44,7 +44,7 @@ def fix_alerts(db, platform) -> Counter:
     """Severity cap, "[TIER n]" label, client counts and the numbers missing from explanations."""
     n = Counter()
     for a in db.query(Alert).filter(Alert.source == EOD).all():
-        new = severity(a.score)
+        new = l3_severity(a.pattern_type, a.score)
         if new != a.severity:
             _note(db, a, f"Severity {a.severity} → {new}: public end-of-day data is capped at high.")
             a.severity = new

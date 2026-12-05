@@ -15,8 +15,8 @@ def explain(a: dict) -> str:
                 f"{f['name']} ({'+' if f['contribution'] >= 0 else '−'}{abs(f['contribution']):.2f})"
                 for f in a["top_features"]) + ".")
     else:
-        parts.append(f"AI not yet trained for this pattern ({a['trained_on_n']}/{a['needed']} verdicts, "
-                     f"at least {a['min_per_class']} of each outcome); only the rule score applies.")
+        parts.append(f"AI not yet trained for this pattern ({a.get('readiness') or str(a['trained_on_n']) + '/' + str(a['needed']) + ' verdicts'}); "
+                     "only the rule score applies.")
     if a["similar_cases"]["cases"]:
         parts.append(a["similar_cases"]["reason"] + ".")
     if a.get("weak_probability") is not None:

@@ -535,11 +535,22 @@ SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 TOOLTIP = "Learned from {n} human/SEBI verdicts. Not a legal determination."
 
 
-def ai_label(probability, status, trained_n, kb_version, needed: int = 30) -> str:
-    """The Alerts view 'AI' cell: '62% (n=140, kb v318)' or '— (12/30 verdicts)'."""
+def ai_label(probability, status, trained_n, kb_version, needed: int = 30, readiness: Optional[str] = None) -> str:
+    """The Alerts view 'AI' cell: '62% (n=140, kb v318)' or '— (34/30 verdicts · 0/8 confirmed · 34/8 false positive)'."""
     if status == "active" and probability is not None:
         return f"{probability:.0%} (n={trained_n}, kb v{kb_version})"
-    return f"— ({trained_n or 0}/{needed} verdicts)"
+    return f"— ({readiness or f'{trained_n or 0}/{needed} verdicts'})"
+
+
+def readiness_by_pattern(db: Session) -> dict:
+    """{pattern: readiness text} for every pattern with a model; other patterns have 0 of everything."""
+    from app.nirikshak_ai.models import readiness_text
+    st = get_engine(db).status()
+    cs = st["cold_start"]
+    out = {p: readiness_text(d["verdicts"], d["confirmed"], d["false_positive"], cs["min_verdicts"], cs["min_per_class"])
+           for p, d in st["patterns"].items()}
+    out[None] = readiness_text(0, 0, 0, cs["min_verdicts"], cs["min_per_class"])
+    return out
 
 
 QUEUE_ORDERS = ("uncertain", "urgent")
@@ -556,6 +567,7 @@ def review_queue(db: Session, limit: int = 200, order: str = "uncertain", source
         raise ValueError(f"order must be one of {QUEUE_ORDERS}")
     eng = get_engine(db)
     rescore_open(db)
+    ready = readiness_by_pattern(db)
     done = {r[0] for r in db.query(Verdict.alert_id).distinct()}
     rows, sources = [], set()
     for a in db.query(Alert).filter(Alert.status != "closed").all():
@@ -571,7 +583,8 @@ def review_queue(db: Session, limit: int = 200, order: str = "uncertain", source
         rows.append({"case_priority": pr["case_priority"], "breakdown": breakdown_text(pr["breakdown"]), "id": a.id, "symbol": inst.symbol if inst else "?", "pattern_type": a.pattern_type,
                      "severity": a.severity, "score": a.score, "event_date": a.event_date.isoformat() if a.event_date else "",
                      "ai_probability": p, "ai_status": a.ai_status, "ai_trained_n": a.ai_trained_n,
-                     "ai": ai_label(p, a.ai_status, a.ai_trained_n, a.ai_kb_version, eng.models.min_verdicts),
+                     "ai": ai_label(p, a.ai_status, a.ai_trained_n, a.ai_kb_version, eng.models.min_verdicts,
+                                   ready.get(a.pattern_type, ready[None])),
                      "source": a.source, "uncertainty": round(unc, 4),
                      "_rank": ((unc, -pr["case_priority"], SEVERITY_RANK.get(a.severity, 9), a.id) if order == "uncertain"
                                else (-pr["case_priority"], SEVERITY_RANK.get(a.severity, 9), unc, a.id))})

@@ -2,10 +2,13 @@
 Peer groups: instruments that move together, from the rolling `window`-day
 return correlation, clustered with an incremental k-medoids (from scratch).
 
-Incremental: every `recluster_every` days the clustering restarts from the
-previous medoids (those still eligible), adds farthest-point medoids if
-needed, then alternates assign / best-medoid steps until stable. Optional
-sector labels narrow a group to the same sector when enough peers remain.
+Every `recluster_every` days, within each sector (sectors with fewer than
+`min_size` eligible stocks are pooled), k = n / `min_size` medoids start from
+the previous medoids still there plus farthest points; assign / best-medoid
+steps alternate until stable. Assignment is capacitated, so no group exceeds
+`max_size`, and groups under `min_size` are dissolved into the nearest ones:
+groups stay between `min_size` and `max_size` members. (Plain k-medoids on
+correlation put most weakly correlated small stocks into one group of 1,500+.)
 
 Peer residual of feature f = own z − median z of the group today, so a
 market-wide move (budget day, global sell-off) doesn't flag every stock.
@@ -26,8 +29,10 @@ def _nanmedian(a, axis=None):
 
 class PeerGroups:
     def __init__(self, k: int = 20, window: int = 60, min_history: int = 40, recluster_every: int = 5,
-                 min_peers: int = 5, seed: int = 7, max_iter: int = 10):
+                 min_peers: int = 5, seed: int = 7, max_iter: int = 10, min_size: int = 20, max_size: int = 80):
+        # k is kept for saved states; group sizes now come from min_size / max_size
         self.k, self.window, self.min_history = k, window, min_history
+        self.min_size, self.max_size = min_size, max_size
         self.recluster_every, self.min_peers, self.seed, self.max_iter = recluster_every, min_peers, seed, max_iter
         self.symbols: list[str] = []
         self._index: dict[str, int] = {}
@@ -97,38 +102,64 @@ class PeerGroups:
         R = R / np.where(norm > 0, norm, 1.0)
         return np.clip(1.0 - R @ R.T, 0.0, 2.0)
 
+    @staticmethod
+    def _assign(D: np.ndarray, med: list, cap: int) -> np.ndarray:
+        """Each point to its nearest medoid with room left (closest pairs first); medoids keep themselves."""
+        out, room = np.full(len(D), -1), np.full(len(med), cap)
+        for c, m in enumerate(med):
+            out[m], room[c] = c, cap - 1
+        for flat in np.argsort(D[:, med], axis=None, kind="stable"):
+            p, c = divmod(int(flat), len(med))
+            if out[p] < 0 and room[c] > 0:
+                out[p], room[c] = c, room[c] - 1
+        return out
+
+    def _kmedoids(self, D: np.ndarray, start: list, rng) -> tuple[np.ndarray, list]:
+        n = len(D)
+        k = max(1, n // self.min_size)
+        med = list(dict.fromkeys(start))[:k] or [int(rng.integers(n))]
+        while len(med) < k:                                   # farthest point from the chosen medoids
+            far = D[:, med].min(axis=1)
+            far[med] = -1.0
+            if far.max() <= 0:
+                break
+            med.append(int(np.argmax(far)))
+        k = len(med)
+        cap = max(self.max_size, -(-n // k))
+        for _ in range(self.max_iter):
+            assign = self._assign(D, med, cap)
+            new = [int(np.where(assign == c)[0][np.argmin(D[np.ix_(assign == c, assign == c)].sum(axis=1))]) for c in range(k)]
+            if new == med:
+                break
+            med = new
+        assign = self._assign(D, med, cap)
+        small = [c for c in range(k) if np.sum(assign == c) < self.min_size]
+        if small and len(small) < k:                          # dissolve small groups into the nearest others
+            keep = [m for c, m in enumerate(med) if c not in small]
+            med, assign = keep, self._assign(D, keep, max(cap, -(-n // len(keep))))
+        return assign, med
+
     def recluster(self) -> None:
         self.last_cluster_day = self.days
         have = np.sum(~np.isnan(self.returns), axis=1)
         rows = np.where(have >= int(0.8 * min(self.days, self.window)))[0]
         self.group[:] = -1
-        k = min(self.k, len(rows) // self.min_peers)
-        if k < 2:
-            self.medoids = []
+        previous = {self._index[s] for s in self.medoids if s in self._index}
+        self.medoids = []
+        if len(rows) < 2 * self.min_peers:
             return
         D = self._distance(rows)
-        pos = {r: p for p, r in enumerate(rows)}
-        med = [pos[self._index[s]] for s in self.medoids if s in self._index and self._index[s] in pos][:k]
-        rng = np.random.default_rng(self.seed + self.days)
-        if not med:
-            med = [int(rng.integers(len(rows)))]
-        while len(med) < k:                                   # farthest point from the chosen medoids
-            med.append(int(np.argmax(D[:, med].min(axis=1))))
-        for _ in range(self.max_iter):
-            assign = np.argmin(D[:, med], axis=1)
-            new = []
-            for c in range(k):
-                members = np.where(assign == c)[0]
-                if len(members) == 0:
-                    new.append(med[c])
-                    continue
-                new.append(int(members[np.argmin(D[np.ix_(members, members)].sum(axis=1))]))
-            if new == med:
-                break
-            med = new
-        assign = np.argmin(D[:, med], axis=1)
-        self.group[rows] = assign
-        self.medoids = [self.symbols[rows[m]] for m in med]
+        secs = [self.sector[r] for r in rows]
+        count = {s: secs.count(s) for s in set(secs)}
+        bucket = [s if s is not None and count[s] >= self.min_size else None for s in secs]   # small sectors pooled
+        rng, next_id = np.random.default_rng(self.seed + self.days), 0
+        for b in sorted(set(bucket), key=lambda s: (s is not None, str(s))):
+            idx = np.array([i for i, x in enumerate(bucket) if x == b])
+            sub = D[np.ix_(idx, idx)]
+            assign, med = self._kmedoids(sub, [p for p, i in enumerate(idx) if rows[i] in previous], rng)
+            self.group[rows[idx]] = assign + next_id
+            next_id += len(med)
+            self.medoids += [self.symbols[rows[idx[m]]] for m in med]
 
     def state_dict(self) -> dict:
         return {"k": self.k, "window": self.window, "min_history": self.min_history,

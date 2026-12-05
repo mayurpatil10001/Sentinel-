@@ -2,8 +2,8 @@
 Name matching for entity resolution. Pure Python.
 
 normalise() removes punctuation and legal suffixes and unifies common spellings. similarity() is the mean of token-set
-Jaccard and character-trigram Jaccard. Names with different legal forms ("RAVI KUMAR" and "RAVI KUMAR HUF") never merge
-automatically.
+Jaccard and character-trigram Jaccard. Names with different legal forms ("RAVI KUMAR" and "RAVI KUMAR (HUF)") never merge
+automatically; when the rest of the name is the same they are related instead (an "huf_of" link, for example).
 """
 from __future__ import annotations
 
@@ -30,8 +30,10 @@ def words(name: str) -> str:
 
 
 def normalise(name: str) -> tuple[str, str]:
-    """(name without legal suffixes, legal form)"""
+    """(name without legal suffixes, legal form); a form in brackets, as in "ANIL AGARWAL (HUF)", counts too."""
     s, form = re.sub(r"^(?:MR|MRS|MS|M S|SMT|DR) (?=\S)", "", words(name)), "none"
+    for inner in re.findall(r"\(([^)]*)\)", (name or "").upper()):
+        form = next((f for rx, f in _FORMS if rx.search(" " + words(inner))), form)
     for _ in range(3):
         for rx, f in _FORMS:
             short = rx.sub("", s)
@@ -63,12 +65,23 @@ def _trigrams(s: str) -> set:
     return {s[i:i + 3] for i in range(len(s) - 2)}
 
 
-def similarity(a: tuple[str, str], b: tuple[str, str]) -> float:
-    (ta, ca), (tb, cb) = _parts(a[0]), _parts(b[0])
+def name_score(a: str, b: str) -> float:
+    """Similarity of two names without their legal forms."""
+    (ta, ca), (tb, cb) = _parts(a), _parts(b)
     if not ca or not cb:
         return 0.0
-    score = 1.0 if ca == cb else (_jaccard(set(ta), set(tb)) + _jaccard(_trigrams(ca), _trigrams(cb))) / 2
+    return 1.0 if ca == cb else (_jaccard(set(ta), set(tb)) + _jaccard(_trigrams(ca), _trigrams(cb))) / 2
+
+
+def similarity(a: tuple[str, str], b: tuple[str, str]) -> float:
+    score = name_score(a[0], b[0])
     return score if a[1] == b[1] else min(score, FORM_MISMATCH_CAP)
+
+
+def relation(form_a: str, form_b: str) -> str:
+    """Link type between two same-named entities of different legal forms, e.g. "huf_of" for a person and their HUF."""
+    other = {form_a, form_b} - {"none"}
+    return f"{other.pop()}_of" if len(other) == 1 else "same_name_as"
 
 
 def blocks(base: str) -> list[str]:

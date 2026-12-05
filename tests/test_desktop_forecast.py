@@ -105,6 +105,18 @@ def test_a_stock_joins_the_scan_only_after_its_own_confirmation_and_can_be_remov
     assert len(log) == 11 and "scan add:ST00" in log and f"scan remove:{gone}" in log and gone not in {w["symbol"] for w in ss.forecast_stocks(db)}
 
 
+def test_generate_forecast_for_the_latest_stored_day_fills_the_screen(window, monkeypatch):
+    from app.services import forecast_service
+    calls = []
+    monkeypatch.setattr(forecast_service, "generate_latest", lambda db: calls.append(db) or "Forecast for 04 Dec 2026: 12 stocks.")
+    window.go_to("forecast")
+    settle()
+    v = window.views["forecast"]
+    v.generate.click()
+    settle()
+    assert len(calls) == 1 and v.message.text() == "Forecast for 04 Dec 2026: 12 stocks." and v.generate.isEnabled()
+
+
 def test_a_missing_reviewer_name_opens_settings_on_that_field(window, error_dialogs, monkeypatch):
     from PySide6.QtWidgets import QDialog, QLineEdit, QMessageBox, QPushButton
     from desktop.settings_dialog import SettingsDialog

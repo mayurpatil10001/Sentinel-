@@ -21,6 +21,7 @@ KB entries: kb (promoted states), kb_events, daily_briefing, model_lab.
 """
 from __future__ import annotations
 
+import bisect
 import copy
 import json
 import time
@@ -50,11 +51,30 @@ def _table(templates: dict) -> dict:
     return out
 
 
+def _rank_within_day(cases: list) -> None:
+    """
+    case_priority = share of the day's cases ranked below this one (ties share it), so the top cases stay apart when
+    the fused score saturates (many at 0.5 or 0.99). Order: fused score, then number of patterns, best detector score,
+    anomaly z. The fused score is kept as fused_score.
+    """
+    key = lambda c: (c["case_priority"], len(set(c["detectors"])), max(c["detector_scores"], default=0.0),
+                     -np.inf if c["anomaly_z"] is None else c["anomaly_z"])
+    keys = sorted(key(c) for c in cases)
+    for c in cases:
+        k = key(c)
+        below = bisect.bisect_left(keys, k)
+        ties = bisect.bisect_right(keys, k) - below
+        c["fused_score"] = c["case_priority"]
+        c["case_priority"] = round((below + (ties - 1) / 2) / max(len(cases) - 1, 1), 4) if len(cases) > 1 else 1.0
+
+
 def _same(metrics: dict) -> bool:
-    """True when nothing measured can tell champion and challenger apart (medium benchmark, quiet-day alerts)."""
-    medium = lambda table: {t: v.get("medium") for t, v in table.items()}
-    return (medium(metrics["benchmark"]) == medium(metrics["benchmark_champion"])
-            and metrics.get("false_alert_champion") == metrics.get("false_alert_challenger"))
+    """
+    True when the measures that decide promotion (medium recall@100 on the case list and on L3, quiet-day false
+    alerts) are equal at the 3 decimals Model Lab shows: nothing can tell champion and challenger apart.
+    """
+    r = lambda x: None if x is None else round(float(x), 3)
+    return all(r(metrics.get(f"{m}_champion")) == r(metrics.get(f"{m}_challenger")) for m in ("recall", "recall_l3", "false_alert"))
 
 
 
@@ -110,6 +130,7 @@ class Steps:
     near_miss_sink: Optional[Callable[[list], None]] = None   # stores near-misses from the REAL day's EOD rule checks
     # day → {"components": {fusion component: {symbol: value}}, "summary": for the briefing, "timing": {step: …}}
     intelligence: Optional[Callable[[date], dict]] = None
+    out_of_scope: Optional[Callable[[date], set]] = None   # symbols never on the case list (ETFs, other non-equity)
 
 
 def _state_ok(brain: Brain) -> bool:
@@ -222,9 +243,11 @@ class DailyLoop:
         candidate = (kb or {}).get("candidate")          # still learning, not yet judged
         challenger = copy.deepcopy(champion) if candidate is None else self._new_brain(candidate)
         res = challenger.step(dd)
+        self._champion_scores = bool(np.isfinite(res.l3.anomaly_z).any())   # the challenger is a copy of the champion
         if candidate is not None:                        # a champion that can score stays the one that scores
             own = copy.deepcopy(champion).step(dd)
-            if np.isfinite(own.l3.anomaly_z).any():
+            self._champion_scores = bool(np.isfinite(own.l3.anomaly_z).any())
+            if self._champion_scores:
                 res = own
         self.steps.write_scores(day, res.l1, res.l3)
         lap("score")
@@ -243,7 +266,7 @@ class DailyLoop:
         self._intel = self.steps.intelligence(day) if self.steps.intelligence is not None else {}
         lap("intelligence")
         timing.update(self._intel.get("timing", {}))
-        cases = self._cases(res, signals)
+        cases = self._cases(res, signals, self.steps.out_of_scope(day) if self.steps.out_of_scope else ())
         n_cases = self._n_cases(res)      # every instrument over the threshold (the case list is capped at the budget)
         if self.challenger_hook:
             self.challenger_hook(challenger)
@@ -279,7 +302,7 @@ class DailyLoop:
         out["timing_s"] = timing
         return out
 
-    def _cases(self, res, signals: list) -> list:
+    def _cases(self, res, signals: list, skip=()) -> list:
         """
         A case = coverage-weighted anomaly z above case_threshold, or a public-data detector hit.
         case_priority = fusion.py over detector, anomaly and CUSUM components (no verdict/weak head for an
@@ -292,6 +315,8 @@ class DailyLoop:
             by_sym.setdefault(s["symbol"], []).append(s)
         out = []
         for i, sym in enumerate(res.l1.symbols):
+            if sym in skip:
+                continue
             a, z = res.l3.anomaly_score[i], res.l3.anomaly_z[i]
             sig = by_sym.get(sym, [])
             det = max((s["score"] for s in sig), default=0.0)
@@ -318,6 +343,7 @@ class DailyLoop:
                         "score_source": (res.l3.winner[i] if res.l3.winner else ""),
                         "driver": (res.l3.driver[i] if res.l3.driver else ""),
                         "regime": res.l1.regime})
+        _rank_within_day(out)
         out.sort(key=lambda c: (-c["case_priority"], c["symbol"]))
         # high L3 anomaly that no L2 detector explains: input to emerging-pattern discovery (Phase H)
         self._unexplained = sorted(c["symbol"] for c in out if not c["detectors"] and c["anomaly_z"] is not None
@@ -397,7 +423,7 @@ class DailyLoop:
                                                   "(still warming up); the champion stays"]
         elif reasons:
             decision = "rejected"
-        elif _same(metrics):
+        elif _same(metrics) and getattr(self, "_champion_scores", True):     # a champion that can't score has nothing to keep
             decision, reasons = "not_evaluable", ["champion and challenger measured exactly the same on every check; "
                                                   "the champion stays"]
         else:

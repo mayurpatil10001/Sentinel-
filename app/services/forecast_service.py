@@ -199,6 +199,17 @@ def run_day(platform, db: Session, day: date) -> tuple[dict, dict]:
     return dict(zip(out["symbol"], out["rank_30d"])), {"stocks": len(out), "label": label(n[30]), "top": top[["symbol", "risk_30d", "drivers"]].to_dict("records")}
 
 
+def generate_latest(db: Session) -> str:
+    """Forecast for the newest day with a stored CM bhavcopy, without running the rest of the daily cycle."""
+    from app.platform.profile import get_platform
+    platform = get_platform()
+    days = platform.market_store.dates("cm_bhavcopy")
+    if not days:
+        raise ValueError("No end-of-day data is stored yet.")
+    _prior, summary = run_day(platform, db, days[-1])
+    return f"Forecast for {days[-1]:%d %b %Y}: {summary['stocks']:,} stocks."
+
+
 # ── what the desktop shows ───────────────────────────────────────────────────
 def track_record(platform, db: Session, day: date, horizon: int) -> dict:
     """How finished forecasts turned out. The index isn't a probability, so only the model's own forecasts get a Brier score."""

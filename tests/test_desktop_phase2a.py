@@ -146,7 +146,7 @@ def test_alerts_table_filters_and_detail(window, qtbot):
     d = view.detail
     assert "RELIANCE" in d.title.text()
     assert "Rule Score: 0.7200" in d.scores.text()
-    assert "ML score: —" in d.scores.text() and "rule only — no ML model" in d.scores.text()
+    assert "Nirikshak AI: " in d.scores.text() and "ML score" not in d.scores.text()
     assert "statistical outlier" in " ".join(_cells(view.table, view.model)).lower()
 
 

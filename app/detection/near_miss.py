@@ -34,6 +34,8 @@ def record(pattern: str, threshold: str, value, thr, event_date, evidence: Optio
     buf = _buffer.get()
     if buf is None or value is None or thr is None or value != value or not thr:
         return
+    if float(value) * float(thr) <= 0:          # wrong side of a threshold (e.g. volume z -2.3 vs +3): not near
+        return
     v, t = abs(float(value)), abs(float(thr))
     near = (FRACTION * t <= v < t) if sense == ">=" else (t < v <= t / FRACTION)
     if near:

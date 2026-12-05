@@ -157,6 +157,17 @@ def industries(p) -> dict:
         return {}
 
 
+def saved_industries(p) -> dict:
+    """{stock: industry} from the newest industry list already on disk; never downloads (the daily loop uses it)."""
+    import pandas as pd
+    files = sorted((Path(p.data_dir) / "raw" / "context").glob("industry_*.csv"))
+    try:
+        return pd.read_csv(files[-1]).set_index("Symbol")["Industry"].to_dict() if files else {}
+    except Exception as e:
+        logger.info("Saved industry list unreadable: %s", e)
+        return {}
+
+
 def _market(p, symbol, day, is_index):
     import pandas as pd
     from app.detection.fyers_adapters import FUTURES_ROOT
@@ -284,14 +295,24 @@ def _delivery(p, symbol, day, is_index):
     days = [d for d in p.market_store.dates("delivery") if d <= day][-21:]
     if is_index or not days or days[-1] != day:
         return "none", "No delivery data for this day.", src
-    df = p.market_store.read("delivery", days[0], day, columns=["symbol", "delivery_pct"])
-    s = df[df["symbol"] == symbol].dropna(subset=["delivery_pct"]).groupby("date")["delivery_pct"].last()
+    df = p.market_store.read("delivery", days[0], day, columns=["symbol", "series", "delivery_pct"])
+    mine = df[df["symbol"] == symbol].dropna(subset=["delivery_pct"])
+    series = str(mine[mine["date"] == day]["series"].iloc[-1]) if (mine["date"] == day).any() else ""
+    if series in ("BE", "BZ"):
+        if day not in set(mine["date"]):
+            return "none", "No delivery data for this day.", src
+        now = float(mine[mine["date"] == day]["delivery_pct"].iloc[-1])
+        rule = "trade-for-trade settlement: 100% delivery is mandatory, so lower delivery is unusual"
+        return ("ok", f"{now:.0f}% delivered ({rule}).", src) if now >= 99.95 else ("warn", f"{now:.0f}% delivered; {rule}.", src)
+    s = mine.groupby("date")["delivery_pct"].last()
     base = s[s.index != day]
     if day not in s.index or len(base) < 5:
         return "none", "Too little delivery history.", src
     now, usual = float(s[day]), float(base.median())
     text = f"{now:.0f}% delivered; usually {usual:.0f}%."
-    return ("warn", f"Much lower than usual: {text}", src) if now < usual / 2 else ("ok", text, src)
+    if now >= usual:
+        return "ok", text, src
+    return "warn", f"{'Much lower' if now < usual / 2 else 'Lower'} than usual: {text}", src     # a fall is never "ok"
 
 
 def _surveillance(p, symbol, day, is_index):

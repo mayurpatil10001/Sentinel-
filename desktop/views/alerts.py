@@ -53,7 +53,12 @@ def _sar(db, alert_id: str) -> dict:
     return {**sar, "tokenised": presentation_service.masker(db)(sar.get("text_document") or "")}
 
 
-def _prepare(item: dict) -> dict:
+def _alerts(db, demo: bool) -> dict:
+    from app.services.ai_service import readiness_by_pattern
+    return {**alerts_service.list_alerts(db, page_size=500, include_demo=demo), "readiness": readiness_by_pattern(db)}
+
+
+def _prepare(item: dict, readiness: dict | None = None) -> dict:
     row = dict(item)
     row["pattern_label"] = item["pattern_type"].replace("_", " ")
     row["ml_label"] = "— (removed legacy model)" if item.get("legacy_ml_score") else "—"   # no ML model exists
@@ -62,7 +67,8 @@ def _prepare(item: dict) -> dict:
     row["assessment"] = ASSESSMENT
     row["accounts_n"] = len(item.get("accounts_involved") or [])
     row["ai_label"] = ai_label(item.get("ai_probability"), item.get("ai_status"), item.get("ai_trained_n"),
-                               item.get("ai_kb_version"), _MIN_VERDICTS)
+                               item.get("ai_kb_version"), _MIN_VERDICTS,
+                               (readiness or {}).get(item["pattern_type"], (readiness or {}).get(None)))
     tip = AI_TOOLTIP.format(n=item.get("ai_trained_n") or 0)
     if "synthetic/demo" in (item.get("ai_explanation") or ""):
         tip += " Trained on synthetic/demo verdicts."
@@ -217,12 +223,11 @@ class AlertsView(BaseView):
         # Workers can finish out of order; only the newest refresh may update the screen,
         # or a list read before a status change would put the old status back.
         self._refresh_seq = seq = getattr(self, "_refresh_seq", 0) + 1
-        self.load(alerts_service.list_alerts, page_size=500, include_demo=self.demo,
-                  on_result=lambda r: seq == self._refresh_seq and self._loaded(r))
+        self.load(_alerts, self.demo, on_result=lambda r: seq == self._refresh_seq and self._loaded(r))
 
     def _loaded(self, result: dict) -> None:
         selected = self.detail.alert["id"] if self.detail.alert else None
-        rows = [_prepare(i) for i in result["items"]]
+        rows = [_prepare(i, result.get("readiness")) for i in result["items"]]
         self.model.set_rows(rows)
         patterns = sorted({r["pattern_type"] for r in rows})
         current = self.pattern.currentText()

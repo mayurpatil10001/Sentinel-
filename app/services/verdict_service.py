@@ -195,7 +195,8 @@ def migrate_status_outcomes(db: Session) -> int:
     done = {n.split(STATUS_NOTE, 1)[1].split(":", 1)[0] for (n,) in db.query(Verdict.notes)
             if n and n.startswith(STATUS_NOTE)}
     n = 0
-    for ev in (db.query(AlertStatusEvent).filter(AlertStatusEvent.to_status == "closed",
+    # only analysts' closing transitions: a system "scope" closure (ETF / non-equity) is never a verdict
+    for ev in (db.query(AlertStatusEvent).filter(AlertStatusEvent.to_status == "closed", AlertStatusEvent.kind == "transition",
                                                  AlertStatusEvent.outcome.isnot(None))
                .order_by(AlertStatusEvent.created_at).all()):
         if ev.id in done or ev.outcome not in LABELS:

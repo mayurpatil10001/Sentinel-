@@ -53,12 +53,20 @@ def _instrument(db, symbol: str, volume) -> Instrument:
     return inst
 
 
+def l3_severity(pattern: str, score: float) -> str:
+    """Severity of an EOD alert: one from the anomaly layer alone is at most medium (an outlier, no rule fired)."""
+    sev = severity(score)
+    return "medium" if pattern == L3_PATTERN and sev not in ("low", "medium") else sev
+
+
 def _context(case: dict, rank: int, k: int) -> str:
     from app.services.ai_service import breakdown_text
     win = case.get("score_source") or "—"
     drv = case.get("driver") or "—"
     z = case.get("anomaly_z")
-    return (f"Daily Case List rank {rank} of {k}: case priority {case['case_priority']:.3f}, from "
+    fused = case.get("fused_score")
+    return (f"Daily Case List rank {rank} of {k}: case priority {case['case_priority']:.3f} (share of the day's cases ranked "
+            f"below it){'' if fused is None else f'; fused score {fused:.3f}'}, from "
             f"{breakdown_text(case.get('priority_breakdown') or {})}. L3 winning channel: {win} (driver {drv}); "
             f"anomaly z {'—' if z is None else f'{z:.2f}'}.")
 
@@ -67,11 +75,16 @@ def promote_cases(db, platform, day: date, cases: list) -> dict:
     """cases: the briefing's case list (already the top K, in rank order)."""
     k = len(cases)
     vols = _median_volumes(platform, day, [c["symbol"] for c in cases])
-    out = {"created": 0, "updated": 0, "deduplicated": 0, "suppressed": 0, "cases": k}
+    out = {"created": 0, "updated": 0, "deduplicated": 0, "suppressed": 0, "out_of_scope": 0, "cases": k}
     from app.services import live_guard
+    from app.services.public_detection_service import out_of_scope
+    skip = out_of_scope(platform.market_store, day)
     for rank, case in enumerate(cases, start=1):
         if not live_guard.allowed(case["symbol"]):
             out["suppressed"] += 1
+            continue
+        if case["symbol"] in skip:                      # ETFs and other non-equity: no alerts (anomaly cases included)
+            out["out_of_scope"] += 1
             continue
         inst = _instrument(db, case["symbol"], vols.get(case["symbol"]))
         ctx = _context(case, rank, k)
@@ -91,7 +104,7 @@ def promote_cases(db, platform, day: date, cases: list) -> dict:
         for pattern, score, expl, ev, n_clients in items:
             ev = date.fromisoformat(ev) if ev else day
             start = datetime(ev.year, ev.month, ev.day, 3, 45)          # 09:15 IST in UTC
-            a, action = create_or_update_alert(db, inst, pattern, float(score), severity(float(score)), [],
+            a, action = create_or_update_alert(db, inst, pattern, float(score), l3_severity(pattern, float(score)), [],
                                                start, start + timedelta(hours=6, minutes=15), expl, event_date=ev,
                                                source=SOURCE)
             if a is not None and n_clients is not None and a.clients_count != n_clients:

@@ -352,9 +352,12 @@ class ReviewQueueView(_AiView):
             st = res["status"]
             p = st["patterns"].get(pattern) or {}
             need = st["cold_start"]["min_verdicts"]
+            from app.nirikshak_ai.models import readiness_text
             msg = (f"Verdict saved. AI for {pattern}: active (learned from {p.get('verdicts', 0)} verdicts)."
                    if p.get("active") else
-                   f"Verdict saved. AI for {pattern}: {p.get('verdicts', 0)} of {need} verdicts.")
+                   f"Verdict saved. AI for {pattern}: " + readiness_text(p.get("verdicts", 0), p.get("confirmed", 0),
+                                                                         p.get("false_positive", 0), need,
+                                                                         st["cold_start"]["min_per_class"]) + ".")
         except Exception:
             msg = "Verdict saved."
         toast(self, msg, ai=True)
@@ -767,6 +770,7 @@ class AiHealthView(_AiView):
                                          % (fw["k"], fw["cases"]) if fw["learned"] else
                                          "fixed formula until 30 reviewed cases with 8 of each outcome") + "): "
             + ", ".join(f"{k} {v:.2f}" for k, v in fw["weights"].items()))
+        from app.nirikshak_ai.models import readiness_text
         cs = st["cold_start"]
         rows = []
         for p, d in sorted(st["patterns"].items()):
@@ -774,7 +778,8 @@ class AiHealthView(_AiView):
             rows.append({"pattern": p, "verdicts": d["verdicts"], "confirmed": d["confirmed"],
                          "false_positive": d["false_positive"],
                          "active": "active" if d["active"] else
-                         f"not yet trained ({d['verdicts']}/{cs['min_verdicts']}, ≥ {cs['min_per_class']} each)",
+                         "not yet trained (" + readiness_text(d["verdicts"], d["confirmed"], d["false_positive"],
+                                                              cs["min_verdicts"], cs["min_per_class"]) + ")",
                          "weights": ", ".join(f"{k} {v:.2f}" for k, v in d["ensemble_weights"].items()),
                          "window": r["n"], "log_loss": r["log_loss"], "brier": r["brier"],
                          "precision": r["precision_at_0_5"], "ece": r["ece"],

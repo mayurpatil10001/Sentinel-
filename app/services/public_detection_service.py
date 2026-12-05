@@ -62,6 +62,8 @@ def run_public_detectors(platform, day: date) -> dict:
 
 
 def _store_near_misses(near: list) -> int:
+    # End-of-day futures settle prices are not a live basis, so a close-but-not-firing basis check means nothing there.
+    near = [n for n in near if n["pattern_type"] != "basis_distortion"]
     if not near:
         return 0
     try:
@@ -108,6 +110,25 @@ def _deal_context(ms, day: date, today: pd.DataFrame, turnover_cr) -> dict:
     ret = today.drop_duplicates("symbol").set_index("symbol")["ret_pct"]
     return {s: {"volume": ok(vol.get(s)), "ret_pct": ok(ret.get(s)), "median_turnover_cr": ok(turnover_cr.get(s)),
                 "surveillance": listed.get(s)} for s in vol.index}
+
+
+EQUITY_SERIES = ("EQ", "BE", "BZ", "SM", "ST")
+OUT_OF_SCOPE = "out of scope: ETF/non-equity"
+
+
+def out_of_scope(ms, day: date) -> set:
+    """
+    Symbols that are not company shares on `day`: a non-equity series (InvITs, REITs, bonds, G-secs), or a mutual-fund
+    unit's ISIN (INF…: ETFs, index, liquid, gold and silver funds). A missing ISIN is not a reason to exclude.
+    """
+    days = [d for d in ms.dates("cm_bhavcopy") if d <= day][-1:]
+    if not days:
+        return set()
+    cm = ms.read("cm_bhavcopy", days[0], days[0])
+    ok = cm["series"].isin(EQUITY_SERIES) if "series" in cm else pd.Series(True, index=cm.index)
+    if "isin" in cm:
+        ok &= ~cm["isin"].fillna("").astype(str).str.startswith("INF")
+    return set(cm.loc[~ok, "symbol"]) - set(cm.loc[ok, "symbol"])
 
 
 def _run(platform, day: date) -> dict:
@@ -185,4 +206,6 @@ def _run(platform, day: date) -> dict:
                 sym, rets[sym].dropna(), market, vz[sym] if sym in vz else pd.Series(dtype=float),
                 [{"day": day, "category": c} for c in g["category"]], segment=seg.get(sym))
 
-    return {"day": day.isoformat(), "signals": [_signal_dict(s) for s in signals]}
+    skip = out_of_scope(ms, day)
+    return {"day": day.isoformat(), "signals": [_signal_dict(s) for s in signals if s.symbol not in skip],
+            "out_of_scope": sum(s.symbol in skip for s in signals)}
