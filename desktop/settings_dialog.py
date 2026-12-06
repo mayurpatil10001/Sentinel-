@@ -34,6 +34,10 @@ class SettingsDialog(QDialog):
         self.mode.addItems(["live", "demo"])
         self.mode.setCurrentText(settings.mode)
 
+        self.provider = QComboBox()
+        self.provider.addItem("Fyers (needs the daily Fyers login)", "fyers")
+        self.provider.addItem("Upstox (Analytics Token from .env, no daily login)", "upstox")
+        self.provider.setCurrentIndex(max(0, self.provider.findData(settings.data_provider)))
         self.app_id = QLineEdit(settings.fyers_app_id)
         self.redirect = QLineEdit(settings.fyers_redirect_uri)
         self.autostart = QCheckBox("Start the scheduler when the app opens (live mode)")
@@ -67,6 +71,7 @@ class SettingsDialog(QDialog):
         form.addRow("Database file", db_row)
         form.addRow("Scan interval", self.interval)
         form.addRow("Mode", self.mode)
+        form.addRow("Market data from", self.provider)
         form.addRow("Fyers app ID", self.app_id)
         form.addRow("Fyers redirect URI", self.redirect)
         form.addRow("Auto-start scheduler", self.autostart)
@@ -77,7 +82,8 @@ class SettingsDialog(QDialog):
         form.addRow("Motion", self.motion)
         form.addRow("Market data folder", market_row)
         note = QLabel(
-            "The Fyers secret is read from .env only. It is never shown or saved here.\n"
+            "The Fyers secret and the Upstox token are read from .env only. They are never shown or saved here.\n"
+            "The provider not chosen is used only when the chosen one fails; a change applies at once.\n"
             "Database file, mode and market data folder take effect after restarting the app."
         )
         note.setWordWrap(True)
@@ -104,6 +110,7 @@ class SettingsDialog(QDialog):
             db_path=self.db_path.text().strip() or self._settings.db_path,
             scan_interval_minutes=self.interval.value(),
             mode=self.mode.currentText(),
+            data_provider=self.provider.currentData(),
             fyers_app_id=self.app_id.text().strip(),
             fyers_redirect_uri=self.redirect.text().strip(),
             reviewer_name=self.reviewer.text().strip(),

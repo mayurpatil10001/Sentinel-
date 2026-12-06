@@ -11,6 +11,12 @@
   - Daily and intraday candles try Upstox first (no daily login), then Fyers.
   - Expired instruments and the instrument master come from Upstox only.
 
+  **Settings → "Market data from" (Fyers or Upstox)** overrides that order: the chosen provider goes first for
+  quotes, option chain, daily and intraday candles, and the other one is only the fallback. Upstox-only types
+  (expired, instruments) stay on Upstox. Upstox uses the same `UPSTOX_ANALYTICS_TOKEN` from `.env`; nothing new is
+  stored. The choice applies at once (no restart), including the Watchlist's live quotes, which then come from
+  Upstox with no Fyers login.
+
   When a call fails, or its circuit breaker is open, the router tries the next provider. Each scan stores which
   provider served what, and any fallbacks, in `scan_runs.providers`.
 - Cross-check: each scan compares the LTP of 5 symbols across both providers. A difference over 0.5% sets

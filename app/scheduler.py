@@ -258,7 +258,10 @@ def _do_scan_blocking(db: Session, mode: str) -> None:
         adapter = FyersMarketDataAdapter()
         status  = adapter.get_connection_status()
         from data.ingest import upstox
-        if not status.get("token_valid", False) and upstox.token():
+        from data.ingest.market_data import preferred
+        if upstox.token() and preferred() == "upstox":
+            logger.info("[scheduler] Upstox chosen in Settings; Fyers is the fallback")
+        elif not status.get("token_valid", False) and upstox.token():
             logger.warning("[scheduler] Fyers token missing or expired; the scan falls back to Upstox")
         elif not status.get("token_valid", False):
             reason = "not authenticated — Fyers token missing or expired. Re-run get_token.py."

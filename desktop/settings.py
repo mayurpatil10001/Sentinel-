@@ -42,6 +42,9 @@ class Settings:
     reduce_motion: bool = False
     # Reviews per day the Home "Reviewed today" tile and the Review Queue progress bar aim for.
     review_target: int = 20
+    # Market data comes from this provider first ("fyers" or "upstox"); the other is the fallback.
+    # Upstox uses UPSTOX_ANALYTICS_TOKEN from .env (never stored here).
+    data_provider: str = "fyers"
 
 
 def _known(d: dict) -> dict:
@@ -58,6 +61,8 @@ def load_settings(path: Optional[Path] = None) -> Settings:
     s = Settings(**_known(data))
     if s.mode not in ("live", "demo"):
         s.mode = "live"
+    if s.data_provider not in ("fyers", "upstox"):
+        s.data_provider = "fyers"
     return s
 
 
@@ -96,6 +101,7 @@ def apply_to_environment(settings: Settings) -> None:
     os.environ.setdefault("NIRIKSHAK_DATA_DIR", str(market_dir(settings)))
     os.environ.setdefault("NIRIKSHAK_AI_DIR", str(ai_dir(settings)))
     os.environ["SENTINEL_MODE"] = settings.mode
+    os.environ["NIRIKSHAK_DATA_PROVIDER"] = settings.data_provider   # read per call: a change applies at once
     if settings.fyers_app_id:
         os.environ["FYERS_APP_ID"] = settings.fyers_app_id
     if settings.fyers_redirect_uri:

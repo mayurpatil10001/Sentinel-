@@ -162,11 +162,26 @@ def watchlist() -> dict:
         ]
         return {"status": status, "message": message, "count": len(rows), "quotes": rows}
 
+    from data.ingest import upstox
+    from data.ingest.market_data import get_router, preferred
+    fyers_ok = False
     try:
         adapter = get_fyers_adapter()
         status = adapter.get_connection_status()
+        fyers_ok = bool(status["token_valid"])
     except Exception as exc:  # credentials missing in .env, SDK not installed, ...
-        return placeholders("unavailable", f"Fyers unavailable: {exc}")
+        if not upstox.token():
+            return placeholders("unavailable", f"Fyers unavailable: {exc}")
+    # Upstox chosen in Settings, or Fyers not logged in: the router serves the chosen provider, the other as fallback
+    if upstox.token() and (preferred() == "upstox" or not fyers_ok):
+        router = get_router()
+        try:
+            q = router.get_quotes_normalized(DEFAULT_WATCHLIST)
+        except Exception as exc:      # Upstox errors are already masked
+            return placeholders("error", str(exc))
+        name = router.last.get("quotes", "")
+        return {"status": "ok", "count": len(q), "quotes": q,
+                "source": "Upstox API" if name == "upstox" else "Fyers API v3"}
 
     if not status["token_valid"]:
         return placeholders(

@@ -10,6 +10,7 @@ Fyers alone, as before.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from abc import ABC, abstractmethod
 from collections import Counter
@@ -23,6 +24,14 @@ DEFAULT_ROUTES = {"quotes": ["fyers", "upstox"], "option_chain": ["fyers", "upst
                   "history": ["upstox", "fyers"], "intraday": ["upstox", "fyers"], "expired": ["upstox"],
                   "instruments": ["upstox"]}
 DEFAULT_CHECK = {"symbols": 5, "max_diff_pct": 0.5}
+PROVIDER_ENV = "NIRIKSHAK_DATA_PROVIDER"     # the user's choice in Settings: "fyers" or "upstox"
+PROVIDERS = ("fyers", "upstox")
+
+
+def preferred() -> str:
+    """The provider the user chose in Settings; empty = the per-type order in config/market_data.yaml."""
+    p = os.environ.get(PROVIDER_ENV, "").strip().lower()
+    return p if p in PROVIDERS else ""
 
 
 class MarketDataProvider(ABC):
@@ -74,9 +83,16 @@ class MarketDataRouter:
         self.last: Dict[str, str] = {}            # data type → provider that served the latest call
         self._lock = threading.Lock()
 
+    def order(self, kind: str) -> List[str]:
+        """Providers for `kind`: the user's chosen one first for every type it serves, the other as fallback."""
+        names, p = list(self.cfg["routes"].get(kind, [])), preferred()
+        if p and p not in names and kind in ("quotes", "option_chain", "history", "intraday"):
+            names.append(p)
+        return [p] + [n for n in names if n != p] if p in names else names
+
     def _route(self, kind: str, method: str, *args, **kwargs):
         errors = []
-        for name in self.cfg["routes"].get(kind, []):
+        for name in self.order(kind):
             p = self.providers.get(name)
             if p is None:
                 continue

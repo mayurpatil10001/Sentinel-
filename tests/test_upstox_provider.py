@@ -254,3 +254,33 @@ def test_the_real_token_never_reaches_a_test():
     import os
     from data.ingest.market_data import get_router
     assert not os.environ.get(upstox.TOKEN_ENV) and "upstox" not in get_router().providers
+
+
+def test_provider_chosen_in_settings_goes_first_for_every_type(monkeypatch):
+    f, u = Fake("fyers"), Fake("upstox")
+    r = MarketDataRouter({"fyers": f, "upstox": u}, config())
+    monkeypatch.setenv("NIRIKSHAK_DATA_PROVIDER", "upstox")
+    r.get_quotes_normalized(["NSE:A-EQ"])
+    assert (f.calls, u.calls) == (0, 1) and r.order("option_chain") == ["upstox", "fyers"]
+    monkeypatch.setenv("NIRIKSHAK_DATA_PROVIDER", "fyers")
+    assert r.get_history("NSE:A-EQ")[0]["by"] == "fyers" and r.order("instruments") == ["upstox"]   # Upstox-only stays
+    f.fail = True                                                         # the other one is the fallback
+    assert r.get_history("NSE:A-EQ")[0]["by"] == "upstox"
+    monkeypatch.setenv("NIRIKSHAK_DATA_PROVIDER", "kite")                 # unknown → the config order
+    assert r.order("history") == ["upstox", "fyers"]
+
+
+def test_watchlist_quotes_come_from_upstox_when_chosen(monkeypatch):
+    import data.ingest.market_data as md
+    from app.services import live_service
+
+    class FyersOk(Fake):
+        def get_connection_status(self):
+            return {"token_valid": True}
+    f, u = FyersOk("fyers", ltp=1.0), Fake("upstox", ltp=2.0)
+    monkeypatch.setenv(upstox.TOKEN_ENV, TOKEN)
+    monkeypatch.setattr(live_service, "get_fyers_adapter", lambda: f)
+    monkeypatch.setattr(md, "_router", MarketDataRouter({"fyers": f, "upstox": u}, config()))
+    monkeypatch.setenv("NIRIKSHAK_DATA_PROVIDER", "upstox")
+    res = live_service.watchlist()
+    assert res["source"] == "Upstox API" and res["quotes"][0]["ltp"] == 2.0 and f.calls == 0

@@ -77,7 +77,7 @@ class WatchlistView(BaseView):
         self.quote_login.clicked.connect(self.ctx.open_fyers_login)
         self.quote_refresh = QPushButton("↻ Refresh live ticks")
         self.quote_refresh.clicked.connect(self.refresh_quotes)
-        quotes_card, ql = card("Fyers live quotes", hint="refreshes every 15 s while this screen is open")
+        quotes_card, ql = card("Live quotes", hint="refreshes every 15 s while this screen is open")
         qbar = QHBoxLayout()
         qbar.addWidget(self.quote_status, 1)
         qbar.addWidget(self.quote_login)
@@ -208,7 +208,7 @@ class WatchlistView(BaseView):
         if flashed:
             QTimer.singleShot(FLASH_MS, self._clear_flash)
         connected = res.get("status") == "ok"
-        message = "live" if connected else (res.get("message") or res.get("status", ""))
+        message = f"live · {res.get('source') or 'Fyers API v3'}" if connected else (res.get("message") or res.get("status", ""))
         self.quote_status.setText(message if len(message) <= 90 else message[:87] + "…")
         self.quote_status.setToolTip(message)
         self.quote_login.setVisible(not connected)

@@ -113,6 +113,9 @@ def _isolated_ai_data(monkeypatch, tmp_path):
     import app.platform.profile as profile
 
     monkeypatch.setenv("NIRIKSHAK_DATA_DIR", str(tmp_path / "nirikshak_data"))
+    # "" = the data dir above. setenv, not delenv: pytest restores a delenv'd variable only if it existed, so
+    # settings.apply_to_environment's setdefault once leaked the real %APPDATA% AI folder into later tests.
+    monkeypatch.setenv("NIRIKSHAK_AI_DIR", "")
     monkeypatch.delenv("NIRIKSHAK_PROFILE", raising=False)
     monkeypatch.setattr(profile, "_shared", None)
 
@@ -127,6 +130,7 @@ def _no_real_upstox_token(monkeypatch):
     import data.ingest.upstox  # noqa: F401
     monkeypatch.delenv("UPSTOX_ANALYTICS_TOKEN", raising=False)
     monkeypatch.delenv("UPSTOX_ANALYTICS_TOKEN_EXPIRES", raising=False)
+    monkeypatch.setenv("NIRIKSHAK_DATA_PROVIDER", "")   # "" = config order; setenv so the Settings choice is undone
     monkeypatch.setattr(md, "_router", None)
     monkeypatch.setattr(md, "_upstox", None)
 

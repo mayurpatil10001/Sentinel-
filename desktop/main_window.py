@@ -440,6 +440,8 @@ class MainWindow(QMainWindow):
                 from desktop import autostart
                 autostart.set_enabled(self.settings.start_with_windows)
             save_settings(self.settings, self._settings_path)
+            import os
+            os.environ["NIRIKSHAK_DATA_PROVIDER"] = self.settings.data_provider
             theme.reduce_motion = bool(getattr(self.settings, "reduce_motion", False))
 
     def closeEvent(self, event):

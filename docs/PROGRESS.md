@@ -27,6 +27,11 @@ Environment from Phase 2a on: `.venv` (Python 3.11.9) with `requirements.txt` + 
 
 ## Assumptions and decisions taken (by phase)
 
+### Choose Fyers or Upstox in Settings (2026-12-06, `main`)
+- Settings → "Market data from": Fyers or Upstox (default Fyers). The chosen provider is first for quotes, option chain and candles; the other is the fallback. It uses the existing Upstox token from `.env` and applies without a restart.
+- The Watchlist's live quotes go through the router too: with Upstox chosen, or Fyers not logged in, they come from Upstox. Checked once with the real token: quotes for the watchlist came back from Upstox.
+- Sources shows "Chosen in Settings" on the Upstox row; Home's scan tooltip no longer asks for a Fyers login when Upstox is chosen.
+
 ### Upstox token in use (2026-12-06, `main`)
 - The token is in `.env` (git-ignored). Its expiry comes from the token itself: 5 Dec 2027, and Sources shows 364 days.
 - Recorded real responses replace the doc-based test fixtures (`tests/fixtures/upstox/README.md`). A test fixture now also blocks `.env` loading, so the real token can never reach a test. Before this, a module imported during a test re-read `.env`.

@@ -421,8 +421,11 @@ class HomeView(BaseView):
 
     # ── called by the main window ────────────────────────────────────────────
     def set_fyers(self, fyers: dict) -> None:
-        self.scan_button.setToolTip("Scan the first watchlist symbols now." if fyers.get("token_valid")
-                                    else "Needs a Fyers session — log in with the Fyers chip in the top bar.")
+        import os
+        upstox_chosen = os.environ.get("NIRIKSHAK_DATA_PROVIDER") == "upstox" and os.environ.get("UPSTOX_ANALYTICS_TOKEN")
+        self.scan_button.setToolTip("Scan the first watchlist symbols now." if fyers.get("token_valid") or upstox_chosen
+                                    else "Needs a Fyers session — log in with the Fyers chip in the top bar, "
+                                         "or choose Upstox in Settings.")
 
     def set_scan_running(self, running: bool, wait_s: int = 0) -> None:
         self.scan_button.setEnabled(not running and not wait_s)

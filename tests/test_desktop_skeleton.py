@@ -212,3 +212,36 @@ def test_settings_round_trip_drops_unknown_keys(tmp_path):
     assert "secret" not in text.lower()
     assert "SHOULD-NOT-SURVIVE" not in text
     assert json.loads(text)["auto_start_scheduler"] is False
+
+
+def test_data_provider_choice_round_trips_and_applies(tmp_path, monkeypatch, qtbot):
+    from desktop.settings import apply_to_environment
+    from desktop.settings_dialog import SettingsDialog
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"data_provider": "kite"}))
+    assert load_settings(path).data_provider == "fyers"                  # unknown → the default
+    dlg = SettingsDialog(Settings(data_provider="upstox"))
+    qtbot.addWidget(dlg)
+    assert dlg.provider.currentData() == "upstox"
+    dlg.provider.setCurrentIndex(dlg.provider.findData("fyers"))
+    s = dlg.result_settings()
+    assert s.data_provider == "fyers"
+    s.data_provider = "upstox"
+    save_settings(s, path)
+    assert load_settings(path).data_provider == "upstox" and "token" not in path.read_text().lower()
+    monkeypatch.setenv("DATABASE_URL", "sqlite://")
+    monkeypatch.setenv("SENTINEL_MODE", "live")
+    apply_to_environment(load_settings(path))
+    import os
+    assert os.environ["NIRIKSHAK_DATA_PROVIDER"] == "upstox"
+
+
+def test_apply_to_environment_never_reaches_the_real_ai_folder(tmp_path, monkeypatch):
+    """Regression (2026-12-06): it used to leak %APPDATA%'s AI folder into the tests that ran after it."""
+    from app.platform import profile
+    from desktop.settings import APP_DIR, apply_to_environment
+    monkeypatch.setenv("DATABASE_URL", "sqlite://")
+    monkeypatch.setenv("SENTINEL_MODE", "live")
+    apply_to_environment(Settings())
+    import os
+    assert os.environ["NIRIKSHAK_AI_DIR"] == "" and str(APP_DIR) not in str(profile.build_platform().ai_dir)
